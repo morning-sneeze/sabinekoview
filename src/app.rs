@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use egui::{
     Color32, ColorImage, Key, Modifiers, Rect, Sense, TextureHandle, TextureOptions, Vec2,
     ViewportCommand, pos2, vec2,
 };
 
+use crate::anim_stream::Due;
 use crate::app_info;
 use crate::file_list::FileList;
 use crate::fonts;
@@ -59,6 +61,7 @@ enum Action {
     ToggleInterpolateOut,
     ToggleLinearLight,
     SetMethod(MethodSlot, Method),
+    ToggleAnimKeepTime,
     SetLanguage(LanguageSetting),
     ShowAbout,
     Exit,
@@ -324,6 +327,10 @@ impl SabiApp {
         });
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
+        if let Some(stream) = &img.stream {
+            // 最初のフレームを出した今から、再生の時刻を数える。
+            stream.sync(Duration::ZERO, Instant::now());
+        }
         // 同じファイルの読み直し（補間などの設定を変えたとき）なら、倍率と位置はそのままにする。
         let reloaded = self.image.as_ref().is_some_and(|old| old.path == img.path);
         if let Some(old) = self.image.replace(img)
@@ -546,35 +553,69 @@ impl SabiApp {
 
     /// アニメーションを進める。次のフレームは再生しながら読むスレッドから受け取る。
     fn advance_animation(&mut self, ctx: &egui::Context) {
+        let keep_time = self.settings.anim_keep_time;
         let Some(img) = &mut self.image else { return };
-        let Some(stream) = &img.stream else { return };
-        let now = ctx.input(|i| i.time);
-        // 大きく遅れたら（読むのが間に合わない、ウィンドウが隠れていたなど）今から数え直す。
-        if now - self.anim_next > 1.0 {
-            self.anim_next = now;
-        }
-        if now < self.anim_next {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.anim_next - now));
+        let Some(stream) = &mut img.stream else {
             return;
-        }
-        match stream.try_next() {
-            Ok(frame) => {
-                let textures = &mut img.frames[0].textures;
-                for (tex, image) in textures.iter_mut().zip(frame.images) {
-                    tex.set(image, img.texture_options);
+        };
+        stream.set_keep_time(keep_time);
+        let frame = if keep_time {
+            // 時間を優先：出す時刻を過ぎたフレームは飛ばし、今出すべき1枚だけを出す。
+            match stream.next_due(Instant::now()) {
+                Due::Show(f) => f,
+                Due::At(t) => {
+                    ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
+                    return;
                 }
-                img.frames[0].delay = frame.delay;
-                img.shown_frame = frame.index;
-                self.anim_frame = frame.index;
-                self.anim_next += frame.delay.as_secs_f64();
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-                    (self.anim_next - now).max(0.0),
-                ));
+                Due::NotReady => return,
+                Due::Finished => {
+                    img.stream = None;
+                    return;
+                }
             }
-            // まだ読めていない：読めたらスレッドが描き直しを頼む。
-            Err(false) => {}
-            // 1枚だけのアニメーションなど、読み終えて止まった。
-            Err(true) => img.stream = None,
+        } else {
+            // 全フレームを表示：読むのが間に合わないときは、そのフレームを待ってから進める。
+            let now = ctx.input(|i| i.time);
+            // 大きく遅れたら（ウィンドウが隠れていたなど）今から数え直す。
+            if now - self.anim_next > 1.0 {
+                self.anim_next = now;
+            }
+            if now < self.anim_next {
+                ctx.request_repaint_after(Duration::from_secs_f64(self.anim_next - now));
+                return;
+            }
+            match stream.try_next() {
+                Ok(f) => {
+                    // 遅れた分だけ再生の基準をずらす（時間を優先に切り替えたら、ここから合わせる）。
+                    stream.sync(f.offset, Instant::now());
+                    self.anim_next += f.delay.as_secs_f64();
+                    ctx.request_repaint_after(Duration::from_secs_f64(
+                        (self.anim_next - now).max(0.0),
+                    ));
+                    f
+                }
+                // まだ読めていない：読めたらスレッドが描き直しを頼む。
+                Err(false) => return,
+                // 1枚だけのアニメーションなど、読み終えて止まった。
+                Err(true) => {
+                    img.stream = None;
+                    return;
+                }
+            }
+        };
+        let textures = &mut img.frames[0].textures;
+        for (tex, image) in textures.iter_mut().zip(frame.images) {
+            tex.set(image, img.texture_options);
+        }
+        img.frames[0].delay = frame.delay;
+        img.shown_frame = frame.index;
+        self.anim_frame = frame.index;
+        if keep_time {
+            // 全フレームを表示に切り替えたときは、ここから数える。
+            self.anim_next = ctx.input(|i| i.time) + frame.delay.as_secs_f64();
+            if let Some(t) = img.stream.as_ref().and_then(|s| s.pending_due()) {
+                ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
+            }
         }
     }
 
@@ -742,6 +783,9 @@ impl SabiApp {
                 self.settings.linear_light_display = !self.settings.linear_light_display
             }
             Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
+            Action::ToggleAnimKeepTime => {
+                self.settings.anim_keep_time = !self.settings.anim_keep_time
+            }
             Action::ToggleAnimate => {
                 self.settings.animate = !self.settings.animate;
                 self.reload_current(ctx);
@@ -910,6 +954,16 @@ impl SabiApp {
                     .clicked()
                 {
                     actions.push(Action::ToggleAnimate);
+                }
+                if ui
+                    .checkbox(
+                        &mut self.settings.anim_keep_time.clone(),
+                        t("menu-view-anim-keep-time"),
+                    )
+                    .on_hover_text(t("menu-view-anim-keep-time-tip"))
+                    .clicked()
+                {
+                    actions.push(Action::ToggleAnimKeepTime);
                 }
                 if ui
                     .checkbox(
