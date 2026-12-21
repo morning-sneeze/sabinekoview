@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app_info;
 use crate::resample::Method;
-use crate::view::DisplayMode;
+use crate::view::{DisplayMode, FitOption, RotateOption};
 
 /// 表示言語の選び方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -25,6 +25,16 @@ pub struct Settings {
     /// 画面の文字に使うフォントファイル。空ならOSのフォントから選ぶ。
     pub font_file: Option<PathBuf>,
     pub display_mode: DisplayMode,
+    /// どの辺を基準に合わせるか。
+    pub fit_option: FitOption,
+    /// 表示するときに画像を回す。
+    pub rotate: RotateOption,
+    /// ズーム固定：画像を替えても倍率を保つ。
+    pub zoom_lock: bool,
+    /// 画像をウィンドウの中央に表示する（外すと左上。全画面では常に中央）。
+    pub center_image: bool,
+    /// ウィンドウ（デスクトップ）に合わせるときの拡大の上限（%）。0 なら上限なし。
+    pub fit_max_enlarge_percent: u32,
     /// 拡大して表示するときに補間するか（オフならドット絵向けの単純拡大）。
     pub interpolate_on_zoom_in: bool,
     /// 縮小したときに補間するか（オフなら Simple）。ズームのときに使う。
@@ -54,6 +64,11 @@ impl Default for Settings {
             language: LanguageSetting::Auto,
             font_file: None,
             display_mode: DisplayMode::FitLargeOnly,
+            fit_option: FitOption::Inside,
+            rotate: RotateOption::None,
+            zoom_lock: false,
+            center_image: true,
+            fit_max_enlarge_percent: 0,
             interpolate_on_zoom_in: true,
             animate: true,
             interpolate_on_zoom_out: true,
