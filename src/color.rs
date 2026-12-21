@@ -203,7 +203,9 @@ pub fn cmyk_to_rgba(
             let mut rgb = vec![0u8; width as usize * height as usize * 3];
             if t.transform(cmyk, &mut rgb).is_ok() {
                 let rgba: Vec<u8> = rgb
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .flat_map(|c| [c[0], c[1], c[2], 255])
                     .collect();
                 return RgbaImage::from_raw(width, height, rgba).expect("size matches");
@@ -211,7 +213,9 @@ pub fn cmyk_to_rgba(
         }
     }
     let rgba: Vec<u8> = cmyk
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|c| {
             let k = 255 - c[3] as u32;
             let f = |v: u8| ((255 - v as u32) * k / 255) as u8;
