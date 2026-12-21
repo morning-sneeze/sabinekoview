@@ -324,7 +324,11 @@ impl SabiApp {
         });
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
-        if let Some(old) = self.image.replace(img) {
+        // 同じファイルの読み直し（補間などの設定を変えたとき）なら、倍率と位置はそのままにする。
+        let reloaded = self.image.as_ref().is_some_and(|old| old.path == img.path);
+        if let Some(old) = self.image.replace(img)
+            && !reloaded
+        {
             // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
             self.cache.insert(old.path.clone(), old);
         }
@@ -333,7 +337,9 @@ impl SabiApp {
         // 拡大縮小エンジンの結果は前の画像（または回す前の画像）のものなので捨てる。
         self.scaled = None;
         self.scale_requested = None;
-        if self.settings.zoom_lock {
+        if reloaded {
+            // 設定を変えて読み直しただけなら、倍率と位置はそのまま。
+        } else if self.settings.zoom_lock {
             self.view.reset_keep_zoom();
         } else {
             self.view.reset();
