@@ -31,6 +31,8 @@ const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
 /// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
 /// winit はOSの作業領域を教えてくれないので、決め打ちにする。
 const TASKBAR_ALLOWANCE: f32 = 48.0;
+/// 全画面でマウスカーソルを隠すまでの秒数。
+const CURSOR_HIDE_SECONDS: f32 = 1.5;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -50,6 +52,17 @@ enum Action {
     ToggleZoomLock,
     ToggleCenterImage,
     ShowZoomDialog,
+    WindowRestore,
+    WindowMinimize,
+    WindowMaximize,
+    ToggleAlwaysOnTop,
+    ToggleCaption,
+    ToggleCenterWindow,
+    ToggleRestoreState,
+    ToggleCaptionFullPath,
+    ToggleFilenameFullscreen,
+    ToggleFilenameNoCaption,
+    ToggleHideCursor,
     ToggleFullscreen,
     LeaveFullscreen,
     ToggleMenuBar,
@@ -727,6 +740,47 @@ impl SabiApp {
                 }
             }
             Action::ToggleMenuBar => self.settings.show_menu_bar = !self.settings.show_menu_bar,
+            Action::WindowRestore => {
+                if self.fullscreen {
+                    self.fullscreen = false;
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                }
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            }
+            Action::WindowMinimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Action::WindowMaximize => ctx.send_viewport_cmd(ViewportCommand::Maximized(true)),
+            Action::ToggleAlwaysOnTop => {
+                self.settings.always_on_top = !self.settings.always_on_top;
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(
+                    if self.settings.always_on_top {
+                        egui::WindowLevel::AlwaysOnTop
+                    } else {
+                        egui::WindowLevel::Normal
+                    },
+                ));
+            }
+            Action::ToggleCaption => {
+                self.settings.show_caption = !self.settings.show_caption;
+                ctx.send_viewport_cmd(ViewportCommand::Decorations(self.settings.show_caption));
+            }
+            Action::ToggleCenterWindow => {
+                self.settings.center_window = !self.settings.center_window
+            }
+            Action::ToggleRestoreState => {
+                self.settings.restore_window_state = !self.settings.restore_window_state
+            }
+            Action::ToggleCaptionFullPath => {
+                self.settings.caption_full_path = !self.settings.caption_full_path
+            }
+            Action::ToggleFilenameFullscreen => {
+                self.settings.filename_in_fullscreen = !self.settings.filename_in_fullscreen
+            }
+            Action::ToggleFilenameNoCaption => {
+                self.settings.filename_without_caption = !self.settings.filename_without_caption
+            }
+            Action::ToggleHideCursor => {
+                self.settings.hide_cursor_in_fullscreen = !self.settings.hide_cursor_in_fullscreen
+            }
             Action::ToggleStatusBar => {
                 self.settings.show_status_bar = !self.settings.show_status_bar
             }
@@ -984,7 +1038,11 @@ impl SabiApp {
                 ui.label(name);
                 ui.separator();
                 let (w, h) = img.original_size();
-                ui.label(format!("{w} × {h}"));
+                if img.bits_per_pixel > 0 {
+                    ui.label(format!("{w} × {h} × {}bpp", img.bits_per_pixel));
+                } else {
+                    ui.label(format!("{w} × {h}"));
+                }
                 ui.separator();
                 if img.is_animated() {
                     let count = img
@@ -1012,7 +1070,21 @@ impl SabiApp {
                     ui.label(self.i18n.tr_args("status-zoom", &[("percent", &percent)]));
                     ui.separator();
                 }
-                ui.label(format!("{} · {}", img.format, human_size(img.file_size)));
+                // ディスク上とメモリ上（表示用の RGBA）の大きさ、更新日時（シート No.184）。
+                let memory = img.width as u64 * img.height as u64 * 4;
+                ui.label(self.i18n.tr_args(
+                    "status-sizes",
+                    &[
+                        ("format", &img.format),
+                        ("disk", &human_size(img.file_size)),
+                        ("memory", &human_size(memory)),
+                    ],
+                ));
+                if let Some(t) = img.modified {
+                    ui.separator();
+                    let t: chrono::DateTime<chrono::Local> = t.into();
+                    ui.label(t.format("%Y-%m-%d %H:%M").to_string());
+                }
                 ui.separator();
                 ui.label(format!("{} ms", img.load_time.as_millis()));
                 if img.truncated {
@@ -1132,6 +1204,7 @@ impl SabiApp {
             );
         }
 
+        self.draw_filename(&painter, area);
         self.draw_toast(ui, &painter, area);
     }
 
@@ -1159,18 +1232,87 @@ impl SabiApp {
         painter.galley(bg.min + pad, galley, WARN_COLOR);
     }
 
+    /// キャプション：ファイル名（またはフルパス）と状態タグ（シート No.148・No.183）。
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.list.current() {
-            Some(p) => format!(
-                "{} - {}",
-                p.file_name().unwrap_or_default().to_string_lossy(),
-                app_info::APP_NAME
-            ),
+            Some(p) => {
+                let name = if self.settings.caption_full_path {
+                    p.display().to_string()
+                } else {
+                    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+                };
+                let tags: String = self
+                    .state_tags()
+                    .iter()
+                    .map(|k| self.i18n.tr(k))
+                    .collect();
+                format!("{name}{tags} - {}", app_info::APP_NAME)
+            }
             None => app_info::APP_NAME.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+    }
+
+    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈アニメ〉〈透明〉。見開き・書庫・自動は後の段階で足す。
+    fn state_tags(&self) -> Vec<&'static str> {
+        let mut tags = Vec::new();
+        let Some(img) = &self.image else { return tags };
+        if self.view.manual_zoom.is_some() {
+            tags.push("tag-zoom");
+        } else if self.current_scale().is_some_and(|s| (s - 1.0).abs() > 1e-4) {
+            tags.push("tag-fit");
+        }
+        if img.is_animated() {
+            tags.push("tag-anim");
+        }
+        if img.has_alpha {
+            tags.push("tag-alpha");
+        }
+        tags
+    }
+
+    /// 全画面（またはキャプションを隠したとき）に、画像の上へファイル名を出す（シート No.147）。
+    fn draw_filename(&self, painter: &egui::Painter, area: Rect) {
+        let s = &self.settings;
+        let show = if self.fullscreen {
+            s.filename_in_fullscreen
+        } else {
+            !s.show_caption && s.filename_without_caption
+        };
+        let Some(p) = self.list.current().filter(|_| show) else {
+            return;
+        };
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        let text = match self.list.index {
+            Some(i) => format!("{name}  ({}/{})", i + 1, self.list.len()),
+            None => name.into_owned(),
+        };
+        let color = Color32::from_gray(230);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), color);
+        let pad = vec2(8.0, 4.0);
+        let bg = Rect::from_min_size(area.min + vec2(8.0, 8.0), galley.size() + pad * 2.0);
+        painter.rect_filled(bg, 4.0, Color32::from_black_alpha(160));
+        painter.galley(bg.min + pad, galley, color);
+    }
+
+    /// 全画面で、しばらく動かさないマウスカーソルを隠す（ボタンを押している間は出す。シート No.144）。
+    fn hide_idle_cursor(&self, ctx: &egui::Context) {
+        if !(self.fullscreen && self.settings.hide_cursor_in_fullscreen) {
+            return;
+        }
+        let (idle, down) = ctx.input(|i| (i.pointer.time_since_last_movement(), i.pointer.any_down()));
+        if down {
+            return;
+        }
+        if idle >= CURSOR_HIDE_SECONDS {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f32(
+                CURSOR_HIDE_SECONDS - idle,
+            ));
         }
     }
 
@@ -1323,6 +1465,7 @@ impl eframe::App for SabiApp {
         }
         self.fit_window_to_image(&ctx);
         self.update_title(&ctx);
+        self.hide_idle_cursor(&ctx);
     }
 
     fn on_exit(&mut self) {

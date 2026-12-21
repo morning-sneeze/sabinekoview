@@ -67,7 +67,11 @@ fn main() -> eframe::Result {
         .with_app_id(app_info::APP_ID)
         .with_inner_size([settings.window_width, settings.window_height])
         .with_min_inner_size([200.0, 150.0])
-        .with_drag_and_drop(true);
+        .with_drag_and_drop(true)
+        .with_decorations(settings.show_caption);
+    if settings.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
     if let Some(p) = position {
         viewport = viewport.with_position(p);
     }
