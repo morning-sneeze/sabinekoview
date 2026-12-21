@@ -2148,6 +2148,8 @@ dependencies = [
  "tempfile",
  "toml",
  "unic-langid",
+ "windows",
+ "x11rb",
  "zune-core",
  "zune-jpeg",
 ]

@@ -1174,6 +1174,33 @@ impl SabiApp {
         }
     }
 
+    /// ウィンドウの位置・大きさ・状態を覚えておく（閉じるときに保存する）。
+    fn track_window(&mut self, ctx: &egui::Context) {
+        let (inner, outer, maximized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect, v.maximized)
+        });
+        let maximized = maximized.unwrap_or(false);
+        let s = &mut self.settings;
+        s.window_fullscreen = self.fullscreen;
+        s.window_maximized = maximized;
+        // 全画面・最大化のときは、戻したときの位置と大きさを残しておく。
+        if self.fullscreen || maximized {
+            return;
+        }
+        if let Some(r) = inner {
+            s.window_width = r.width();
+            s.window_height = r.height();
+        }
+        if let Some(o) = outer {
+            s.window_x = Some(o.min.x);
+            s.window_y = Some(o.min.y);
+            s.window_outer_width = o.width();
+            s.window_outer_height = o.height();
+            s.window_scale = ctx.pixels_per_point();
+        }
+    }
+
     /// ズームのダイアログ：倍率を % で入れる。
     fn zoom_window(&mut self, ctx: &egui::Context) {
         let Some(mut percent) = self.zoom_dialog else {
@@ -1276,12 +1303,7 @@ impl eframe::App for SabiApp {
         if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
             self.fullscreen = fs;
         }
-        // 全画面・最大化でないときのウィンドウの大きさを覚えておく。
-        let (inner, maximized) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().maximized));
-        if let (Some(r), false, false) = (inner, self.fullscreen, maximized.unwrap_or(false)) {
-            self.settings.window_width = r.width();
-            self.settings.window_height = r.height();
-        }
+        self.track_window(&ctx);
 
         let mut actions = self.keyboard_actions(&ctx);
         let show_bars = !self.fullscreen;
