@@ -1037,6 +1037,61 @@ impl SabiApp {
                 {
                     actions.push(Action::ToggleStatusBar);
                 }
+                ui.menu_button(t("menu-window"), |ui| {
+                    for (key, action) in [
+                        ("menu-window-restore", Action::WindowRestore),
+                        ("menu-window-minimize", Action::WindowMinimize),
+                        ("menu-window-maximize", Action::WindowMaximize),
+                    ] {
+                        if ui.button(t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                    ui.separator();
+                    let s = &self.settings;
+                    for (value, key, action) in [
+                        (
+                            s.always_on_top,
+                            "menu-window-on-top",
+                            Action::ToggleAlwaysOnTop,
+                        ),
+                        (s.show_caption, "menu-window-caption", Action::ToggleCaption),
+                        (
+                            s.caption_full_path,
+                            "menu-window-full-path",
+                            Action::ToggleCaptionFullPath,
+                        ),
+                        (
+                            s.filename_in_fullscreen,
+                            "menu-window-name-fullscreen",
+                            Action::ToggleFilenameFullscreen,
+                        ),
+                        (
+                            s.filename_without_caption,
+                            "menu-window-name-no-caption",
+                            Action::ToggleFilenameNoCaption,
+                        ),
+                        (
+                            s.hide_cursor_in_fullscreen,
+                            "menu-window-hide-cursor",
+                            Action::ToggleHideCursor,
+                        ),
+                        (
+                            s.center_window,
+                            "menu-window-center",
+                            Action::ToggleCenterWindow,
+                        ),
+                        (
+                            s.restore_window_state,
+                            "menu-window-restore-state",
+                            Action::ToggleRestoreState,
+                        ),
+                    ] {
+                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
             });
             ui.menu_button(t("menu-list"), |ui| {
                 for (key, action, shortcut) in [
@@ -1293,13 +1348,12 @@ impl SabiApp {
                 let name = if self.settings.caption_full_path {
                     p.display().to_string()
                 } else {
-                    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+                    p.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
                 };
-                let tags: String = self
-                    .state_tags()
-                    .iter()
-                    .map(|k| self.i18n.tr(k))
-                    .collect();
+                let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
             None => app_info::APP_NAME.to_owned(),
@@ -1357,7 +1411,8 @@ impl SabiApp {
         if !(self.fullscreen && self.settings.hide_cursor_in_fullscreen) {
             return;
         }
-        let (idle, down) = ctx.input(|i| (i.pointer.time_since_last_movement(), i.pointer.any_down()));
+        let (idle, down) =
+            ctx.input(|i| (i.pointer.time_since_last_movement(), i.pointer.any_down()));
         if down {
             return;
         }
