@@ -15,6 +15,7 @@ mod resample;
 mod scaler;
 mod settings;
 mod view;
+mod webp_anim;
 mod window_pos;
 
 use std::path::PathBuf;

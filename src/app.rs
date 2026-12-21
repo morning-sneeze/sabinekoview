@@ -687,6 +687,36 @@ impl SabiApp {
         }
     }
 
+    /// 再生の速さの内訳（フレーム番号にマウスを重ねると出る）。遅い原因を確かめるため。
+    fn anim_stats_text(&self) -> String {
+        let stats = self.image.as_ref().and_then(|i| i.stream.as_ref()?.stats());
+        let Some(st) = stats else {
+            return self.i18n.tr("anim-stats-none");
+        };
+        let ms = |d: Duration| format!("{:.1}", d.as_secs_f64() * 1000.0);
+        let key = if st.cached {
+            "anim-stats-cached"
+        } else if st.decode >= st.delay {
+            "anim-stats-decode-bound"
+        } else if st.prepare >= st.delay {
+            "anim-stats-prepare-bound"
+        } else {
+            "anim-stats-ok"
+        };
+        format!(
+            "{}\n{}",
+            self.i18n.tr_args(
+                "anim-stats",
+                &[
+                    ("decode", &ms(st.decode)),
+                    ("prepare", &ms(st.prepare)),
+                    ("delay", &ms(st.delay)),
+                ],
+            ),
+            self.i18n.tr(key)
+        )
+    }
+
     fn image_size(&self) -> Option<Vec2> {
         self.image
             .as_ref()
@@ -1164,7 +1194,8 @@ impl SabiApp {
                             ("frame", &(self.anim_frame + 1).to_string()),
                             ("count", &count),
                         ],
-                    ));
+                    ))
+                    .on_hover_text(self.anim_stats_text());
                     ui.separator();
                 }
                 if let Some(i) = self.list.index {

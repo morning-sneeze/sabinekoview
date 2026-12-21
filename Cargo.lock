@@ -2194,6 +2194,7 @@ dependencies = [
  "fluent-bundle",
  "fontdb",
  "image",
+ "image-webp",
  "jiff",
  "moxcms",
  "serde",
