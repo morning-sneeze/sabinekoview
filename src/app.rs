@@ -48,6 +48,9 @@ enum Action {
     ZoomIn,
     ZoomOut,
     ToggleOriginalFit,
+    OriginalSize,
+    FitToWindow,
+    Scroll(ScrollDir, ScrollAmount),
     SetDisplayMode(DisplayMode),
     SetFitOption(FitOption),
     SetRotate(RotateOption),
@@ -78,6 +81,26 @@ enum Action {
     SetLanguage(LanguageSetting),
     ShowAbout,
     Exit,
+}
+
+/// キーでスクロールする向き（見える範囲を動かす向き）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ScrollDir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// キーでスクロールする量。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ScrollAmount {
+    /// 少し（表示領域の 1/10）
+    Small,
+    /// 表示領域の半分
+    Half,
+    /// 端まで
+    End,
 }
 
 /// 拡大縮小の方式を決める場面。
@@ -774,6 +797,41 @@ impl SabiApp {
                 }
                 self.want_window_fit = true;
             }
+            Action::OriginalSize => {
+                self.view.reset();
+                self.view.manual_zoom = Some(1.0);
+                self.want_window_fit = true;
+            }
+            Action::FitToWindow => {
+                self.view.reset();
+                // 表示モードが「そのまま」などのときも、ウィンドウに合わせる倍率にする。
+                if matches!(
+                    self.settings.display_mode,
+                    DisplayMode::Original | DisplayMode::WindowToImage
+                ) && let Some(size) = self.image_size()
+                {
+                    let mut fit = self.fit();
+                    fit.mode = DisplayMode::FitWindow;
+                    self.view.manual_zoom =
+                        Some(view::fit_scale(size, self.image_area.size(), &fit));
+                }
+                self.want_window_fit = true;
+            }
+            Action::Scroll(dir, amount) => {
+                let area = self.image_area.size();
+                let step = |len: f32| match amount {
+                    ScrollAmount::Small => len / 10.0,
+                    ScrollAmount::Half => len / 2.0,
+                    ScrollAmount::End => f32::INFINITY,
+                };
+                // 画像の位置は描くときに端で止まる。
+                match dir {
+                    ScrollDir::Up => self.view.pan.y += step(area.y),
+                    ScrollDir::Down => self.view.pan.y -= step(area.y),
+                    ScrollDir::Left => self.view.pan.x += step(area.x),
+                    ScrollDir::Right => self.view.pan.x -= step(area.x),
+                }
+            }
             Action::SetDisplayMode(mode) => {
                 self.settings.display_mode = mode;
                 self.view.reset();
@@ -883,32 +941,70 @@ impl SabiApp {
         }
     }
 
-    /// キー操作（段階2のキー設定までの仮の割り当て）。
+    /// キー操作。既定の割り当ては MassiGra 0.45 に合わせる（キー設定は段階2）。
+    /// テンキーは egui では普通の数字キーと見分けられないので、テンキー専用の割り当て
+    /// （位置指定スクロール、Num0・Num. の前後）は今は入れていない。
     fn keyboard_actions(&self, ctx: &egui::Context) -> Vec<Action> {
+        use ScrollAmount::{End, Half, Small};
+        use ScrollDir::{Down, Left, Right, Up};
+        let none = Modifiers::NONE;
+        let shift = Modifiers::SHIFT;
+        let ctrl = Modifiers::COMMAND;
+        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let bindings: &[(Modifiers, Key, Action)] = &[
-            (Modifiers::NONE, Key::ArrowRight, Action::Next),
-            (Modifiers::NONE, Key::PageDown, Action::Next),
-            (Modifiers::NONE, Key::Space, Action::Next),
-            (Modifiers::NONE, Key::ArrowLeft, Action::Prev),
-            (Modifiers::NONE, Key::PageUp, Action::Prev),
-            (Modifiers::NONE, Key::Backspace, Action::Prev),
-            (Modifiers::NONE, Key::Home, Action::First),
-            (Modifiers::NONE, Key::End, Action::Last),
-            (Modifiers::NONE, Key::Plus, Action::ZoomIn),
-            (Modifiers::NONE, Key::Equals, Action::ZoomIn),
-            (Modifiers::NONE, Key::Minus, Action::ZoomOut),
-            (Modifiers::NONE, Key::Num0, Action::ToggleOriginalFit),
-            (Modifiers::NONE, Key::Z, Action::ShowZoomDialog),
-            (Modifiers::NONE, Key::Enter, Action::ToggleFullscreen),
-            (Modifiers::NONE, Key::F11, Action::ToggleFullscreen),
-            (Modifiers::NONE, Key::Escape, Action::LeaveFullscreen),
+            // リスト
+            (none, Key::ArrowRight, Action::Next),
+            (none, Key::Space, Action::Next),
+            (none, Key::ArrowLeft, Action::Prev),
+            (none, Key::Backspace, Action::Prev),
+            (ctrl, Key::Home, Action::First),
+            (ctrl, Key::End, Action::Last),
+            // スクロール
+            (shift, Key::ArrowLeft, Action::Scroll(Left, Small)),
+            (shift, Key::ArrowRight, Action::Scroll(Right, Small)),
+            (shift, Key::ArrowUp, Action::Scroll(Up, Small)),
+            (shift, Key::ArrowDown, Action::Scroll(Down, Small)),
+            (shift, Key::PageUp, Action::Scroll(Left, Half)),
+            (shift, Key::PageDown, Action::Scroll(Right, Half)),
+            (shift, Key::Home, Action::Scroll(Left, End)),
+            (shift, Key::End, Action::Scroll(Right, End)),
+            (none, Key::PageUp, Action::Scroll(Up, Half)),
+            (none, Key::PageDown, Action::Scroll(Down, Half)),
+            (none, Key::Home, Action::Scroll(Up, End)),
+            (none, Key::End, Action::Scroll(Down, End)),
+            // 表示
+            (none, Key::Plus, Action::ZoomIn),
+            (none, Key::Equals, Action::ZoomIn),
+            (none, Key::Semicolon, Action::ZoomIn),
+            (none, Key::Minus, Action::ZoomOut),
+            (shift, Key::Z, Action::ShowZoomDialog),
+            (shift, Key::L, Action::ToggleZoomLock),
+            (none, Key::G, Action::OriginalSize),
+            (none, Key::F, Action::FitToWindow),
+            (none, Key::Enter, Action::ToggleFullscreen),
+            (none, Key::M, Action::WindowMinimize),
+            (ctrl_shift, Key::C, Action::ToggleCaption),
+            (ctrl_shift, Key::M, Action::ToggleMenuBar),
+            (ctrl_shift, Key::S, Action::ToggleStatusBar),
+            // ファイル
+            (none, Key::Escape, Action::Exit),
         ];
+        // egui は余分な Shift・Alt を無視して照合するので、修飾キーの多い割り当てから試す
+        // （Shift+→ が「次のファイル」にならないように）。
+        let mut bindings = bindings.to_vec();
+        bindings.sort_by_key(|(m, _, _)| {
+            std::cmp::Reverse(u8::from(m.shift) + u8::from(m.command || m.ctrl) + u8::from(m.alt))
+        });
         let mut actions = Vec::new();
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
         let typing = self.zoom_dialog.is_some();
         ctx.input_mut(|i| {
-            for (m, k, a) in bindings {
-                if typing && *a != Action::LeaveFullscreen {
+            for (m, k, a) in &bindings {
+                if typing {
+                    // ダイアログに入力している間は、Esc でダイアログだけを閉じる。
+                    if *k == Key::Escape && i.consume_key(*m, *k) {
+                        actions.push(Action::LeaveFullscreen);
+                    }
                     continue;
                 }
                 if i.consume_key(*m, *k) {
@@ -923,7 +1019,10 @@ impl SabiApp {
         let t = |k: &str| self.i18n.tr(k);
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t("menu-file"), |ui| {
-                if ui.button(t("menu-file-exit")).clicked() {
+                if ui
+                    .add(egui::Button::new(t("menu-file-exit")).shortcut_text("Esc"))
+                    .clicked()
+                {
                     actions.push(Action::Exit);
                 }
             });
@@ -968,12 +1067,9 @@ impl SabiApp {
                 for (key, action, shortcut) in [
                     ("menu-view-zoom-in", Action::ZoomIn, "+"),
                     ("menu-view-zoom-out", Action::ZoomOut, "-"),
-                    ("menu-view-zoom-dialog", Action::ShowZoomDialog, "Z"),
-                    (
-                        "menu-view-toggle-original-fit",
-                        Action::ToggleOriginalFit,
-                        "0",
-                    ),
+                    ("menu-view-zoom-dialog", Action::ShowZoomDialog, "Shift+Z"),
+                    ("menu-view-original-size", Action::OriginalSize, "G"),
+                    ("menu-view-fit-to-window", Action::FitToWindow, "F"),
                     ("menu-view-fullscreen", Action::ToggleFullscreen, "Enter"),
                 ] {
                     if ui
@@ -1125,10 +1221,10 @@ impl SabiApp {
             });
             ui.menu_button(t("menu-list"), |ui| {
                 for (key, action, shortcut) in [
-                    ("menu-list-prev", Action::Prev, "←"),
-                    ("menu-list-next", Action::Next, "→"),
-                    ("menu-list-first", Action::First, "Home"),
-                    ("menu-list-last", Action::Last, "End"),
+                    ("menu-list-prev", Action::Prev, "BackSpace"),
+                    ("menu-list-next", Action::Next, "Space"),
+                    ("menu-list-first", Action::First, "Ctrl+Home"),
+                    ("menu-list-last", Action::Last, "Ctrl+End"),
                 ] {
                     if ui
                         .add(egui::Button::new(t(key)).shortcut_text(shortcut))
@@ -1252,8 +1348,16 @@ impl SabiApp {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, BACKGROUND);
 
+        // マウスの既定の割り当て（MassiGra 0.45）：左ダブルクリックで全画面、中クリックで終了、
+        // X2 クリックで「元のサイズで表示 / ウィンドウに合わせる」を交互に。
         if response.double_clicked() {
             actions.push(Action::ToggleFullscreen);
+        }
+        if response.clicked_by(egui::PointerButton::Middle) {
+            actions.push(Action::Exit);
+        }
+        if response.clicked_by(egui::PointerButton::Extra2) {
+            actions.push(Action::ToggleOriginalFit);
         }
 
         let Some(size) = self.image_size() else {
