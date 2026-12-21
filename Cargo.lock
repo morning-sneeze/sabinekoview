@@ -2143,11 +2143,14 @@ dependencies = [
  "fontdb",
  "image",
  "image-webp",
+ "moxcms",
  "serde",
  "sys-locale",
  "tempfile",
  "toml",
  "unic-langid",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

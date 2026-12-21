@@ -14,6 +14,11 @@ publish = false
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
 egui = { version = "0.38", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+# 色の管理（image クレートも使っている純Rustの実装。BSD-3-Clause OR Apache-2.0）
+moxcms = "0.8"
+# CMYK の JPEG を、色変換の前の CMYK のまま読むため（image クレートの JPEG デコーダーと同じもの）
+zune-jpeg = "0.5"
+zune-core = "0.5"
 fontdb = "0.24"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
