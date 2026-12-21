@@ -12,6 +12,7 @@ use image::RgbaImage;
 
 use crate::anim_stream::AnimStream;
 use crate::decode::{self, Decoded};
+use crate::view::RotateOption;
 
 /// 1枚のフレームのテクスチャ。表示用の段（原寸、1/2、1/4 …）を持つ。
 pub struct FrameTextures {
@@ -23,8 +24,11 @@ pub struct FrameTextures {
 /// 読み込んだ画像。
 pub struct LoadedImage {
     pub path: PathBuf,
+    /// 表示する向き（回転オプションで回したあと）の大きさ。
     pub width: u32,
     pub height: u32,
+    /// 回転オプションで時計回りに回した回数（0〜3）。
+    pub quarter_turns: u8,
     /// 元のファイルの形式名。
     pub format: String,
     /// ファイルが途中で切れていて、読めた部分だけを表示している。
@@ -57,6 +61,15 @@ impl LoadedImage {
             None => Some(1),
         }
     }
+
+    /// 回す前の、元の画像の大きさ。
+    pub fn original_size(&self) -> (u32, u32) {
+        if self.quarter_turns % 2 == 1 {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
+    }
 }
 
 /// 読み込みの条件。変わったら先読みした画像は使えない。
@@ -65,12 +78,15 @@ pub struct LoadOptions {
     pub max_texture_side: usize,
     pub texture_options: TextureOptions,
     pub animate: bool,
+    pub rotate: RotateOption,
 }
 
 impl LoadOptions {
     /// 同じ見た目の結果になるか（テクスチャの上限は、途中で分かることがあるので比べない）。
     pub fn same_result(&self, other: &LoadOptions) -> bool {
-        self.texture_options == other.texture_options && self.animate == other.animate
+        self.texture_options == other.texture_options
+            && self.animate == other.animate
+            && self.rotate == other.rotate
     }
 }
 
@@ -166,10 +182,18 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     let start = Instant::now();
     let file_size = std::fs::metadata(&req.path).map(|m| m.len()).unwrap_or(0);
     let decoded: Decoded = decode::decode(&req.path, req.options.animate)?;
-    let (width, height) = (decoded.width(), decoded.height());
+    let turns = req
+        .options
+        .rotate
+        .quarter_turns(decoded.width(), decoded.height());
+    let (width, height) = if turns % 2 == 1 {
+        (decoded.height(), decoded.width())
+    } else {
+        (decoded.width(), decoded.height())
+    };
     let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
-    let levels = build_levels(decoded.first.image);
+    let levels = build_levels(rotate(decoded.first.image, turns));
     let base_level = levels
         .iter()
         .position(|l| l.width() as usize <= max && l.height() as usize <= max)
@@ -189,7 +213,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = decoded.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
-            build_levels(img)
+            build_levels(rotate(img, turns))
                 .into_iter()
                 .skip(base_level)
                 .map(|l| {
@@ -203,6 +227,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         path: req.path.clone(),
         width,
         height,
+        quarter_turns: turns,
         format: decoded.format,
         truncated: decoded.truncated,
         frames: vec![FrameTextures {
@@ -217,6 +242,17 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         file_size,
         load_time: start.elapsed(),
     })
+}
+
+/// 時計回りに `turns` 回、90° 回す。
+fn rotate(img: RgbaImage, turns: u8) -> RgbaImage {
+    use image::imageops;
+    match turns % 4 {
+        1 => imageops::rotate90(&img),
+        2 => imageops::rotate180(&img),
+        3 => imageops::rotate270(&img),
+        _ => img,
+    }
 }
 
 /// 段の最小の大きさ。これより小さい段は作らない。

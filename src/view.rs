@@ -1,18 +1,138 @@
 //! 表示の倍率と位置の計算（描画から切り離してテストできるようにする）。
 
-use egui::{Rect, Vec2, vec2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
-/// 表示オプション（MassiGraの「表示オプション」のうち段階1で入れるもの）。
+/// 表示オプション（シート No.90）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisplayMode {
+    /// ウィンドウを画像に合わせる（画像はそのままのサイズ、ウィンドウの大きさを変える）。
+    WindowToImage,
     /// 画像をウィンドウに合わせる（拡大も縮小もする）。
+    /// 「デスクトップに合わせる」は対応しない（2026-12-21決定）。試しの版で保存された設定はこれに読み替える。
+    #[serde(alias = "fit-desktop")]
     FitWindow,
     /// 大きい画像だけウィンドウに合わせる（縮小だけ）。
+    #[serde(alias = "fit-large-desktop")]
     FitLargeOnly,
     /// そのままのサイズ。
     Original,
+}
+
+impl DisplayMode {
+    pub const ALL: [(DisplayMode, &'static str); 4] = [
+        (DisplayMode::WindowToImage, "menu-view-window-to-image"),
+        (DisplayMode::FitWindow, "menu-view-fit-window"),
+        (DisplayMode::FitLargeOnly, "menu-view-fit-large-only"),
+        (DisplayMode::Original, "menu-view-original"),
+    ];
+
+    /// ウィンドウの大きさを画像に合わせて変えるモードか。
+    pub fn resizes_window(self) -> bool {
+        self == DisplayMode::WindowToImage
+    }
+}
+
+/// フィットオプション（シート No.91）：合わせるときに、どの辺を基準にするか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FitOption {
+    /// ウィンドウ内に収める。
+    Inside,
+    /// 幅に合わせる。
+    Width,
+    /// 高さに合わせる。
+    Height,
+    /// 幅か高さのどちらかに合わせる（隙間ができないよう、はみ出す側はスクロールで見る）。
+    Either,
+}
+
+impl FitOption {
+    pub const ALL: [(FitOption, &'static str); 4] = [
+        (FitOption::Inside, "menu-fit-inside"),
+        (FitOption::Width, "menu-fit-width"),
+        (FitOption::Height, "menu-fit-height"),
+        (FitOption::Either, "menu-fit-either"),
+    ];
+
+    fn scale(self, image: Vec2, area: Vec2) -> f32 {
+        let (sx, sy) = (area.x / image.x, area.y / image.y);
+        match self {
+            FitOption::Inside => sx.min(sy),
+            FitOption::Width => sx,
+            FitOption::Height => sy,
+            FitOption::Either => sx.max(sy),
+        }
+    }
+}
+
+/// 回転オプション（シート No.92）：表示するときに画像を回す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RotateOption {
+    None,
+    Left,
+    Right,
+    PortraitLeft,
+    PortraitRight,
+    LandscapeLeft,
+    LandscapeRight,
+    Half,
+}
+
+impl RotateOption {
+    pub const ALL: [(RotateOption, &'static str); 8] = [
+        (RotateOption::None, "menu-rotate-none"),
+        (RotateOption::Left, "menu-rotate-left"),
+        (RotateOption::Right, "menu-rotate-right"),
+        (RotateOption::PortraitLeft, "menu-rotate-portrait-left"),
+        (RotateOption::PortraitRight, "menu-rotate-portrait-right"),
+        (RotateOption::LandscapeLeft, "menu-rotate-landscape-left"),
+        (RotateOption::LandscapeRight, "menu-rotate-landscape-right"),
+        (RotateOption::Half, "menu-rotate-half"),
+    ];
+
+    /// 時計回りに何回 90° 回すか（0〜3）。正方形は縦長にも横長にも数えない。
+    pub fn quarter_turns(self, width: u32, height: u32) -> u8 {
+        let portrait = height > width;
+        let landscape = width > height;
+        match self {
+            RotateOption::None => 0,
+            RotateOption::Right => 1,
+            RotateOption::Half => 2,
+            RotateOption::Left => 3,
+            RotateOption::PortraitRight if portrait => 1,
+            RotateOption::PortraitLeft if portrait => 3,
+            RotateOption::LandscapeRight if landscape => 1,
+            RotateOption::LandscapeLeft if landscape => 3,
+            _ => 0,
+        }
+    }
+}
+
+/// 倍率と置き方を決める条件。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub mode: DisplayMode,
+    pub option: FitOption,
+    /// ウィンドウ（デスクトップ）に合わせるときの拡大の上限（倍率）。None なら上限なし。
+    pub max_enlarge: Option<f32>,
+    /// 画像を中央に置く。外すと左上に寄せる。
+    pub center: bool,
+}
+
+impl Fit {
+    /// テスト用：そのほかは既定の条件。
+    #[cfg(test)]
+    pub fn mode(mode: DisplayMode) -> Self {
+        Fit {
+            mode,
+            option: FitOption::Inside,
+            max_enlarge: None,
+            center: true,
+        }
+    }
 }
 
 /// ズームの段階（倍率）。
@@ -53,15 +173,19 @@ pub const MIN_ZOOM: f32 = 0.01;
 pub const MAX_ZOOM: f32 = 32.0;
 
 /// 表示モードでの倍率。
-pub fn fit_scale(image: Vec2, area: Vec2, mode: DisplayMode) -> f32 {
+pub fn fit_scale(image: Vec2, area: Vec2, fit: &Fit) -> f32 {
     if image.x <= 0.0 || image.y <= 0.0 || area.x <= 0.0 || area.y <= 0.0 {
         return 1.0;
     }
-    let fit = (area.x / image.x).min(area.y / image.y);
-    match mode {
-        DisplayMode::FitWindow => fit,
-        DisplayMode::FitLargeOnly => fit.min(1.0),
-        DisplayMode::Original => 1.0,
+    let s = fit.option.scale(image, area);
+    let s = match fit.mode {
+        DisplayMode::FitWindow => s,
+        DisplayMode::FitLargeOnly => s.min(1.0),
+        DisplayMode::WindowToImage | DisplayMode::Original => 1.0,
+    };
+    match fit.max_enlarge {
+        Some(max) if s > 1.0 => s.min(max.max(1.0)),
+        _ => s,
     }
 }
 
@@ -80,47 +204,76 @@ pub fn zoom_step(current: f32, up: bool) -> f32 {
 }
 
 /// 表示の状態：手動の倍率（無ければ表示モードに従う）と、スクロール位置。
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewState {
     /// 手動で決めた倍率。None なら表示モードの倍率。
     pub manual_zoom: Option<f32>,
     /// 画像の中心が表示領域の中心からどれだけずれているか（画面上のピクセル）。
     pub pan: Vec2,
+    /// 次に描くとき、画像の左上から見せる（中央に置かない設定のとき）。
+    start_at_top_left: bool,
+}
+
+impl Default for ViewState {
+    fn default() -> Self {
+        Self {
+            manual_zoom: None,
+            pan: Vec2::ZERO,
+            start_at_top_left: true,
+        }
+    }
 }
 
 impl ViewState {
-    pub fn scale(&self, image: Vec2, area: Vec2, mode: DisplayMode) -> f32 {
+    pub fn scale(&self, image: Vec2, area: Vec2, fit: &Fit) -> f32 {
         self.manual_zoom
-            .unwrap_or_else(|| fit_scale(image, area, mode))
+            .unwrap_or_else(|| fit_scale(image, area, fit))
             .clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
-    /// 画像を描く位置。表示領域より小さい向きは中央に置き、大きい向きは端がはみ出さないようにする。
-    pub fn image_rect(&mut self, image: Vec2, area: Rect, mode: DisplayMode) -> Rect {
-        let scale = self.scale(image, area.size(), mode);
+    /// 画像を描く位置。表示領域より小さい向きは中央（または左上）に置き、
+    /// 大きい向きは端がはみ出さないようにする。
+    pub fn image_rect(&mut self, image: Vec2, area: Rect, fit: &Fit) -> Rect {
+        let scale = self.scale(image, area.size(), fit);
         let size = image * scale;
+        if !fit.center && self.start_at_top_left {
+            // はみ出す向きは、左上の端から見せる。
+            self.pan = vec2(f32::INFINITY, f32::INFINITY);
+        }
+        self.start_at_top_left = false;
         self.pan = clamp_pan(self.pan, size, area.size());
-        Rect::from_center_size(area.center() + self.pan, size)
+        let mut rect = Rect::from_center_size(area.center() + self.pan, size);
+        if !fit.center {
+            // 収まる向きは左上に寄せる。
+            if size.x <= area.width() {
+                rect = rect.translate(vec2(area.left() - rect.left(), 0.0));
+            }
+            if size.y <= area.height() {
+                rect = rect.translate(vec2(0.0, area.top() - rect.top()));
+            }
+        }
+        rect
     }
 
     /// `anchor`（表示領域の中心からの位置）を動かさずに倍率を変える。
-    pub fn zoom_to(
-        &mut self,
-        new_scale: f32,
-        anchor: Vec2,
-        image: Vec2,
-        area: Rect,
-        mode: DisplayMode,
-    ) {
-        let old = self.scale(image, area.size(), mode);
+    pub fn zoom_to(&mut self, new_scale: f32, anchor: Vec2, image: Vec2, area: Rect, fit: &Fit) {
+        let old = self.scale(image, area.size(), fit);
         let new = new_scale.clamp(MIN_ZOOM, MAX_ZOOM);
         self.pan = anchor - (anchor - self.pan) * (new / old);
         self.manual_zoom = Some(new);
         self.pan = clamp_pan(self.pan, image * new, area.size());
+        self.start_at_top_left = false;
     }
 
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// 画像を替えたとき：ズーム固定なら倍率は残し、位置は最初に戻す。
+    pub fn reset_keep_zoom(&mut self) {
+        let zoom = self.manual_zoom;
+        self.reset();
+        self.manual_zoom = zoom;
     }
 }
 
@@ -129,6 +282,25 @@ fn clamp_pan(pan: Vec2, size: Vec2, area: Vec2) -> Vec2 {
     let lx = limit(size.x, area.x);
     let ly = limit(size.y, area.y);
     vec2(pan.x.clamp(-lx, lx), pan.y.clamp(-ly, ly))
+}
+
+/// 大きさを変えたウィンドウが画面からはみ出さない位置（左上）。動かす必要が無ければ None。
+/// egui からはモニターの位置が分からないので、同じ大きさのモニターが並んでいるとみなして
+/// 今の位置からモニターの範囲を推し量る（OSの作業領域を使う補正は、ウィンドウ位置の保存と一緒に入れる）。
+pub fn keep_on_screen(outer_min: Pos2, new_size: Vec2, monitor: Vec2) -> Option<Pos2> {
+    if monitor.x <= 0.0 || monitor.y <= 0.0 {
+        return None;
+    }
+    let origin = pos2(
+        (outer_min.x / monitor.x).floor() * monitor.x,
+        (outer_min.y / monitor.y).floor() * monitor.y,
+    );
+    let max = origin + (monitor - new_size).max(Vec2::ZERO);
+    let p = pos2(
+        outer_min.x.clamp(origin.x, max.x),
+        outer_min.y.clamp(origin.y, max.y),
+    );
+    ((p - outer_min).length() > 0.5).then_some(p)
 }
 
 /// 表示用の縮小画像の段（0 が原寸、1 が 1/2 …）のうち、倍率 `scale` で描くのに使う段。
@@ -148,7 +320,6 @@ pub fn pick_level(scale: f32, base_level: usize, levels: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::pos2;
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
@@ -159,12 +330,27 @@ mod tests {
         let area = vec2(800.0, 600.0);
         let big = vec2(1600.0, 900.0);
         let small = vec2(200.0, 100.0);
-        assert_eq!(fit_scale(big, area, DisplayMode::FitWindow), 0.5);
-        assert_eq!(fit_scale(big, area, DisplayMode::FitLargeOnly), 0.5);
-        assert_eq!(fit_scale(small, area, DisplayMode::FitWindow), 4.0);
-        assert_eq!(fit_scale(small, area, DisplayMode::FitLargeOnly), 1.0);
-        assert_eq!(fit_scale(big, area, DisplayMode::Original), 1.0);
-        assert_eq!(fit_scale(vec2(0.0, 0.0), area, DisplayMode::FitWindow), 1.0);
+        assert_eq!(
+            fit_scale(big, area, &Fit::mode(DisplayMode::FitWindow)),
+            0.5
+        );
+        assert_eq!(
+            fit_scale(big, area, &Fit::mode(DisplayMode::FitLargeOnly)),
+            0.5
+        );
+        assert_eq!(
+            fit_scale(small, area, &Fit::mode(DisplayMode::FitWindow)),
+            4.0
+        );
+        assert_eq!(
+            fit_scale(small, area, &Fit::mode(DisplayMode::FitLargeOnly)),
+            1.0
+        );
+        assert_eq!(fit_scale(big, area, &Fit::mode(DisplayMode::Original)), 1.0);
+        assert_eq!(
+            fit_scale(vec2(0.0, 0.0), area, &Fit::mode(DisplayMode::FitWindow)),
+            1.0
+        );
     }
 
     #[test]
@@ -187,7 +373,7 @@ mod tests {
         let r = v.image_rect(
             vec2(100.0, 50.0),
             rect(0.0, 0.0, 800.0, 600.0),
-            DisplayMode::Original,
+            &Fit::mode(DisplayMode::Original),
         );
         assert_eq!(r, rect(350.0, 275.0, 450.0, 325.0));
         assert_eq!(v.pan, Vec2::ZERO);
@@ -202,7 +388,7 @@ mod tests {
         let r = v.image_rect(
             vec2(1000.0, 1000.0),
             rect(0.0, 0.0, 800.0, 600.0),
-            DisplayMode::Original,
+            &Fit::mode(DisplayMode::Original),
         );
         // 左端・下端が表示領域の端にそろう。
         assert_eq!(r.min.x, 0.0);
@@ -218,10 +404,10 @@ mod tests {
             ..Default::default()
         };
         let anchor = vec2(100.0, 50.0);
-        let r0 = v.image_rect(img, area, DisplayMode::Original);
+        let r0 = v.image_rect(img, area, &Fit::mode(DisplayMode::Original));
         let p_img = (area.center() + anchor - r0.min) / 1.0;
-        v.zoom_to(2.0, anchor, img, area, DisplayMode::Original);
-        let r1 = v.image_rect(img, area, DisplayMode::Original);
+        v.zoom_to(2.0, anchor, img, area, &Fit::mode(DisplayMode::Original));
+        let r1 = v.image_rect(img, area, &Fit::mode(DisplayMode::Original));
         let p_screen = r1.min + p_img * 2.0;
         assert!((p_screen - (area.center() + anchor)).length() < 0.01);
     }
@@ -241,5 +427,94 @@ mod tests {
             "原寸がテクスチャの上限を超える場合"
         );
         assert_eq!(pick_level(1.0, 0, 0), 0);
+    }
+
+    #[test]
+    fn fit_options() {
+        let area = vec2(800.0, 600.0);
+        let img = vec2(1600.0, 600.0);
+        let mut f = Fit::mode(DisplayMode::FitWindow);
+        f.option = FitOption::Width;
+        assert_eq!(fit_scale(img, area, &f), 0.5);
+        f.option = FitOption::Height;
+        assert_eq!(fit_scale(img, area, &f), 1.0);
+        f.option = FitOption::Either;
+        assert_eq!(fit_scale(img, area, &f), 1.0, "隙間ができない側");
+        f.option = FitOption::Inside;
+        assert_eq!(fit_scale(img, area, &f), 0.5);
+
+        // ウィンドウを画像に合わせるときは、画像はそのままのサイズ。
+        let d = Fit::mode(DisplayMode::WindowToImage);
+        assert_eq!(fit_scale(vec2(3200.0, 1200.0), area, &d), 1.0);
+    }
+
+    #[test]
+    fn max_enlarge_limits_only_enlarging() {
+        let mut f = Fit::mode(DisplayMode::FitWindow);
+        f.max_enlarge = Some(2.0);
+        let area = vec2(800.0, 600.0);
+        assert_eq!(fit_scale(vec2(100.0, 100.0), area, &f), 2.0);
+        assert_eq!(fit_scale(vec2(1600.0, 1200.0), area, &f), 0.5);
+    }
+
+    #[test]
+    fn top_left_alignment() {
+        let mut f = Fit::mode(DisplayMode::Original);
+        f.center = false;
+        let area = rect(0.0, 0.0, 800.0, 600.0);
+        let mut v = ViewState::default();
+        let r = v.image_rect(vec2(100.0, 50.0), area, &f);
+        assert_eq!(r, rect(0.0, 0.0, 100.0, 50.0));
+        // 大きい画像は左上の端から見せ、そのあとはスクロールできる。
+        let mut v = ViewState::default();
+        let r = v.image_rect(vec2(1000.0, 1000.0), area, &f);
+        assert_eq!(r.min, pos2(0.0, 0.0));
+        v.pan -= vec2(50.0, 50.0);
+        let r = v.image_rect(vec2(1000.0, 1000.0), area, &f);
+        assert_eq!(r.min, pos2(-50.0, -50.0));
+    }
+
+    #[test]
+    fn rotate_options() {
+        use RotateOption::*;
+        assert_eq!(None.quarter_turns(4, 3), 0);
+        assert_eq!(Right.quarter_turns(4, 3), 1);
+        assert_eq!(Left.quarter_turns(4, 3), 3);
+        assert_eq!(Half.quarter_turns(4, 3), 2);
+        assert_eq!(PortraitLeft.quarter_turns(3, 4), 3);
+        assert_eq!(PortraitLeft.quarter_turns(4, 3), 0);
+        assert_eq!(LandscapeRight.quarter_turns(4, 3), 1);
+        assert_eq!(LandscapeRight.quarter_turns(3, 4), 0);
+        assert_eq!(PortraitRight.quarter_turns(4, 4), 0, "正方形は回さない");
+    }
+
+    #[test]
+    fn window_is_kept_on_screen() {
+        let m = vec2(1920.0, 1080.0);
+        assert_eq!(
+            keep_on_screen(pos2(100.0, 100.0), vec2(800.0, 600.0), m),
+            None
+        );
+        assert_eq!(
+            keep_on_screen(pos2(300.0, 100.0), vec2(1800.0, 1000.0), m),
+            Some(pos2(120.0, 80.0))
+        );
+        // 右のモニターの上でも、そのモニターの中に収める。
+        assert_eq!(
+            keep_on_screen(pos2(2200.0, 100.0), vec2(1800.0, 1000.0), m),
+            Some(pos2(2040.0, 80.0))
+        );
+    }
+
+    #[test]
+    fn removed_desktop_modes_are_read_as_window_modes() {
+        #[derive(serde::Deserialize)]
+        struct S {
+            m: DisplayMode,
+        }
+        let m = |v: &str| toml::from_str::<S>(&format!("m = \"{v}\"")).unwrap().m;
+        assert_eq!(m("fit-desktop"), DisplayMode::FitWindow);
+        assert_eq!(m("fit-large-desktop"), DisplayMode::FitLargeOnly);
+        assert_eq!(m("window-to-image"), DisplayMode::WindowToImage);
     }
 }

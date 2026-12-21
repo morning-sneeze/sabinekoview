@@ -18,7 +18,7 @@ use crate::loader::{LoadOptions, LoadedImage, Loader, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{self, LanguageSetting, Settings};
-use crate::view::{self, DisplayMode, ViewState};
+use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
 const BACKGROUND: Color32 = Color32::from_gray(24);
@@ -28,6 +28,11 @@ const CHECKER_CELL: f32 = 8.0;
 const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
 const TOAST_SECONDS: f64 = 4.0;
+/// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
+const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
+/// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
+/// winit はOSの作業領域を教えてくれないので、決め打ちにする。
+const TASKBAR_ALLOWANCE: f32 = 48.0;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -42,6 +47,11 @@ enum Action {
     ZoomOut,
     ToggleOriginalFit,
     SetDisplayMode(DisplayMode),
+    SetFitOption(FitOption),
+    SetRotate(RotateOption),
+    ToggleZoomLock,
+    ToggleCenterImage,
+    ShowZoomDialog,
     ToggleFullscreen,
     LeaveFullscreen,
     ToggleMenuBar,
@@ -148,6 +158,12 @@ pub struct SabiApp {
     toast: Option<(String, f64)>,
     /// 起動時に開くファイル（最初の描画で開く）。
     initial_path: Option<PathBuf>,
+    /// 画像に合わせてウィンドウの大きさを変える（次の描画の終わりに行う）。
+    want_window_fit: bool,
+    /// ズームのダイアログ（開いていれば入力中の倍率 %）。
+    zoom_dialog: Option<f32>,
+    /// ズームのダイアログを開いたばかり（入力欄に入力を向ける）。
+    zoom_dialog_opened: bool,
 }
 
 impl SabiApp {
@@ -219,6 +235,9 @@ impl SabiApp {
             image_area: Rect::NOTHING,
             toast: None,
             initial_path: None,
+            want_window_fit: false,
+            zoom_dialog: None,
+            zoom_dialog_opened: false,
         };
         // 設定の警告は翻訳が決まってから文章にする。
         app.translate_startup_warnings();
@@ -265,6 +284,7 @@ impl SabiApp {
                 ..TextureOptions::LINEAR
             },
             animate: self.settings.animate,
+            rotate: self.settings.rotate,
         }
     }
 
@@ -321,9 +341,17 @@ impl SabiApp {
         }
         self.error = None;
         self.wheel_accum = 0.0;
-        if !reloaded {
+        // 拡大縮小エンジンの結果は前の画像（または回す前の画像）のものなので捨てる。
+        self.scaled = None;
+        self.scale_requested = None;
+        if reloaded {
+            // 設定を変えて読み直しただけなら、倍率と位置はそのまま。
+        } else if self.settings.zoom_lock {
+            self.view.reset_keep_zoom();
+        } else {
             self.view.reset();
         }
+        self.want_window_fit = true;
         self.prefetch_neighbors(ctx);
     }
 
@@ -591,6 +619,61 @@ impl SabiApp {
         }
     }
 
+    /// 倍率と置き方を決める条件。
+    fn fit(&self) -> Fit {
+        let s = &self.settings;
+        Fit {
+            mode: s.display_mode,
+            option: s.fit_option,
+            max_enlarge: (s.fit_max_enlarge_percent > 0)
+                .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
+            // 全画面では常に中央に置く。
+            center: s.center_image || self.fullscreen,
+        }
+    }
+
+    /// 表示モードが「ウィンドウを画像に合わせる」などのとき、ウィンドウの大きさを画像に合わせる。
+    fn fit_window_to_image(&mut self, ctx: &egui::Context) {
+        if !std::mem::take(&mut self.want_window_fit)
+            || self.fullscreen
+            || !self.settings.display_mode.resizes_window()
+        {
+            return;
+        }
+        let Some(size) = self.image_size() else {
+            return;
+        };
+        let (inner, maximized, monitor, outer) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.maximized, v.monitor_size, v.outer_rect)
+        });
+        if maximized == Some(true) {
+            return;
+        }
+        let Some(inner) = inner else { return };
+        let area = self.image_area.size();
+        let fit = self.fit();
+        let scale = self.view.scale(size, area, &fit);
+        // メニューバーやステータスバーなど、画像以外の部分の大きさ。
+        let bars = inner.size() - area;
+        let mut want = (size * scale).round() + bars;
+        if let Some(m) = monitor {
+            let frame = outer.map(|o| o.size() - inner.size()).unwrap_or(Vec2::ZERO);
+            want = want.min(m - frame - vec2(0.0, TASKBAR_ALLOWANCE));
+        }
+        let want = want.max(MIN_AUTO_WINDOW);
+        if (want - inner.size()).length() > 1.0 {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
+            // 大きくしたウィンドウが画面からはみ出すなら、内側へ動かす。
+            if let (Some(o), Some(m)) = (outer, monitor) {
+                let new_outer = want + (o.size() - inner.size());
+                if let Some(p) = view::keep_on_screen(o.min, new_outer, m) {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(p));
+                }
+            }
+        }
+    }
+
     /// 再生の速さの内訳（フレーム番号にマウスを重ねると出る）。遅い原因を確かめるため。
     fn anim_stats_text(&self) -> String {
         let stats = self.image.as_ref().and_then(|i| i.stream.as_ref()?.stats());
@@ -629,10 +712,7 @@ impl SabiApp {
 
     fn current_scale(&self) -> Option<f32> {
         let size = self.image_size()?;
-        Some(
-            self.view
-                .scale(size, self.image_area.size(), self.settings.display_mode),
-        )
+        Some(self.view.scale(size, self.image_area.size(), &self.fit()))
     }
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
@@ -656,13 +736,10 @@ impl SabiApp {
             Action::ZoomIn | Action::ZoomOut => {
                 if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
                     let new = view::zoom_step(scale, action == Action::ZoomIn);
-                    self.view.zoom_to(
-                        new,
-                        Vec2::ZERO,
-                        size,
-                        self.image_area,
-                        self.settings.display_mode,
-                    );
+                    let fit = self.fit();
+                    self.view
+                        .zoom_to(new, Vec2::ZERO, size, self.image_area, &fit);
+                    self.want_window_fit = true;
                 }
             }
             Action::ToggleOriginalFit => {
@@ -670,27 +747,52 @@ impl SabiApp {
                 self.view.reset();
                 if !at_original {
                     self.view.manual_zoom = Some(1.0);
-                } else if self.settings.display_mode == DisplayMode::Original {
+                } else if matches!(
+                    self.settings.display_mode,
+                    DisplayMode::Original | DisplayMode::WindowToImage
+                ) {
                     // 表示モードが「そのまま」のときは、ウィンドウに合わせる倍率へ切り替える。
                     if let Some(size) = self.image_size() {
-                        self.view.manual_zoom = Some(view::fit_scale(
-                            size,
-                            self.image_area.size(),
-                            DisplayMode::FitWindow,
-                        ));
+                        let mut fit = self.fit();
+                        fit.mode = DisplayMode::FitWindow;
+                        self.view.manual_zoom =
+                            Some(view::fit_scale(size, self.image_area.size(), &fit));
                     }
                 }
+                self.want_window_fit = true;
             }
             Action::SetDisplayMode(mode) => {
                 self.settings.display_mode = mode;
                 self.view.reset();
+                self.want_window_fit = true;
+            }
+            Action::SetFitOption(option) => {
+                self.settings.fit_option = option;
+                self.view.reset();
+                self.want_window_fit = true;
+            }
+            Action::SetRotate(rotate) => {
+                self.settings.rotate = rotate;
+                // 回した画素を作り直す。
+                self.reload_current(ctx);
+            }
+            Action::ToggleZoomLock => self.settings.zoom_lock = !self.settings.zoom_lock,
+            Action::ToggleCenterImage => {
+                self.settings.center_image = !self.settings.center_image;
+                self.view.reset_keep_zoom();
+            }
+            Action::ShowZoomDialog => {
+                self.zoom_dialog = self.current_scale().map(|s| (s * 100.0).round());
+                self.zoom_dialog_opened = true;
             }
             Action::ToggleFullscreen => {
                 self.fullscreen = !self.fullscreen;
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
             }
             Action::LeaveFullscreen => {
-                if self.fullscreen {
+                if self.zoom_dialog.is_some() {
+                    self.zoom_dialog = None;
+                } else if self.fullscreen {
                     self.fullscreen = false;
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 }
@@ -742,13 +844,19 @@ impl SabiApp {
             (Modifiers::NONE, Key::Equals, Action::ZoomIn),
             (Modifiers::NONE, Key::Minus, Action::ZoomOut),
             (Modifiers::NONE, Key::Num0, Action::ToggleOriginalFit),
+            (Modifiers::NONE, Key::Z, Action::ShowZoomDialog),
             (Modifiers::NONE, Key::Enter, Action::ToggleFullscreen),
             (Modifiers::NONE, Key::F11, Action::ToggleFullscreen),
             (Modifiers::NONE, Key::Escape, Action::LeaveFullscreen),
         ];
         let mut actions = Vec::new();
+        // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
+        let typing = self.zoom_dialog.is_some();
         ctx.input_mut(|i| {
             for (m, k, a) in bindings {
+                if typing && *a != Action::LeaveFullscreen {
+                    continue;
+                }
                 if i.consume_key(*m, *k) {
                     actions.push(*a);
                 }
@@ -766,22 +874,47 @@ impl SabiApp {
                 }
             });
             ui.menu_button(t("menu-view"), |ui| {
-                for (mode, key) in [
-                    (DisplayMode::FitWindow, "menu-view-fit-window"),
-                    (DisplayMode::FitLargeOnly, "menu-view-fit-large-only"),
-                    (DisplayMode::Original, "menu-view-original"),
-                ] {
-                    if ui
-                        .radio(self.settings.display_mode == mode, t(key))
-                        .clicked()
-                    {
-                        actions.push(Action::SetDisplayMode(mode));
+                ui.menu_button(t("menu-view-display-option"), |ui| {
+                    for (mode, key) in DisplayMode::ALL {
+                        if ui
+                            .radio(self.settings.display_mode == mode, t(key))
+                            .clicked()
+                        {
+                            actions.push(Action::SetDisplayMode(mode));
+                        }
                     }
+                });
+                ui.menu_button(t("menu-view-fit-option"), |ui| {
+                    for (option, key) in FitOption::ALL {
+                        if ui
+                            .radio(self.settings.fit_option == option, t(key))
+                            .clicked()
+                        {
+                            actions.push(Action::SetFitOption(option));
+                        }
+                    }
+                });
+                ui.menu_button(t("menu-view-rotate-option"), |ui| {
+                    for (rotate, key) in RotateOption::ALL {
+                        if ui.radio(self.settings.rotate == rotate, t(key)).clicked() {
+                            actions.push(Action::SetRotate(rotate));
+                        }
+                    }
+                });
+                if ui
+                    .checkbox(
+                        &mut self.settings.center_image.clone(),
+                        t("menu-view-center-image"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleCenterImage);
                 }
                 ui.separator();
                 for (key, action, shortcut) in [
                     ("menu-view-zoom-in", Action::ZoomIn, "+"),
                     ("menu-view-zoom-out", Action::ZoomOut, "-"),
+                    ("menu-view-zoom-dialog", Action::ShowZoomDialog, "Z"),
                     (
                         "menu-view-toggle-original-fit",
                         Action::ToggleOriginalFit,
@@ -795,6 +928,15 @@ impl SabiApp {
                     {
                         actions.push(action);
                     }
+                }
+                if ui
+                    .checkbox(
+                        &mut self.settings.zoom_lock.clone(),
+                        t("menu-view-zoom-lock"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleZoomLock);
                 }
                 ui.separator();
                 if ui
@@ -925,7 +1067,8 @@ impl SabiApp {
                     .unwrap_or_default();
                 ui.label(name);
                 ui.separator();
-                ui.label(format!("{} × {}", img.width, img.height));
+                let (w, h) = img.original_size();
+                ui.label(format!("{w} × {h}"));
                 ui.separator();
                 if img.is_animated() {
                     let count = img
@@ -998,7 +1141,7 @@ impl SabiApp {
             );
             return;
         };
-        let mode = self.settings.display_mode;
+        let fit = self.fit();
 
         // 左ドラッグでスクロール。
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -1030,8 +1173,9 @@ impl SabiApp {
             });
             if zoom != 1.0 {
                 let anchor = pointer.map(|p| p - area.center()).unwrap_or_default();
-                let scale = self.view.scale(size, area.size(), mode);
-                self.view.zoom_to(scale * zoom, anchor, size, area, mode);
+                let scale = self.view.scale(size, area.size(), &fit);
+                self.view.zoom_to(scale * zoom, anchor, size, area, &fit);
+                self.want_window_fit = true;
             } else {
                 let (lines, points) = wheel;
                 // マウスのホイールは1段ごと、タッチパッドの細かいスクロールはためてから送る。
@@ -1046,9 +1190,9 @@ impl SabiApp {
             }
         }
 
-        let rect = self.view.image_rect(size, area, mode);
+        let rect = self.view.image_rect(size, area, &fit);
         let rect = snap_rect(rect, ui.ctx().pixels_per_point());
-        let scale = self.view.scale(size, area.size(), mode) * ui.ctx().pixels_per_point();
+        let scale = self.view.scale(size, area.size(), &fit) * ui.ctx().pixels_per_point();
 
         // 透明部分のための市松模様。
         let cells = rect.size() / (CHECKER_CELL * 2.0);
@@ -1112,6 +1256,58 @@ impl SabiApp {
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+    }
+
+    /// ズームのダイアログ：倍率を % で入れる。
+    fn zoom_window(&mut self, ctx: &egui::Context) {
+        let Some(mut percent) = self.zoom_dialog else {
+            return;
+        };
+        let mut open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new(self.i18n.tr("zoom-dialog-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(self.i18n.tr("zoom-dialog-label"));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut percent)
+                            .range(view::MIN_ZOOM * 100.0..=view::MAX_ZOOM * 100.0)
+                            .speed(1.0)
+                            .suffix(" %"),
+                    );
+                    if std::mem::take(&mut self.zoom_dialog_opened) {
+                        r.request_focus();
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        apply = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button(self.i18n.tr("button-ok")).clicked() {
+                        apply = true;
+                    }
+                    if ui.button(self.i18n.tr("button-cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        self.zoom_dialog = Some(percent);
+        if apply {
+            if let Some(size) = self.image_size() {
+                let fit = self.fit();
+                self.view
+                    .zoom_to(percent / 100.0, Vec2::ZERO, size, self.image_area, &fit);
+                self.want_window_fit = true;
+            }
+            self.zoom_dialog = None;
+        } else if cancel || !open {
+            self.zoom_dialog = None;
         }
     }
 
@@ -1183,10 +1379,12 @@ impl eframe::App for SabiApp {
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
         self.about_window(&ctx);
+        self.zoom_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
         }
+        self.fit_window_to_image(&ctx);
         self.update_title(&ctx);
     }
 
