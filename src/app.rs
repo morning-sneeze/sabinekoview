@@ -15,6 +15,8 @@ use crate::file_list::FileList;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
 use crate::loader::{LoadOptions, LoadedImage, Loader, Request};
+use crate::resample::{Method, Params, Region};
+use crate::scaler::{Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{self, LanguageSetting, Settings};
 use crate::view::{self, DisplayMode, ViewState};
 
@@ -46,11 +48,61 @@ enum Action {
     ToggleStatusBar,
     ToggleInterpolate,
     ToggleAnimate,
+    ToggleInterpolateOut,
+    ToggleLinearLight,
+    SetMethod(MethodSlot, Method),
     ToggleAnimKeepTime,
     SetLanguage(LanguageSetting),
     ShowAbout,
     Exit,
 }
+
+/// 拡大縮小の方式を決める場面。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MethodSlot {
+    WindowShrink,
+    WindowEnlarge,
+    FullscreenShrink,
+    FullscreenEnlarge,
+}
+
+impl MethodSlot {
+    const ALL: [(MethodSlot, &'static str); 4] = [
+        (MethodSlot::WindowShrink, "menu-method-window-shrink"),
+        (MethodSlot::WindowEnlarge, "menu-method-window-enlarge"),
+        (
+            MethodSlot::FullscreenShrink,
+            "menu-method-fullscreen-shrink",
+        ),
+        (
+            MethodSlot::FullscreenEnlarge,
+            "menu-method-fullscreen-enlarge",
+        ),
+    ];
+
+    fn get(self, s: &Settings) -> Method {
+        match self {
+            MethodSlot::WindowShrink => s.window_shrink,
+            MethodSlot::WindowEnlarge => s.window_enlarge,
+            MethodSlot::FullscreenShrink => s.fullscreen_shrink,
+            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge,
+        }
+    }
+
+    fn set(self, s: &mut Settings, m: Method) {
+        match self {
+            MethodSlot::WindowShrink => s.window_shrink = m,
+            MethodSlot::WindowEnlarge => s.window_enlarge = m,
+            MethodSlot::FullscreenShrink => s.fullscreen_shrink = m,
+            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge = m,
+        }
+    }
+}
+
+/// 拡大縮小エンジンで出力を丸ごと作る大きさの上限（画素数）。超えたら見えている範囲だけを作る。
+const FULL_SCALE_MAX_PIXELS: u64 = 24_000_000;
+/// 見えている範囲だけを作るとき、まわりに余分に作る幅（画素）。スクロールしても作り直しを減らす。
+const SCALE_MARGIN: u32 = 512;
 
 pub struct SabiApp {
     settings: Settings,
@@ -70,6 +122,11 @@ pub struct SabiApp {
     /// アニメーションの表示中のフレームと、次のフレームに進む時刻（egui の時計で秒）。
     anim_frame: usize,
     anim_next: f64,
+
+    /// 拡大縮小エンジン。
+    scaler: Scaler,
+    scaled: Option<Scaled>,
+    scale_requested: Option<ScaleKey>,
 
     list: FileList,
     image: Option<LoadedImage>,
@@ -145,6 +202,9 @@ impl SabiApp {
             direction: 1,
             anim_frame: 0,
             anim_next: 0.0,
+            scaler: Scaler::new(ctx.clone()),
+            scaled: None,
+            scale_requested: None,
             list: FileList::default(),
             image: None,
             view: ViewState::default(),
@@ -291,6 +351,140 @@ impl SabiApp {
             })
             .collect();
         self.loader.prefetch(reqs);
+    }
+
+    fn poll_scaler(&mut self) {
+        while let Ok(r) = self.scaler.rx.try_recv() {
+            if self.scale_requested.as_ref() == Some(&r.key) {
+                self.scaled = Some(r);
+            }
+        }
+    }
+
+    /// 縮小か拡大か、と倍率から、使う方式を決める。
+    fn choose_method(&self, shrink: bool, percent: f32) -> Method {
+        let s = &self.settings;
+        let manual = self.view.manual_zoom.is_some();
+        let (shrink_m, enlarge_m) = if self.fullscreen {
+            (s.fullscreen_shrink, s.fullscreen_enlarge)
+        } else {
+            (s.window_shrink, s.window_enlarge)
+        };
+        if shrink {
+            if manual && !s.interpolate_on_zoom_out {
+                Method::Simple
+            } else {
+                shrink_m
+            }
+        } else if (s.simple_enlarge_from_percent > 0
+            && percent >= s.simple_enlarge_from_percent as f32 - 0.01)
+            || (manual && !s.interpolate_on_zoom_in)
+        {
+            Method::Simple
+        } else {
+            enlarge_m
+        }
+    }
+
+    /// 拡大縮小エンジンの結果を描く。まだ無ければ依頼して false を返す（その間は GPU で縮めた段を描く）。
+    fn draw_scaled(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: Rect,
+        area: Rect,
+    ) -> bool {
+        let Some(img) = &self.image else { return false };
+        // アニメーションの再生中は、GPU で縮めた段を描く（フレームごとに作り直すと間に合わない）。
+        if img.stream.is_some() {
+            return false;
+        }
+        let Some(source) = img.source.clone() else {
+            return false;
+        };
+        let ppp = ctx.pixels_per_point();
+        let dw = (rect.width() * ppp).round() as u32;
+        let dh = (rect.height() * ppp).round() as u32;
+        if dw == 0 || dh == 0 {
+            return true;
+        }
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        // 等倍なら、そのまま描く。
+        if dw == img.width && dh == img.height && img.base_level == 0 {
+            painter.image(img.frames[0].textures[0].id(), rect, uv, Color32::WHITE);
+            return true;
+        }
+        let visible = rect.intersect(area);
+        if !visible.is_positive() {
+            return true;
+        }
+        // 見えている範囲（出力の画素で）。
+        let vx0 = (((visible.min.x - rect.min.x) * ppp).floor().max(0.0) as u32).min(dw);
+        let vy0 = (((visible.min.y - rect.min.y) * ppp).floor().max(0.0) as u32).min(dh);
+        let vx1 = (((visible.max.x - rect.min.x) * ppp).ceil() as u32).min(dw);
+        let vy1 = (((visible.max.y - rect.min.y) * ppp).ceil() as u32).min(dh);
+        let max_side = (ctx.input(|i| i.max_texture_side) as u32).min(8192);
+        let shrink = dw < img.width || dh < img.height;
+        let percent = dw as f32 / img.width as f32 * 100.0;
+        let method = self.choose_method(shrink, percent);
+        let linear_light = self.settings.linear_light_display;
+
+        // 今の結果が使えるか（同じ大きさ・方式で、見えている範囲を覆っている）。
+        if let Some(sc) = &self.scaled {
+            let p = &sc.key.params;
+            let r = p.region;
+            if sc.key.path == img.path
+                && p.dst_width == dw
+                && p.dst_height == dh
+                && p.method == method
+                && p.linear_light == linear_light
+                && r.x <= vx0
+                && r.y <= vy0
+                && r.x + r.width >= vx1
+                && r.y + r.height >= vy1
+            {
+                let min = rect.min + vec2(r.x as f32, r.y as f32) / ppp;
+                let size = vec2(r.width as f32, r.height as f32) / ppp;
+                painter.image(
+                    sc.texture.id(),
+                    Rect::from_min_size(min, size),
+                    uv,
+                    Color32::WHITE,
+                );
+                return true;
+            }
+        }
+
+        let region =
+            if dw <= max_side && dh <= max_side && dw as u64 * dh as u64 <= FULL_SCALE_MAX_PIXELS {
+                Region::full(dw, dh)
+            } else {
+                let x0 = vx0.saturating_sub(SCALE_MARGIN);
+                let y0 = vy0.saturating_sub(SCALE_MARGIN);
+                let x1 = (vx1 + SCALE_MARGIN).min(dw).min(x0 + max_side);
+                let y1 = (vy1 + SCALE_MARGIN).min(dh).min(y0 + max_side);
+                Region {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                }
+            };
+        let key = ScaleKey {
+            path: img.path.clone(),
+            params: Params {
+                dst_width: dw,
+                dst_height: dh,
+                region,
+                method,
+                linear_light,
+            },
+        };
+        if self.scale_requested.as_ref() != Some(&key) {
+            self.scale_requested = Some(key.clone());
+            self.scaler.request(Job { key, source });
+        }
+        false
     }
 
     fn poll_loader(&mut self, ctx: &egui::Context) {
@@ -510,6 +704,13 @@ impl SabiApp {
                 // テクスチャの補間方法は作るときに決まるので読み直す。
                 self.reload_current(ctx);
             }
+            Action::ToggleInterpolateOut => {
+                self.settings.interpolate_on_zoom_out = !self.settings.interpolate_on_zoom_out
+            }
+            Action::ToggleLinearLight => {
+                self.settings.linear_light_display = !self.settings.linear_light_display
+            }
+            Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
             Action::ToggleAnimKeepTime => {
                 self.settings.anim_keep_time = !self.settings.anim_keep_time
             }
@@ -605,6 +806,37 @@ impl SabiApp {
                 {
                     actions.push(Action::ToggleInterpolate);
                 }
+                if ui
+                    .checkbox(
+                        &mut self.settings.interpolate_on_zoom_out.clone(),
+                        t("menu-view-interpolate-out"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleInterpolateOut);
+                }
+                ui.menu_button(t("menu-method"), |ui| {
+                    for (slot, key) in MethodSlot::ALL {
+                        ui.menu_button(t(key), |ui| {
+                            let current = slot.get(&self.settings);
+                            for m in Method::ALL {
+                                if ui.radio(current == m, m.label()).clicked() {
+                                    actions.push(Action::SetMethod(slot, m));
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(
+                            &mut self.settings.linear_light_display.clone(),
+                            t("menu-method-linear-light"),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleLinearLight);
+                    }
+                });
                 if ui
                     .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
                     .clicked()
@@ -827,7 +1059,8 @@ impl SabiApp {
             Color32::WHITE,
         );
 
-        if let Some(img) = &self.image {
+        let drawn = self.draw_scaled(ui.ctx(), &painter, rect, area);
+        if let (false, Some(img)) = (drawn, &self.image) {
             let frame = &img.frames[0];
             let level =
                 view::pick_level(scale, img.base_level, img.base_level + frame.textures.len());
@@ -913,6 +1146,7 @@ impl eframe::App for SabiApp {
             self.open_path(&ctx, &p);
         }
         self.poll_loader(&ctx);
+        self.poll_scaler();
         self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。

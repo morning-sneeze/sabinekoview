@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::app_info;
+use crate::resample::Method;
 use crate::view::DisplayMode;
 
 /// 表示言語の選び方。
@@ -26,6 +27,18 @@ pub struct Settings {
     pub display_mode: DisplayMode,
     /// 拡大して表示するときに補間するか（オフならドット絵向けの単純拡大）。
     pub interpolate_on_zoom_in: bool,
+    /// 縮小したときに補間するか（オフなら Simple）。ズームのときに使う。
+    pub interpolate_on_zoom_out: bool,
+    /// ウィンドウ表示のときの縮小方法と拡大方法。
+    pub window_shrink: Method,
+    pub window_enlarge: Method,
+    /// 全画面表示のときの縮小方法と拡大方法。
+    pub fullscreen_shrink: Method,
+    pub fullscreen_enlarge: Method,
+    /// この倍率（%）以上の拡大は単純拡大（Simple）にする。0 なら使わない。
+    pub simple_enlarge_from_percent: u32,
+    /// 画面の表示でリニア光で計算する（重くなる）。
+    pub linear_light_display: bool,
     /// アニメーション画像をアニメーション表示する（オフなら最初のフレームだけ）。
     pub animate: bool,
     /// アニメーションの読むのが間に合わないとき、フレームを飛ばして再生の時間を優先する
@@ -46,6 +59,13 @@ impl Default for Settings {
             display_mode: DisplayMode::FitLargeOnly,
             interpolate_on_zoom_in: true,
             animate: true,
+            interpolate_on_zoom_out: true,
+            window_shrink: Method::Lanczos3,
+            window_enlarge: Method::Lanczos3,
+            fullscreen_shrink: Method::Lanczos3,
+            fullscreen_enlarge: Method::Lanczos3,
+            simple_enlarge_from_percent: 400,
+            linear_light_display: false,
             anim_keep_time: false,
             window_width: 1024.0,
             window_height: 768.0,

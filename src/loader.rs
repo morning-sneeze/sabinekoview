@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,8 @@ pub struct LoadedImage {
     pub truncated: bool,
     /// 表示するフレームのテクスチャ（いつも1枚）。アニメーションでは再生につれて中身を入れ替える。
     pub frames: Vec<FrameTextures>,
+    /// 元の画素（拡大縮小エンジンで使う）。アニメーションでは最初のフレーム。
+    pub source: Option<Arc<RgbaImage>>,
     /// アニメーションなら、2枚目以降を再生しながら読むスレッド。
     pub stream: Option<AnimStream>,
     /// 今テクスチャに入っているフレームの番号。
@@ -172,7 +175,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         .position(|l| l.width() as usize <= max && l.height() as usize <= max)
         .unwrap_or(levels.len() - 1);
     let textures = levels
-        .into_iter()
+        .iter()
         .enumerate()
         .skip(base_level)
         .map(|(i, l)| {
@@ -181,6 +184,8 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
             ctx.load_texture(format!("{name}#{i}"), color, req.options.texture_options)
         })
         .collect();
+    // 拡大縮小エンジンのために、元の画素も残す。
+    let source = levels.into_iter().next().map(Arc::new);
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = decoded.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
@@ -204,6 +209,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
             textures,
             delay: decoded.first.delay,
         }],
+        source,
         stream,
         shown_frame: 0,
         texture_options: req.options.texture_options,
