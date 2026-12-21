@@ -2142,6 +2142,7 @@ dependencies = [
  "fluent-bundle",
  "fontdb",
  "image",
+ "image-webp",
  "serde",
  "sys-locale",
  "tempfile",

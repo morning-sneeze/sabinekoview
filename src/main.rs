@@ -1,8 +1,10 @@
 // リリース版のWindowsではコンソールの窓を出さない。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod anim_stream;
 mod app;
 mod app_info;
+mod decode;
 mod file_list;
 mod fonts;
 mod i18n;
@@ -10,6 +12,7 @@ mod integrity;
 mod loader;
 mod settings;
 mod view;
+mod webp_anim;
 
 use std::path::PathBuf;
 

@@ -32,5 +32,16 @@ warn-settings-readonly = 設定を保存できません。実行ファイルの�
 warn-settings-broken = 設定ファイルが読めないので既定値で起動しました：{ $reason }
 warn-settings-save = 設定を保存できませんでした：{ $reason }
 warn-truncated = 画像の一部が欠けています（ファイルが途中で切れています）
+menu-view-animate = アニメーション画像をアニメーション表示
+menu-view-anim-keep-time = 遅れるときはフレームを飛ばして時間を合わせる
+menu-view-anim-keep-time-tip = オフ：読むのが間に合わないときは、そのフレームを待ちます（全フレームを表示）。
+    オン：間に合わないフレームは飛ばし、再生の時間を合わせます。
+status-frame = フレーム { $frame } / { $count }
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+anim-stats = 1枚あたり：読み込み { $decode } ms ／ 表示の準備 { $prepare } ms ／ 指定の間隔 { $delay } ms
+anim-stats-none = まだ測っていません
+anim-stats-cached = 1周目を覚えたので、2周目からは読み込まずに再生しています
+anim-stats-decode-bound = 読み込み（重ね合わせ）が間に合っていません。フレームを飛ばしても速くはなりません
+anim-stats-prepare-bound = 表示の準備で遅れています。「フレームを飛ばして時間を合わせる」で時間どおりにできます
+anim-stats-ok = 間に合っています

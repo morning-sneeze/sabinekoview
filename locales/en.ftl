@@ -32,5 +32,16 @@ warn-settings-readonly = Settings cannot be saved because the program folder is 
 warn-settings-broken = The settings file could not be read, so defaults are used: { $reason }
 warn-settings-save = Could not save settings: { $reason }
 warn-truncated = Part of the image is missing (the file is cut off)
+menu-view-animate = Animate animated images
+menu-view-anim-keep-time = Skip frames to keep time when behind
+menu-view-anim-keep-time-tip = Off: when decoding falls behind, wait for each frame (show every frame).
+    On: skip frames that would be late and keep playback in time.
+status-frame = Frame { $frame } / { $count }
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+anim-stats = Per frame: decode { $decode } ms / prepare { $prepare } ms / requested { $delay } ms
+anim-stats-none = Not measured yet
+anim-stats-cached = The first loop is cached; later loops play without decoding
+anim-stats-decode-bound = Decoding cannot keep up; skipping frames will not make it faster
+anim-stats-prepare-bound = Preparing frames is the bottleneck; "skip frames to keep time" keeps it in time
+anim-stats-ok = Keeping up
