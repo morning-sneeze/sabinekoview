@@ -17,7 +17,6 @@ pub struct Saved {
     pub scale: f32,
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
 /// `rect` が `area` の中に収まるよう動かした左上。大きすぎるときは左上をそろえる。
 pub fn fit_into(rect: Rect, area: Rect) -> Pos2 {
     let max = area.max - rect.size();
@@ -30,21 +29,38 @@ pub fn fit_into(rect: Rect, area: Rect) -> Pos2 {
 /// 起動するときに置く位置（論理ピクセル）。None なら OS（と eframe）に任せて中央に置く。
 pub fn restore(saved: Option<Saved>) -> Option<Pos2> {
     let saved = saved?;
-    platform::correct(saved)
+    let (work, scale) = platform::work_area(saved)?;
+    let size = saved.outer * scale;
+    let p = fit_into(Rect::from_min_size(saved.pos * scale, size), work);
+    Some(Pos2::new(p.x / scale, p.y / scale))
+}
+
+/// 作業領域（タスクバーやパネルを除いた広さ）の中央に置く位置（論理ピクセル）。
+/// `saved.pos` に一番近いモニターを使う。None なら OS（と eframe）に任せる。
+pub fn center(saved: Saved) -> Option<Pos2> {
+    let (work, scale) = platform::work_area(saved)?;
+    let p = centered_in(saved.outer * scale, work);
+    Some(Pos2::new(p.x / scale, p.y / scale))
+}
+
+/// 大きさ `size` のウィンドウを `area` の中央に置いた左上。収まらない向きは左上をそろえる。
+pub fn centered_in(size: Vec2, area: Rect) -> Pos2 {
+    let min = area.center() - size / 2.0;
+    fit_into(Rect::from_min_size(min, size), area)
 }
 
 #[cfg(windows)]
 mod platform {
-    use super::{Saved, fit_into};
-    use egui::{Pos2, Rect, pos2, vec2};
+    use super::Saved;
+    use egui::{Rect, pos2};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
-    /// 保存した位置に一番近いモニターの作業領域に収める。
-    pub fn correct(saved: Saved) -> Option<Pos2> {
+    /// 保存した位置に一番近いモニターの作業領域（画素）と、そのモニターの拡大率。
+    pub fn work_area(saved: Saved) -> Option<(Rect, f32)> {
         let s = saved.scale.max(0.5);
         let min = saved.pos * s;
         let size = saved.outer * s;
@@ -58,14 +74,14 @@ mod platform {
         unsafe {
             let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
             if monitor.is_invalid() {
-                return Some(saved.pos);
+                return None;
             }
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
             if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-                return Some(saved.pos);
+                return None;
             }
             let (mut dx, mut dy) = (96u32, 96u32);
             let scale = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() {
@@ -78,37 +94,32 @@ mod platform {
                 pos2(w.left as f32, w.top as f32),
                 pos2(w.right as f32, w.bottom as f32),
             );
-            // 大きさはそのモニターの拡大率で数え直す。
-            let size = saved.outer * scale;
-            let p = fit_into(Rect::from_min_size(min, vec2(size.x, size.y)), work);
-            Some(pos2(p.x / scale, p.y / scale))
+            Some((work, scale))
         }
     }
 }
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{Saved, fit_into, pick_area};
-    use egui::{Pos2, Rect, pos2, vec2};
+    use super::{Saved, pick_area};
+    use egui::{Rect, pos2, vec2};
     use x11rb::connection::Connection;
     use x11rb::protocol::randr::ConnectionExt as _;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 
-    /// X11：X サーバーからモニターの配置と作業領域（_NET_WORKAREA）を取って補正する。
-    /// Wayland ではアプリがウィンドウの位置を決められないので、何もしない。
-    pub fn correct(saved: Saved) -> Option<Pos2> {
+    /// X11：X サーバーからモニターの配置と作業領域（_NET_WORKAREA）を取る。
+    /// Wayland ではアプリがウィンドウの位置を決められないので None（OS に任せる）。
+    pub fn work_area(saved: Saved) -> Option<(Rect, f32)> {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return Some(saved.pos);
+            return None;
         }
         let monitors = x11_monitors().unwrap_or_default();
         if monitors.is_empty() {
-            return Some(saved.pos);
+            return None;
         }
         let s = saved.scale.max(0.5);
         let rect = Rect::from_min_size(saved.pos * s, saved.outer * s);
-        let area = pick_area(rect, &monitors);
-        let p = fit_into(rect, area);
-        Some(pos2(p.x / s, p.y / s))
+        Some((pick_area(rect, &monitors), s))
     }
 
     /// モニターの範囲（作業領域と重なる部分）。先頭が主モニター。
@@ -163,10 +174,10 @@ mod platform {
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
     use super::Saved;
-    use egui::Pos2;
+    use egui::Rect;
 
-    pub fn correct(saved: Saved) -> Option<Pos2> {
-        Some(saved.pos)
+    pub fn work_area(_saved: Saved) -> Option<(Rect, f32)> {
+        None
     }
 }
 
@@ -213,5 +224,19 @@ mod tests {
         let gone = Rect::from_min_size(pos2(5000.0, 100.0), vec2(800.0, 600.0));
         assert_eq!(pick_area(gone, &mons), left);
         assert_eq!(fit_into(gone, left), pos2(1120.0, 100.0));
+    }
+
+    #[test]
+    fn centers_inside_work_area() {
+        // 下にタスクバー（40px）がある 1920x1080 の画面。
+        let work = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        assert_eq!(centered_in(vec2(800.0, 600.0), work), pos2(560.0, 220.0));
+        // 上下いっぱいに広げたウィンドウは、タスクバーに隠れない。
+        assert_eq!(centered_in(vec2(800.0, 1040.0), work), pos2(560.0, 0.0));
+        // 作業領域より大きいときは上と左をそろえる。
+        assert_eq!(centered_in(vec2(800.0, 1200.0), work), pos2(560.0, 0.0));
+        // 2台目のモニター。
+        let second = Rect::from_min_max(pos2(1920.0, 0.0), pos2(4480.0, 1400.0));
+        assert_eq!(centered_in(vec2(560.0, 400.0), second), pos2(2920.0, 500.0));
     }
 }

@@ -50,19 +50,25 @@ fn main() -> eframe::Result {
         .map(PathBuf::from)
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
 
-    // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ中央。
-    let saved = match (settings.window_x, settings.window_y) {
-        (Some(x), Some(y)) if !settings.center_window => Some(window_pos::Saved {
-            pos: egui::pos2(x, y),
-            outer: egui::vec2(
-                settings.window_outer_width.max(settings.window_width),
-                settings.window_outer_height.max(settings.window_height),
-            ),
-            scale: settings.window_scale,
-        }),
-        _ => None,
+    // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ、
+    // 作業領域（タスクバーを除いた広さ）の中央に置く。前回の位置があれば、そのモニターを使う。
+    let saved = window_pos::Saved {
+        pos: egui::pos2(
+            settings.window_x.unwrap_or(0.0),
+            settings.window_y.unwrap_or(0.0),
+        ),
+        outer: egui::vec2(
+            settings.window_outer_width.max(settings.window_width),
+            settings.window_outer_height.max(settings.window_height),
+        ),
+        scale: settings.window_scale,
     };
-    let position = window_pos::restore(saved);
+    let has_pos = settings.window_x.is_some() && settings.window_y.is_some();
+    let position = if has_pos && !settings.center_window {
+        window_pos::restore(Some(saved))
+    } else {
+        window_pos::center(saved)
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app_info::APP_NAME)
         .with_app_id(app_info::APP_ID)
