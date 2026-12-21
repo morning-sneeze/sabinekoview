@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ pub struct LoadedImage {
     pub frames_limited: bool,
     /// 静止画なら1枚。
     pub frames: Vec<FrameTextures>,
+    /// 静止画の元の画素（拡大縮小エンジンで使う）。アニメーションでは持たない。
+    pub source: Option<Arc<RgbaImage>>,
     /// 原寸がGPUの上限を超える場合は base_level > 0。
     pub base_level: usize,
     pub file_size: u64,
@@ -153,6 +156,8 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     let (width, height) = (decoded.width(), decoded.height());
     let name = req.path.to_string_lossy();
     let mut base_level = 0;
+    let still = decoded.frames.len() == 1;
+    let mut source = None;
     let mut frames = Vec::with_capacity(decoded.frames.len());
     for (fi, frame) in decoded.frames.into_iter().enumerate() {
         let levels = build_levels(frame.image);
@@ -162,7 +167,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
             .position(|l| l.width() as usize <= max && l.height() as usize <= max)
             .unwrap_or(levels.len() - 1);
         let textures = levels
-            .into_iter()
+            .iter()
             .enumerate()
             .skip(base_level)
             .map(|(i, l)| {
@@ -175,6 +180,10 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
                 )
             })
             .collect();
+        if still {
+            // 静止画は、拡大縮小エンジンのために元の画素も残す。
+            source = levels.into_iter().next().map(Arc::new);
+        }
         frames.push(FrameTextures {
             textures,
             delay: frame.delay,
@@ -188,6 +197,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         truncated: decoded.truncated,
         frames_limited: decoded.frames_limited,
         frames,
+        source,
         base_level,
         file_size,
         load_time: start.elapsed(),

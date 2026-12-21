@@ -9,6 +9,8 @@ mod fonts;
 mod i18n;
 mod integrity;
 mod loader;
+mod resample;
+mod scaler;
 mod settings;
 mod view;
 
