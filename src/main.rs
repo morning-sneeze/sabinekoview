@@ -1,0 +1,111 @@
+// リリース版のWindowsではコンソールの窓を出さない。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod app_info;
+mod file_list;
+mod fonts;
+mod i18n;
+mod integrity;
+mod loader;
+mod settings;
+mod view;
+
+use std::path::PathBuf;
+
+use settings::Settings;
+
+fn main() -> eframe::Result {
+    install_error_log();
+
+    // 設定は実行ファイルと同じフォルダ（ポータブル運用）。
+    let settings_path = settings::settings_path();
+    let mut warnings = Vec::new();
+    let settings = match &settings_path {
+        Some(path) => {
+            let (s, err) = Settings::load_from(path);
+            if let Some(e) = err {
+                warnings.push(format!("broken:{e}"));
+            }
+            if let Some(dir) = path.parent()
+                && !settings::is_dir_writable(dir)
+            {
+                warnings.push(format!("readonly:{}", dir.display()));
+            }
+            s
+        }
+        None => Settings::default(),
+    };
+
+    // 最初の引数をファイル（またはフォルダー）として開く。/ で始まるオプションは段階6で扱う。
+    let initial_path = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(app_info::APP_NAME)
+            .with_app_id(app_info::APP_ID)
+            .with_inner_size([settings.window_width, settings.window_height])
+            .with_min_inner_size([200.0, 150.0])
+            .with_drag_and_drop(true),
+        centered: true,
+        ..Default::default()
+    };
+
+    let result = eframe::run_native(
+        app_info::APP_ID,
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(app::SabiApp::new(
+                cc,
+                settings,
+                settings_path,
+                warnings,
+                initial_path,
+            )))
+        }),
+    );
+    if let Err(e) = &result {
+        write_error_log(&format!("起動できませんでした / failed to start: {e}"));
+    }
+    result
+}
+
+/// エラーを書き出すファイル（実行ファイルと同じフォルダ）。
+/// ファイルマネージャーから起動して何も表示されないときに、原因を確かめられるようにする。
+fn error_log_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(
+        exe.parent()?
+            .join(format!("{}-error.log", app_info::APP_ID)),
+    )
+}
+
+fn write_error_log(message: &str) {
+    use std::io::Write;
+    eprintln!("{message}");
+    let Some(path) = error_log_path() else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            f,
+            "[{} {}] {message}",
+            app_info::APP_NAME,
+            app_info::APP_VERSION
+        );
+    }
+}
+
+/// パニックしたときも、その内容をエラーのファイルに残す。
+fn install_error_log() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        write_error_log(&format!("panic: {info}"));
+        default_hook(info);
+    }));
+}

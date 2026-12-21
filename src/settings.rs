@@ -1,0 +1,147 @@
+//! 設定の読み書き。ポータブル運用のみ：実行ファイルと同じフォルダに保存する。
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+use crate::app_info;
+use crate::view::DisplayMode;
+
+/// 表示言語の選び方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguageSetting {
+    /// OSの言語設定に従う。
+    #[default]
+    Auto,
+    Ja,
+    En,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub language: LanguageSetting,
+    /// 画面の文字に使うフォントファイル。空ならOSのフォントから選ぶ。
+    pub font_file: Option<PathBuf>,
+    pub display_mode: DisplayMode,
+    /// 拡大して表示するときに補間するか（オフならドット絵向けの単純拡大）。
+    pub interpolate_on_zoom_in: bool,
+    /// ウィンドウの中の大きさ（論理ピクセル）。
+    pub window_width: f32,
+    pub window_height: f32,
+    pub show_menu_bar: bool,
+    pub show_status_bar: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: LanguageSetting::Auto,
+            font_file: None,
+            display_mode: DisplayMode::FitLargeOnly,
+            interpolate_on_zoom_in: true,
+            window_width: 1024.0,
+            window_height: 768.0,
+            show_menu_bar: true,
+            show_status_bar: true,
+        }
+    }
+}
+
+/// 設定ファイルの場所（実行ファイルと同じフォルダ）。
+pub fn settings_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join(app_info::settings_file_name()))
+}
+
+/// フォルダに書き込めるかを、実際に小さなファイルを作って確かめる。
+pub fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".{}-write-test", app_info::APP_ID));
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+impl Settings {
+    /// 読み込む。ファイルが無い・壊れている場合は既定値を返す（壊れていたらその旨も返す）。
+    pub fn load_from(path: &Path) -> (Self, Option<String>) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => match toml::from_str::<Settings>(&text) {
+                Ok(s) => (s, None),
+                Err(e) => (Settings::default(), Some(e.to_string())),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
+            Err(e) => (Settings::default(), Some(e.to_string())),
+        }
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        // 書きかけで壊れないよう、一時ファイルに書いてから置き換える。
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.toml");
+        let s = Settings {
+            language: LanguageSetting::En,
+            font_file: Some(PathBuf::from("/fonts/a.ttf")),
+            display_mode: DisplayMode::Original,
+            window_width: 800.0,
+            ..Default::default()
+        };
+        s.save_to(&path).unwrap();
+        let (loaded, err) = Settings::load_from(&path);
+        assert!(err.is_none());
+        assert_eq!(loaded, s);
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, err) = Settings::load_from(&dir.path().join("none.toml"));
+        assert!(err.is_none());
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn partial_file_fills_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.toml");
+        std::fs::write(&path, "language = \"ja\"\n").unwrap();
+        let (s, err) = Settings::load_from(&path);
+        assert!(err.is_none());
+        assert_eq!(s.language, LanguageSetting::Ja);
+        assert_eq!(s.display_mode, Settings::default().display_mode);
+    }
+
+    #[test]
+    fn broken_file_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.toml");
+        std::fs::write(&path, "language = [").unwrap();
+        let (s, err) = Settings::load_from(&path);
+        assert!(err.is_some());
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn writable_check() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_dir_writable(dir.path()));
+        assert!(!is_dir_writable(&dir.path().join("no-such-dir")));
+    }
+}

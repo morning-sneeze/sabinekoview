@@ -1,0 +1,29 @@
+[package]
+name = "sabiview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "An image viewer that inherits the operation of MassiGra 0.45"
+repository = "https://github.com/morning-sneeze/sabiview"
+publish = false
+
+[dependencies]
+# GUI: eframe = winit + wgpu + egui. Use only the wgpu renderer (no glow / OpenGL backend of eframe).
+# "default_fonts" is off on purpose: fonts are not bundled, the OS fonts are used (src/fonts.rs).
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
+egui = { version = "0.38", default-features = false }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+fontdb = "0.24"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

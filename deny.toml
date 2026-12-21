@@ -1,0 +1,49 @@
+# cargo-deny の設定。ライセンスと、Cのビルドに関わるクレートを確かめる。
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# 対象のOS（Windows と Linux）の依存だけを見る。
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+all-features = false
+
+[licenses]
+# 緩いライセンスだけを許す。GPL・LGPL・AGPL などのコピーレフトは許さない。
+# 「A OR B」の形なら、どちらか一方が許されていればよい。
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # C/C++ をビルドするクレート。wayland-backend は "log" 機能のときだけ使うので例外
+    # （機能が無効なことは scripts/check-no-c.sh で確かめる）。
+    { crate = "cc", wrappers = ["wayland-backend"], reason = "純Rustの方針（C/C++をビルドしない）" },
+    { crate = "cmake", reason = "純Rustの方針（C/C++をビルドしない）" },
+    { crate = "bindgen", reason = "純Rustの方針（C/C++をビルドしない）" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+# 既知の脆弱性は止める。メンテナンス終了の知らせは警告にとどめる。
+unmaintained = "workspace"
+yanked = "warn"

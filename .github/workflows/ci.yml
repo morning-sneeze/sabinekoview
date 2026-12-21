@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux は 22.04 でビルドする（glibc 2.35。Linux Mint 21 / Ubuntu 22.04 以降で動くように）
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Build
+        run: cargo build --locked
+      - name: Test
+        run: cargo test --locked
+      - name: Pure Rust check (no C/C++ builds)
+        shell: bash
+        run: scripts/check-no-c.sh
+      - name: Release build
+        run: cargo build --release --locked
+      # Linux Mint 21 / Ubuntu 22.04（glibc 2.35）で動くことを確かめる。
+      - name: Check required glibc (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          need=$(objdump -T target/release/sabiview | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "required glibc: $need"
+          if [ "$(printf '%s\n' "$need" 2.35 | sort -V | tail -1)" != "2.35" ]; then
+            echo "::error::glibc $need が必要になっている（2.35 以下にしたい）"
+            exit 1
+          fi
+      # zip に入れると実行権限が落ちるので、Linux は tar.gz にまとめてから上げる。
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          tar -czf dist/sabiview-linux-x86_64.tar.gz -C target/release sabiview
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/sabiview.exe dist/
+      - name: Upload release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: sabiview-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  deny:
+    name: cargo-deny (licenses, bans, sources, advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources advisories

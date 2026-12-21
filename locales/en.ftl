@@ -1,0 +1,36 @@
+# SabiView English
+# { $app } is replaced with the app name.
+
+menu-file = File
+menu-file-exit = Exit
+menu-view = View
+menu-view-fit-window = Fit image to window
+menu-view-fit-large-only = Fit only large images to window
+menu-view-original = Original size
+menu-view-zoom-in = Zoom in
+menu-view-zoom-out = Zoom out
+menu-view-toggle-original-fit = Original size ⇔ Fit to window
+menu-view-fullscreen = Full screen
+menu-view-menu-bar = Menu bar
+menu-view-status-bar = Status bar
+menu-view-interpolate = Smooth when zooming in
+menu-list = List
+menu-list-prev = Previous file
+menu-list-next = Next file
+menu-list-first = First file
+menu-list-last = Last file
+menu-other = Other
+menu-other-language = Language
+language-auto = Follow the OS setting
+menu-other-about = About
+
+empty-hint = Drop an image file here
+loading = Loading…
+error-load = Could not load { $file } ({ $reason })
+error-not-image = No readable image file: { $path }
+warn-settings-readonly = Settings cannot be saved because the program folder is not writable: { $dir }
+warn-settings-broken = The settings file could not be read, so defaults are used: { $reason }
+warn-settings-save = Could not save settings: { $reason }
+warn-truncated = Part of the image is missing (the file is cut off)
+status-zoom = { $percent }%
+about-text = { $app } { $version }
