@@ -34,6 +34,8 @@ const CACHE_BYTES: usize = 512 << 20;
 /// 時間を優先するときでも、この間隔より長く表示が止まらないよう、遅れていても1枚は渡す。
 /// （デコードそのものが追いつかない重い画像で、画面が止まったままにならないように。）
 const MAX_SKIP_GAP: Duration = Duration::from_millis(250);
+/// 次のフレームの時刻が、表示間隔よりこれ以上先なら、待たずに数え直す。
+const RESYNC_SLACK: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimKind {
@@ -166,6 +168,8 @@ pub struct AnimStream {
     shared: Arc<Shared>,
     /// 受け取ったが、まだ出す時刻になっていないフレーム（時間を優先するとき）。
     pending: Option<StreamFrame>,
+    /// 最後に表示したフレームの再生位置。別の画像から戻ってきたとき、ここから数え直す。
+    shown_offset: Duration,
 }
 
 /// 読むスレッドと分け合う状態。
@@ -359,6 +363,7 @@ impl AnimStream {
             rx,
             shared,
             pending: None,
+            shown_offset: Duration::ZERO,
         }
     }
 
@@ -372,6 +377,12 @@ impl AnimStream {
     pub fn sync(&self, offset: Duration, at: Instant) {
         let start = at.checked_sub(offset).unwrap_or(at);
         *self.shared.start.lock().unwrap_or_else(|e| e.into_inner()) = Some(start);
+    }
+
+    /// 表示を再開する（開いた・別の画像から戻ってきた）：最後に表示したフレームを `at` に
+    /// 出したとみなして、再生の時刻を数え直す。隠れていた間の分は進めない。
+    pub fn resume(&self, at: Instant) {
+        self.sync(self.shown_offset, at);
     }
 
     /// 時間を優先するとき：今出すべきフレームを返す。出す時刻を過ぎたフレームがいくつもあれば、
@@ -393,6 +404,12 @@ impl AnimStream {
                 },
             };
             let due = start + f.offset;
+            // 隠れている間に先へ読み進んだフレームなど、ずっと先の時刻のものは、待たずに
+            // ここから数え直す（待つと、その間アニメーションが止まって見える）。
+            if latest.is_none() && due > now + f.delay + RESYNC_SLACK {
+                self.sync(f.offset, now);
+                return self.next_due(now);
+            }
             if due > now {
                 self.pending = Some(f);
                 break;
@@ -400,7 +417,10 @@ impl AnimStream {
             latest = Some(f);
         }
         match (latest, &self.pending) {
-            (Some(f), _) => Due::Show(f),
+            (Some(f), _) => {
+                self.shown_offset = f.offset;
+                Due::Show(f)
+            }
             (None, Some(p)) => Due::At(start + p.offset),
             (None, None) => Due::NotReady,
         }
@@ -413,9 +433,17 @@ impl AnimStream {
 
     /// 次のフレームが用意できていれば受け取る。`Err(true)` は読み終えて止まったこと。
     pub fn try_next(&mut self) -> Result<StreamFrame, bool> {
-        if let Some(f) = self.pending.take() {
-            return Ok(f);
+        let f = match self.pending.take() {
+            Some(f) => Ok(f),
+            None => self.try_recv(),
+        };
+        if let Ok(f) = &f {
+            self.shown_offset = f.offset;
         }
+        f
+    }
+
+    fn try_recv(&self) -> Result<StreamFrame, bool> {
         match self.rx.try_recv() {
             Ok(f) => Ok(f),
             Err(TryRecvError::Empty) => Err(false),
@@ -552,5 +580,29 @@ mod tests {
             }
         }
         assert_eq!(seen, [1, 2, 3, 4, 0, 1]);
+    }
+
+    #[test]
+    fn resumes_after_being_hidden() {
+        let source = AnimSource {
+            bytes: Arc::new(gif(5)),
+            kind: AnimKind::Gif,
+        };
+        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        stream.set_keep_time(true);
+        stream.sync(Duration::ZERO, Instant::now());
+        // 別の画像を見ている間（表示されないまま）、読むスレッドは先へ進む。
+        std::thread::sleep(Duration::from_millis(1500));
+        // 戻ってきたら、すぐにまた動き出す（先へ進んだ分を待たない）。
+        stream.resume(Instant::now());
+        let deadline = Instant::now() + Duration::from_millis(400);
+        let mut shown = 0;
+        while Instant::now() < deadline {
+            if let Due::Show(_) = stream.next_due(Instant::now()) {
+                shown += 1;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(shown >= 3, "shown {shown}");
     }
 }
