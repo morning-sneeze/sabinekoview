@@ -242,7 +242,7 @@ impl SabiApp {
             let until = now + TOAST_SECONDS;
             (self.i18n.tr("warn-truncated"), until)
         });
-        self.anim_frame = 0;
+        self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
         if let Some(old) = self.image.replace(img) {
             // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
@@ -316,25 +316,38 @@ impl SabiApp {
         }
     }
 
-    /// アニメーションを進める。
+    /// アニメーションを進める。次のフレームは再生しながら読むスレッドから受け取る。
     fn advance_animation(&mut self, ctx: &egui::Context) {
-        let Some(img) = &self.image else { return };
-        if !img.is_animated() {
-            return;
-        }
+        let Some(img) = &mut self.image else { return };
+        let Some(stream) = &img.stream else { return };
         let now = ctx.input(|i| i.time);
-        let n = img.frames.len();
-        // 間に合わなかったフレームは飛ばす。大きく遅れたら今から数え直す。
+        // 大きく遅れたら（読むのが間に合わない、ウィンドウが隠れていたなど）今から数え直す。
         if now - self.anim_next > 1.0 {
             self.anim_next = now;
         }
-        while now >= self.anim_next {
-            self.anim_frame = (self.anim_frame + 1) % n;
-            self.anim_next += img.frames[self.anim_frame].delay.as_secs_f64();
+        if now < self.anim_next {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.anim_next - now));
+            return;
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-            (self.anim_next - now).max(0.0),
-        ));
+        match stream.try_next() {
+            Ok(frame) => {
+                let textures = &mut img.frames[0].textures;
+                for (tex, image) in textures.iter_mut().zip(frame.images) {
+                    tex.set(image, img.texture_options);
+                }
+                img.frames[0].delay = frame.delay;
+                img.shown_frame = frame.index;
+                self.anim_frame = frame.index;
+                self.anim_next += frame.delay.as_secs_f64();
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                    (self.anim_next - now).max(0.0),
+                ));
+            }
+            // まだ読めていない：読めたらスレッドが描き直しを頼む。
+            Err(false) => {}
+            // 1枚だけのアニメーションなど、読み終えて止まった。
+            Err(true) => img.stream = None,
+        }
     }
 
     fn image_size(&self) -> Option<Vec2> {
@@ -593,11 +606,15 @@ impl SabiApp {
                 ui.label(format!("{} × {}", img.width, img.height));
                 ui.separator();
                 if img.is_animated() {
+                    let count = img
+                        .frame_count()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "…".to_owned());
                     ui.label(self.i18n.tr_args(
                         "status-frame",
                         &[
                             ("frame", &(self.anim_frame + 1).to_string()),
-                            ("count", &img.frames.len().to_string()),
+                            ("count", &count),
                         ],
                     ));
                     ui.separator();
@@ -620,10 +637,6 @@ impl SabiApp {
                 if img.truncated {
                     ui.separator();
                     ui.colored_label(WARN_COLOR, self.i18n.tr("warn-truncated"));
-                }
-                if img.frames_limited {
-                    ui.separator();
-                    ui.colored_label(WARN_COLOR, self.i18n.tr("warn-frames-limited"));
                 }
             }
             if self.pending.is_some() {
@@ -724,7 +737,7 @@ impl SabiApp {
         );
 
         if let Some(img) = &self.image {
-            let frame = &img.frames[self.anim_frame.min(img.frames.len() - 1)];
+            let frame = &img.frames[0];
             let level =
                 view::pick_level(scale, img.base_level, img.base_level + frame.textures.len());
             let tex = &frame.textures[level - img.base_level];
