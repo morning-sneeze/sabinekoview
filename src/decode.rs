@@ -9,7 +9,7 @@ use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 
-use crate::integrity;
+use crate::{color, integrity};
 
 /// アニメーションのフレームをメモリに展開する上限（バイト）。超えたらそこで止める。
 pub const MAX_ANIMATION_BYTES: usize = 2 << 30;
@@ -97,9 +97,34 @@ fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
         .map_err(|e| e.to_string())?;
     // 64bit環境では大きな画像も扱う（既定の512MiBの上限を外す）。
     reader.no_limits();
+    let format = reader.format();
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orientation = decoder.orientation().ok();
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    let icc = decoder.icc_profile().ok().flatten();
+    let info = match format {
+        Some(ImageFormat::Png) => color::png_color_info(bytes, icc),
+        _ => icc.map_or(color::ColorInfo::Srgb, color::ColorInfo::Icc),
+    };
+    let profile = info.profile();
+    // CMYK・YCCK の JPEG は、CMYK のまま読んでから変換する（色の管理）。
+    let cmyk = (format == Some(ImageFormat::Jpeg))
+        .then(|| color::decode_jpeg_cmyk(bytes))
+        .flatten();
+    let mut image = match cmyk {
+        Some((w, h, data)) => {
+            drop(decoder);
+            DynamicImage::ImageRgba8(color::cmyk_to_rgba(w, h, &data, profile.as_ref()))
+        }
+        None => {
+            let mut rgba = DynamicImage::from_decoder(decoder)
+                .map_err(|e| e.to_string())?
+                .into_rgba8();
+            if let Some(p) = &profile {
+                color::rgba_to_srgb(&mut rgba, p);
+            }
+            DynamicImage::ImageRgba8(rgba)
+        }
+    };
     if let Some(o) = orientation {
         image.apply_orientation(o);
     }
@@ -279,5 +304,47 @@ mod tests {
         assert_eq!(normalize_delay(0.0), Duration::from_millis(100));
         assert_eq!(normalize_delay(10.0), Duration::from_millis(100));
         assert_eq!(normalize_delay(20.0), Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    #[test]
+    fn cmyk_jpeg_colors() {
+        // PIL で作った CMYK の JPEG（Adobe の APP14 付き）。左から白・シアン・黒・オレンジ。
+        let bytes = include_bytes!("../tests/data/cmyk.jpg");
+        let img = decode_still(bytes).unwrap();
+        let expect = [[255, 255, 255], [0, 255, 255], [0, 0, 0], [255, 127, 0]];
+        for (i, e) in expect.iter().enumerate() {
+            let p = img.get_pixel(i as u32 * 4 + 2, 1);
+            for c in 0..3 {
+                assert!((p[c] as i32 - e[c]).abs() <= 6, "{i}: {p:?} vs {e:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_icc_is_applied() {
+        use image::ImageEncoder;
+        let icc = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let img = RgbaImage::from_pixel(8, 8, image::Rgba([200, 100, 50, 255]));
+        let mut png = Vec::new();
+        let mut enc = image::codecs::png::PngEncoder::new(&mut png);
+        enc.set_icc_profile(icc.clone()).unwrap();
+        enc.write_image(img.as_raw(), 8, 8, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let out = decode_still(&png).unwrap();
+        assert!(out.get_pixel(0, 0)[0] > 200, "{:?}", out.get_pixel(0, 0));
+
+        let rgb = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 100, 50]));
+        let mut jpg = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 100);
+        enc.set_icc_profile(icc).unwrap();
+        enc.write_image(rgb.as_raw(), 8, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let out = decode_still(&jpg).unwrap();
+        assert!(out.get_pixel(0, 0)[0] > 205, "{:?}", out.get_pixel(0, 0));
     }
 }
