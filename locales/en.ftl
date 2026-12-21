@@ -41,7 +41,6 @@ warn-settings-save = Could not save settings: { $reason }
 warn-truncated = Part of the image is missing (the file is cut off)
 menu-view-animate = Animate animated images
 status-frame = Frame { $frame } / { $count }
-warn-frames-limited = Too many frames; showing only the first part
 status-zoom = { $percent }%
 about-text = { $app } { $version }
 

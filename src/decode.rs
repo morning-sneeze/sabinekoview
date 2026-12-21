@@ -2,19 +2,18 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
-use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+
+use crate::anim_stream::{AnimKind, AnimSource};
 
 use crate::{color, integrity};
 
-/// アニメーションのフレームをメモリに展開する上限（バイト）。超えたらそこで止める。
-pub const MAX_ANIMATION_BYTES: usize = 2 << 30;
-
-/// 1枚のフレーム。静止画ならフレームは1枚。
+/// 1枚のフレーム。
 pub struct DecodedFrame {
     pub image: RgbaImage,
     /// 次のフレームまでの時間。
@@ -23,21 +22,22 @@ pub struct DecodedFrame {
 
 /// 読み込んだ画像と、その付帯情報。
 pub struct Decoded {
-    pub frames: Vec<DecodedFrame>,
+    /// 静止画、またはアニメーションの最初のフレーム。
+    pub first: DecodedFrame,
     pub format: String,
     /// ファイルが途中で切れているように見える（読めた部分だけを表示している）。
     pub truncated: bool,
-    /// フレームが多すぎて、途中までしか読んでいない。
-    pub frames_limited: bool,
+    /// アニメーションなら、2枚目以降を読むための中身（再生しながら読む）。
+    pub animation: Option<AnimSource>,
 }
 
 impl Decoded {
     pub fn width(&self) -> u32 {
-        self.frames[0].image.width()
+        self.first.image.width()
     }
 
     pub fn height(&self) -> u32 {
-        self.frames[0].image.height()
+        self.first.image.height()
     }
 }
 
@@ -50,44 +50,68 @@ pub fn normalize_delay(ms: f64) -> Duration {
 /// ファイルを読む。形式は中身で判定する。`animate` が false ならアニメーションも最初のフレームだけ。
 pub fn decode(path: &Path, animate: bool) -> Result<Decoded, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    decode_bytes(&bytes, animate)
+    decode_bytes(Arc::new(bytes), animate)
 }
 
-pub fn decode_bytes(bytes: &[u8], animate: bool) -> Result<Decoded, String> {
-    let format = image::guess_format(bytes).ok();
+/// アニメーションは最初のフレームだけをすぐ読み、残りは再生しながら読む（`anim_stream`）。
+/// 全フレームを先に展開しないので、長いアニメーションでもすぐ開け、最後まで再生できる。
+pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, String> {
+    let format = image::guess_format(&bytes).ok();
     let name = format
         .map(|f| format!("{f:?}").to_uppercase())
         .unwrap_or_default();
-    let truncated = format.is_some_and(|f| integrity::looks_truncated(bytes, f));
+    let truncated = format.is_some_and(|f| integrity::looks_truncated(&bytes, f));
 
     // GIF はアニメーションでなくてもフレームの読み方で読む（途中で切れたファイルでも読めたフレームを出せる）。
-    let animated = match format {
-        Some(ImageFormat::Gif) => Some(gif_frames(bytes, animate)?),
-        Some(ImageFormat::WebP) if animate => webp_frames(bytes)?,
-        Some(ImageFormat::Png) if animate => apng_frames(bytes)?,
+    let kind = match format {
+        Some(ImageFormat::Gif) => Some(AnimKind::Gif),
+        Some(ImageFormat::WebP) if animate && is_animated_webp(&bytes) => Some(AnimKind::WebP),
+        Some(ImageFormat::Png) if animate && is_apng(&bytes) => Some(AnimKind::Apng),
         _ => None,
     };
-    if let Some((frames, stopped_early, limited)) = animated
-        && !frames.is_empty()
-    {
-        return Ok(Decoded {
-            frames,
-            format: name,
-            truncated: truncated || stopped_early,
-            frames_limited: limited,
-        });
+    if let Some(kind) = kind {
+        let source = AnimSource {
+            bytes: bytes.clone(),
+            kind,
+        };
+        let first = source
+            .frames()
+            .ok()
+            .and_then(|mut f| f.next())
+            .and_then(Result::ok);
+        if let Some(frame) = first {
+            let (n, d) = frame.delay().numer_denom_ms();
+            return Ok(Decoded {
+                first: DecodedFrame {
+                    delay: normalize_delay(n as f64 / d.max(1) as f64),
+                    image: frame.into_buffer(),
+                },
+                format: name,
+                truncated,
+                animation: animate.then_some(source),
+            });
+        }
+        // 1枚も読めないときは、エラーの文言を得るため静止画として読む。
     }
 
-    let image = decode_still(bytes)?;
+    let image = decode_still(&bytes)?;
     Ok(Decoded {
-        frames: vec![DecodedFrame {
+        first: DecodedFrame {
             image,
             delay: Duration::ZERO,
-        }],
+        },
         format: name,
         truncated,
-        frames_limited: false,
+        animation: None,
     })
+}
+
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    WebPDecoder::new(Cursor::new(bytes)).is_ok_and(|d| d.has_animation())
+}
+
+fn is_apng(bytes: &[u8]) -> bool {
+    PngDecoder::new(Cursor::new(bytes)).is_ok_and(|d| d.is_apng().unwrap_or(false))
 }
 
 /// 静止画を読み、Exifの向きに従って回転する。
@@ -131,66 +155,6 @@ fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
     Ok(image.into_rgba8())
 }
 
-/// (フレーム, 途中のエラーで止まったか, 上限で止めたか)
-type FrameResult = (Vec<DecodedFrame>, bool, bool);
-
-fn collect_frames<'a>(frames: image::Frames<'a>, take_all: bool) -> FrameResult {
-    let mut out = Vec::new();
-    let mut bytes = 0usize;
-    for f in frames {
-        match f {
-            Ok(frame) => {
-                let (n, d) = frame.delay().numer_denom_ms();
-                let delay = normalize_delay(n as f64 / d.max(1) as f64);
-                let image = frame.into_buffer();
-                bytes += image.as_raw().len();
-                out.push(DecodedFrame { image, delay });
-                if !take_all {
-                    return (out, false, false);
-                }
-                if bytes > MAX_ANIMATION_BYTES {
-                    return (out, false, true);
-                }
-            }
-            // 読めたフレームがあれば、そこまでを表示する。
-            Err(_) if !out.is_empty() => return (out, true, false),
-            Err(_) => return (out, false, false),
-        }
-    }
-    (out, false, false)
-}
-
-fn gif_frames(bytes: &[u8], animate: bool) -> Result<FrameResult, String> {
-    let decoder = GifDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let result = collect_frames(decoder.into_frames(), animate);
-    if result.0.is_empty() {
-        // 1枚も読めないときは、エラーの文言を得るため静止画として読み直させる。
-        return decode_still(bytes).map(|_| result);
-    }
-    Ok(result)
-}
-
-fn webp_frames(bytes: &[u8]) -> Result<Option<FrameResult>, String> {
-    let Ok(decoder) = WebPDecoder::new(Cursor::new(bytes)) else {
-        return Ok(None);
-    };
-    if !decoder.has_animation() {
-        return Ok(None);
-    }
-    Ok(Some(collect_frames(decoder.into_frames(), true)))
-}
-
-fn apng_frames(bytes: &[u8]) -> Result<Option<FrameResult>, String> {
-    let Ok(decoder) = PngDecoder::new(Cursor::new(bytes)) else {
-        return Ok(None);
-    };
-    if !decoder.is_apng().unwrap_or(false) {
-        return Ok(None);
-    }
-    let apng = decoder.apng().map_err(|e| e.to_string())?;
-    Ok(Some(collect_frames(apng.into_frames(), true)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,7 +176,8 @@ mod tests {
         assert_eq!((d.width(), d.height()), (5, 3), "{fmt:?}");
         assert!(!d.format.is_empty());
         assert!(!d.truncated, "{fmt:?}");
-        assert_eq!(d.frames.len(), 1);
+        // GIF は1枚でもフレームの読み方で読む（再生のスレッドは1周で止まる）。
+        assert!(d.animation.is_none() || fmt == ImageFormat::Gif, "{fmt:?}");
     }
 
     #[test]
@@ -236,13 +201,14 @@ mod tests {
             .write_to(&mut buf, ImageFormat::Jpeg)
             .unwrap();
         let bytes = buf.into_inner();
-        let d = decode_bytes(&bytes[..bytes.len() * 2 / 3], true).expect("読めた部分は表示する");
+        let d = decode_bytes(Arc::new(bytes[..bytes.len() * 2 / 3].to_vec()), true)
+            .expect("読めた部分は表示する");
         assert!(d.truncated);
     }
 
     #[test]
     fn decode_error_is_reported() {
-        assert!(decode_bytes(b"not an image", true).is_err());
+        assert!(decode_bytes(Arc::new(b"not an image".to_vec()), true).is_err());
         let dir = tempfile::tempdir().unwrap();
         assert!(decode(&dir.path().join("missing.png"), true).is_err());
     }
@@ -268,35 +234,47 @@ mod tests {
     }
 
     #[test]
-    fn gif_animation_frames_and_delays() {
+    fn gif_animation_first_frame_and_stream() {
         let bytes = animated_gif(&[50, 0, 200]);
-        let d = decode_bytes(&bytes, true).unwrap();
-        assert_eq!(d.frames.len(), 3);
-        assert_eq!(d.frames[0].delay, Duration::from_millis(50));
+        let d = decode_bytes(Arc::new(bytes.clone()), true).unwrap();
+        assert_eq!(d.first.delay, Duration::from_millis(50));
+        assert!(!d.truncated);
+        // 2枚目以降は再生しながら読む。遅延の規則もそこで当てる。
+        let delays: Vec<Duration> = d
+            .animation
+            .expect("アニメーション")
+            .frames()
+            .unwrap()
+            .map(|f| {
+                let (n, d) = f.unwrap().delay().numer_denom_ms();
+                normalize_delay(n as f64 / d as f64)
+            })
+            .collect();
         assert_eq!(
-            d.frames[1].delay,
-            Duration::from_millis(100),
+            delays,
+            [50, 100, 200].map(Duration::from_millis),
             "0ms は 100ms とみなす"
         );
-        assert_eq!(d.frames[2].delay, Duration::from_millis(200));
-        assert!(!d.truncated);
 
-        let first_only = decode_bytes(&bytes, false).unwrap();
-        assert_eq!(first_only.frames.len(), 1);
+        let first_only = decode_bytes(Arc::new(bytes), false).unwrap();
+        assert!(first_only.animation.is_none());
     }
 
     #[test]
-    fn truncated_gif_keeps_decoded_frames() {
+    fn truncated_gif_still_opens() {
         let bytes = animated_gif(&[50, 50, 50, 50]);
         // 最後のフレームの途中で切る。
-        let cut = &bytes[..bytes.len() - 20];
-        let d = decode_bytes(cut, true).unwrap();
-        assert!(
-            !d.frames.is_empty() && d.frames.len() < 4,
-            "{}",
-            d.frames.len()
-        );
+        let cut = bytes[..bytes.len() - 20].to_vec();
+        let d = decode_bytes(Arc::new(cut), true).unwrap();
         assert!(d.truncated);
+        let n = d
+            .animation
+            .unwrap()
+            .frames()
+            .unwrap()
+            .take_while(Result::is_ok)
+            .count();
+        assert!((1..4).contains(&n), "{n}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::RgbaImage;
 
+use crate::anim_stream::AnimStream;
 use crate::decode::{self, Decoded};
 use crate::view::RotateOption;
 
@@ -32,12 +33,16 @@ pub struct LoadedImage {
     pub format: String,
     /// ファイルが途中で切れていて、読めた部分だけを表示している。
     pub truncated: bool,
-    /// フレームが多すぎて途中までしか読んでいない。
-    pub frames_limited: bool,
-    /// 静止画なら1枚。
+    /// 表示するフレームのテクスチャ（いつも1枚）。アニメーションでは再生につれて中身を入れ替える。
     pub frames: Vec<FrameTextures>,
-    /// 静止画の元の画素（拡大縮小エンジンで使う）。アニメーションでは持たない。
+    /// 元の画素（拡大縮小エンジンで使う）。アニメーションでは最初のフレーム。
     pub source: Option<Arc<RgbaImage>>,
+    /// アニメーションなら、2枚目以降を再生しながら読むスレッド。
+    pub stream: Option<AnimStream>,
+    /// 今テクスチャに入っているフレームの番号。
+    pub shown_frame: usize,
+    /// テクスチャを作ったときの条件（アニメーションで中身を入れ替えるときに使う）。
+    pub texture_options: TextureOptions,
     /// 原寸がGPUの上限を超える場合は base_level > 0。
     pub base_level: usize,
     pub file_size: u64,
@@ -46,7 +51,15 @@ pub struct LoadedImage {
 
 impl LoadedImage {
     pub fn is_animated(&self) -> bool {
-        self.frames.len() > 1
+        self.stream.as_ref().is_some_and(|s| s.total() != Some(1))
+    }
+
+    /// 全体のフレーム数（アニメーションで、まだ1周読み終えていなければ None）。
+    pub fn frame_count(&self) -> Option<usize> {
+        match &self.stream {
+            Some(s) => s.total(),
+            None => Some(1),
+        }
     }
 
     /// 回す前の、元の画像の大きさ。
@@ -179,40 +192,37 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         (decoded.width(), decoded.height())
     };
     let name = req.path.to_string_lossy();
-    let mut base_level = 0;
-    let still = decoded.frames.len() == 1;
-    let mut source = None;
-    let mut frames = Vec::with_capacity(decoded.frames.len());
-    for (fi, frame) in decoded.frames.into_iter().enumerate() {
-        let levels = build_levels(rotate(frame.image, turns));
-        let max = req.options.max_texture_side;
-        base_level = levels
-            .iter()
-            .position(|l| l.width() as usize <= max && l.height() as usize <= max)
-            .unwrap_or(levels.len() - 1);
-        let textures = levels
-            .iter()
-            .enumerate()
-            .skip(base_level)
-            .map(|(i, l)| {
-                let size = [l.width() as usize, l.height() as usize];
-                let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
-                ctx.load_texture(
-                    format!("{name}#{fi}.{i}"),
-                    color,
-                    req.options.texture_options,
-                )
-            })
-            .collect();
-        if still {
-            // 静止画は、拡大縮小エンジンのために元の画素も残す。
-            source = levels.into_iter().next().map(Arc::new);
-        }
-        frames.push(FrameTextures {
-            textures,
-            delay: frame.delay,
-        });
-    }
+    let max = req.options.max_texture_side;
+    let levels = build_levels(rotate(decoded.first.image, turns));
+    let base_level = levels
+        .iter()
+        .position(|l| l.width() as usize <= max && l.height() as usize <= max)
+        .unwrap_or(levels.len() - 1);
+    let textures = levels
+        .iter()
+        .enumerate()
+        .skip(base_level)
+        .map(|(i, l)| {
+            let size = [l.width() as usize, l.height() as usize];
+            let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
+            ctx.load_texture(format!("{name}#{i}"), color, req.options.texture_options)
+        })
+        .collect();
+    // 拡大縮小エンジンのために、元の画素も残す。
+    let source = levels.into_iter().next().map(Arc::new);
+    // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
+    let stream = decoded.animation.map(|source| {
+        AnimStream::start(source, ctx.clone(), move |img| {
+            build_levels(rotate(img, turns))
+                .into_iter()
+                .skip(base_level)
+                .map(|l| {
+                    let size = [l.width() as usize, l.height() as usize];
+                    ColorImage::from_rgba_unmultiplied(size, l.as_raw())
+                })
+                .collect()
+        })
+    });
     Ok(LoadedImage {
         path: req.path.clone(),
         width,
@@ -220,9 +230,14 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         quarter_turns: turns,
         format: decoded.format,
         truncated: decoded.truncated,
-        frames_limited: decoded.frames_limited,
-        frames,
+        frames: vec![FrameTextures {
+            textures,
+            delay: decoded.first.delay,
+        }],
         source,
+        stream,
+        shown_frame: 0,
+        texture_options: req.options.texture_options,
         base_level,
         file_size,
         load_time: start.elapsed(),
