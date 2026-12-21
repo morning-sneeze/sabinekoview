@@ -10,33 +10,27 @@ pub enum DisplayMode {
     /// ウィンドウを画像に合わせる（画像はそのままのサイズ、ウィンドウの大きさを変える）。
     WindowToImage,
     /// 画像をウィンドウに合わせる（拡大も縮小もする）。
+    /// 「デスクトップに合わせる」は対応しない（2026-12-21決定）。試しの版で保存された設定はこれに読み替える。
+    #[serde(alias = "fit-desktop")]
     FitWindow,
     /// 大きい画像だけウィンドウに合わせる（縮小だけ）。
+    #[serde(alias = "fit-large-desktop")]
     FitLargeOnly,
-    /// 画像をデスクトップに合わせる（拡大も縮小もして、ウィンドウを画像に合わせる）。
-    FitDesktop,
-    /// 大きい画像だけデスクトップに合わせる。
-    FitLargeDesktop,
     /// そのままのサイズ。
     Original,
 }
 
 impl DisplayMode {
-    pub const ALL: [(DisplayMode, &'static str); 6] = [
+    pub const ALL: [(DisplayMode, &'static str); 4] = [
         (DisplayMode::WindowToImage, "menu-view-window-to-image"),
         (DisplayMode::FitWindow, "menu-view-fit-window"),
         (DisplayMode::FitLargeOnly, "menu-view-fit-large-only"),
-        (DisplayMode::FitDesktop, "menu-view-fit-desktop"),
-        (DisplayMode::FitLargeDesktop, "menu-view-fit-large-desktop"),
         (DisplayMode::Original, "menu-view-original"),
     ];
 
     /// ウィンドウの大きさを画像に合わせて変えるモードか。
     pub fn resizes_window(self) -> bool {
-        matches!(
-            self,
-            DisplayMode::WindowToImage | DisplayMode::FitDesktop | DisplayMode::FitLargeDesktop
-        )
+        self == DisplayMode::WindowToImage
     }
 }
 
@@ -122,8 +116,6 @@ impl RotateOption {
 pub struct Fit {
     pub mode: DisplayMode,
     pub option: FitOption,
-    /// デスクトップに合わせるときの大きさ（画像を表示できる広さ）。
-    pub desktop: Vec2,
     /// ウィンドウ（デスクトップ）に合わせるときの拡大の上限（倍率）。None なら上限なし。
     pub max_enlarge: Option<f32>,
     /// 画像を中央に置く。外すと左上に寄せる。
@@ -137,7 +129,6 @@ impl Fit {
         Fit {
             mode,
             option: FitOption::Inside,
-            desktop: vec2(1920.0, 1080.0),
             max_enlarge: None,
             center: true,
         }
@@ -186,17 +177,10 @@ pub fn fit_scale(image: Vec2, area: Vec2, fit: &Fit) -> f32 {
     if image.x <= 0.0 || image.y <= 0.0 || area.x <= 0.0 || area.y <= 0.0 {
         return 1.0;
     }
-    let target = match fit.mode {
-        DisplayMode::FitDesktop | DisplayMode::FitLargeDesktop => fit.desktop,
-        _ => area,
-    };
-    if target.x <= 0.0 || target.y <= 0.0 {
-        return 1.0;
-    }
-    let s = fit.option.scale(image, target);
+    let s = fit.option.scale(image, area);
     let s = match fit.mode {
-        DisplayMode::FitWindow | DisplayMode::FitDesktop => s,
-        DisplayMode::FitLargeOnly | DisplayMode::FitLargeDesktop => s.min(1.0),
+        DisplayMode::FitWindow => s,
+        DisplayMode::FitLargeOnly => s.min(1.0),
         DisplayMode::WindowToImage | DisplayMode::Original => 1.0,
     };
     match fit.max_enlarge {
@@ -446,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn fit_options_and_desktop() {
+    fn fit_options() {
         let area = vec2(800.0, 600.0);
         let img = vec2(1600.0, 600.0);
         let mut f = Fit::mode(DisplayMode::FitWindow);
@@ -459,14 +443,8 @@ mod tests {
         f.option = FitOption::Inside;
         assert_eq!(fit_scale(img, area, &f), 0.5);
 
-        // デスクトップに合わせるときは、ウィンドウではなくデスクトップの広さで決める。
-        let mut d = Fit::mode(DisplayMode::FitDesktop);
-        d.desktop = vec2(1600.0, 1200.0);
-        assert_eq!(fit_scale(vec2(400.0, 300.0), area, &d), 4.0);
-        d.mode = DisplayMode::FitLargeDesktop;
-        assert_eq!(fit_scale(vec2(400.0, 300.0), area, &d), 1.0);
-        assert_eq!(fit_scale(vec2(3200.0, 1200.0), area, &d), 0.5);
-        d.mode = DisplayMode::WindowToImage;
+        // ウィンドウを画像に合わせるときは、画像はそのままのサイズ。
+        let d = Fit::mode(DisplayMode::WindowToImage);
         assert_eq!(fit_scale(vec2(3200.0, 1200.0), area, &d), 1.0);
     }
 
@@ -526,5 +504,17 @@ mod tests {
             keep_on_screen(pos2(2200.0, 100.0), vec2(1800.0, 1000.0), m),
             Some(pos2(2040.0, 80.0))
         );
+    }
+
+    #[test]
+    fn removed_desktop_modes_are_read_as_window_modes() {
+        #[derive(serde::Deserialize)]
+        struct S {
+            m: DisplayMode,
+        }
+        let m = |v: &str| toml::from_str::<S>(&format!("m = \"{v}\"")).unwrap().m;
+        assert_eq!(m("fit-desktop"), DisplayMode::FitWindow);
+        assert_eq!(m("fit-large-desktop"), DisplayMode::FitLargeOnly);
+        assert_eq!(m("window-to-image"), DisplayMode::WindowToImage);
     }
 }

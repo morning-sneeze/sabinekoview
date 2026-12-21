@@ -46,8 +46,6 @@ about-text = { $app } { $version }
 
 menu-view-display-option = 表示オプション
 menu-view-window-to-image = ウィンドウを画像に合わせる
-menu-view-fit-desktop = 画像をデスクトップに合わせる
-menu-view-fit-large-desktop = 大きい画像だけデスクトップに合わせる
 menu-view-fit-option = フィットオプション
 menu-fit-inside = ウィンドウ内に収める
 menu-fit-width = 幅に合わせる

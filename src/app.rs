@@ -28,7 +28,7 @@ const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 const TOAST_SECONDS: f64 = 4.0;
 /// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
 const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
-/// デスクトップに合わせるとき、タスクバーなどのために空けておく高さ（論理ピクセル）。
+/// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
 /// winit はOSの作業領域を教えてくれないので、決め打ちにする。
 const TASKBAR_ALLOWANCE: f32 = 48.0;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
@@ -579,24 +579,11 @@ impl SabiApp {
     }
 
     /// 倍率と置き方を決める条件。
-    fn fit(&self, ctx: &egui::Context) -> Fit {
+    fn fit(&self) -> Fit {
         let s = &self.settings;
-        let (monitor, outer) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().outer_rect));
-        let area = self.image_area.size();
-        let desktop = if self.fullscreen {
-            area
-        } else {
-            // 画面の大きさから、枠・タイトルバー・メニューなど画像以外の部分とタスクバーの分を引く。
-            let chrome = outer.map(|o| o.size() - area).unwrap_or(Vec2::ZERO);
-            monitor
-                .map(|m| m - chrome - vec2(0.0, TASKBAR_ALLOWANCE))
-                .unwrap_or(area)
-                .max(vec2(1.0, 1.0))
-        };
         Fit {
             mode: s.display_mode,
             option: s.fit_option,
-            desktop,
             max_enlarge: (s.fit_max_enlarge_percent > 0)
                 .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
             // 全画面では常に中央に置く。
@@ -624,7 +611,7 @@ impl SabiApp {
         }
         let Some(inner) = inner else { return };
         let area = self.image_area.size();
-        let fit = self.fit(ctx);
+        let fit = self.fit();
         let scale = self.view.scale(size, area, &fit);
         // メニューバーやステータスバーなど、画像以外の部分の大きさ。
         let bars = inner.size() - area;
@@ -652,12 +639,9 @@ impl SabiApp {
             .map(|i| vec2(i.width as f32, i.height as f32))
     }
 
-    fn current_scale(&self, ctx: &egui::Context) -> Option<f32> {
+    fn current_scale(&self) -> Option<f32> {
         let size = self.image_size()?;
-        Some(
-            self.view
-                .scale(size, self.image_area.size(), &self.fit(ctx)),
-        )
+        Some(self.view.scale(size, self.image_area.size(), &self.fit()))
     }
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
@@ -679,16 +663,16 @@ impl SabiApp {
                 }
             }
             Action::ZoomIn | Action::ZoomOut => {
-                if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale(ctx)) {
+                if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
                     let new = view::zoom_step(scale, action == Action::ZoomIn);
-                    let fit = self.fit(ctx);
+                    let fit = self.fit();
                     self.view
                         .zoom_to(new, Vec2::ZERO, size, self.image_area, &fit);
                     self.want_window_fit = true;
                 }
             }
             Action::ToggleOriginalFit => {
-                let at_original = self.current_scale(ctx) == Some(1.0);
+                let at_original = self.current_scale() == Some(1.0);
                 self.view.reset();
                 if !at_original {
                     self.view.manual_zoom = Some(1.0);
@@ -698,7 +682,7 @@ impl SabiApp {
                 ) {
                     // 表示モードが「そのまま」のときは、ウィンドウに合わせる倍率へ切り替える。
                     if let Some(size) = self.image_size() {
-                        let mut fit = self.fit(ctx);
+                        let mut fit = self.fit();
                         fit.mode = DisplayMode::FitWindow;
                         self.view.manual_zoom =
                             Some(view::fit_scale(size, self.image_area.size(), &fit));
@@ -727,7 +711,7 @@ impl SabiApp {
                 self.view.reset_keep_zoom();
             }
             Action::ShowZoomDialog => {
-                self.zoom_dialog = self.current_scale(ctx).map(|s| (s * 100.0).round());
+                self.zoom_dialog = self.current_scale().map(|s| (s * 100.0).round());
                 self.zoom_dialog_opened = true;
             }
             Action::ToggleFullscreen => {
@@ -1020,7 +1004,7 @@ impl SabiApp {
                     ui.label(format!("{} / {}", i + 1, self.list.len()));
                     ui.separator();
                 }
-                if let Some(scale) = self.current_scale(ui.ctx()) {
+                if let Some(scale) = self.current_scale() {
                     let percent = format!("{:.1}", scale * 100.0)
                         .trim_end_matches('0')
                         .trim_end_matches('.')
@@ -1072,7 +1056,7 @@ impl SabiApp {
             );
             return;
         };
-        let fit = self.fit(ui.ctx());
+        let fit = self.fit();
 
         // 左ドラッグでスクロール。
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -1231,7 +1215,7 @@ impl SabiApp {
         self.zoom_dialog = Some(percent);
         if apply {
             if let Some(size) = self.image_size() {
-                let fit = self.fit(ctx);
+                let fit = self.fit();
                 self.view
                     .zoom_to(percent / 100.0, Vec2::ZERO, size, self.image_area, &fit);
                 self.want_window_fit = true;

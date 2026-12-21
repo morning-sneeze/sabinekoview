@@ -46,8 +46,6 @@ about-text = { $app } { $version }
 
 menu-view-display-option = Display options
 menu-view-window-to-image = Fit window to image
-menu-view-fit-desktop = Fit image to desktop
-menu-view-fit-large-desktop = Fit only large images to desktop
 menu-view-fit-option = Fit options
 menu-fit-inside = Fit inside window
 menu-fit-width = Fit width
