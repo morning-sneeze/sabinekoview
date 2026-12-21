@@ -19,14 +19,14 @@ moxcms = "0.8"
 # CMYK の JPEG を、色変換の前の CMYK のまま読むため（image クレートの JPEG デコーダーと同じもの）
 zune-jpeg = "0.5"
 zune-core = "0.5"
-# ファイルの更新日時を、その地域の時刻で表示する。
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fontdb = "0.24"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 sys-locale = "0.3"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# 更新日時をその土地の時刻で出す（Windows ではタイムゾーンのデータを同梱、Linux は /usr/share/zoneinfo）。
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
 tempfile = "3"

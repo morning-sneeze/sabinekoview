@@ -1191,8 +1191,10 @@ impl SabiApp {
                 ));
                 if let Some(t) = img.modified {
                     ui.separator();
-                    let t: chrono::DateTime<chrono::Local> = t.into();
-                    ui.label(t.format("%Y-%m-%d %H:%M").to_string());
+                    if let Ok(t) = jiff::Timestamp::try_from(t) {
+                        let local = t.to_zoned_datetime(jiff::tz::TimeZone::system());
+                        ui.label(local.strftime("%Y-%m-%d %H:%M").to_string());
+                    }
                 }
                 ui.separator();
                 ui.label(format!("{} ms", img.load_time.as_millis()));
