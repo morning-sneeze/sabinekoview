@@ -40,6 +40,9 @@ warn-settings-broken = The settings file could not be read, so defaults are used
 warn-settings-save = Could not save settings: { $reason }
 warn-truncated = Part of the image is missing (the file is cut off)
 menu-view-animate = Animate animated images
+menu-view-anim-keep-time = Skip frames to keep time when behind
+menu-view-anim-keep-time-tip = Off: when decoding falls behind, wait for each frame (show every frame).
+    On: skip frames that would be late and keep playback in time.
 status-frame = Frame { $frame } / { $count }
 status-zoom = { $percent }%
 about-text = { $app } { $version }
