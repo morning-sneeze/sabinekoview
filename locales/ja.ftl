@@ -33,6 +33,9 @@ warn-settings-broken = 設定ファイルが読めないので既定値で起動
 warn-settings-save = 設定を保存できませんでした：{ $reason }
 warn-truncated = 画像の一部が欠けています（ファイルが途中で切れています）
 menu-view-animate = アニメーション画像をアニメーション表示
+menu-view-anim-keep-time = 遅れるときはフレームを飛ばして時間を合わせる
+menu-view-anim-keep-time-tip = オフ：読むのが間に合わないときは、そのフレームを待ちます（全フレームを表示）。
+    オン：間に合わないフレームは飛ばし、再生の時間を合わせます。
 status-frame = フレーム { $frame } / { $count }
 status-zoom = { $percent }%
 about-text = { $app } { $version }

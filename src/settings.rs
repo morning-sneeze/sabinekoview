@@ -28,6 +28,9 @@ pub struct Settings {
     pub interpolate_on_zoom_in: bool,
     /// アニメーション画像をアニメーション表示する（オフなら最初のフレームだけ）。
     pub animate: bool,
+    /// アニメーションの読むのが間に合わないとき、フレームを飛ばして再生の時間を優先する
+    /// （オフなら、そのフレームを待って全フレームを表示する）。
+    pub anim_keep_time: bool,
     /// ウィンドウの中の大きさ（論理ピクセル）。
     pub window_width: f32,
     pub window_height: f32,
@@ -43,6 +46,7 @@ impl Default for Settings {
             display_mode: DisplayMode::FitLargeOnly,
             interpolate_on_zoom_in: true,
             animate: true,
+            anim_keep_time: false,
             window_width: 1024.0,
             window_height: 768.0,
             show_menu_bar: true,
