@@ -41,6 +41,5 @@ warn-settings-save = 設定を保存できませんでした：{ $reason }
 warn-truncated = 画像の一部が欠けています（ファイルが途中で切れています）
 menu-view-animate = アニメーション画像をアニメーション表示
 status-frame = フレーム { $frame } / { $count }
-warn-frames-limited = フレームが多すぎるため、途中までだけ表示しています
 status-zoom = { $percent }%
 about-text = { $app } { $version }
