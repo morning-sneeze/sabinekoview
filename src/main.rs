@@ -3,6 +3,7 @@
 
 mod app;
 mod app_info;
+mod decode;
 mod file_list;
 mod fonts;
 mod i18n;

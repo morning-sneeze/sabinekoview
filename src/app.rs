@@ -1,5 +1,6 @@
 //! 画面と操作。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use egui::{
@@ -11,7 +12,7 @@ use crate::app_info;
 use crate::file_list::FileList;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
-use crate::loader::{LoadedImage, Loader, Request};
+use crate::loader::{LoadOptions, LoadedImage, Loader, Request};
 use crate::settings::{self, LanguageSetting, Settings};
 use crate::view::{self, DisplayMode, ViewState};
 
@@ -42,6 +43,7 @@ enum Action {
     ToggleMenuBar,
     ToggleStatusBar,
     ToggleInterpolate,
+    ToggleAnimate,
     SetLanguage(LanguageSetting),
     ShowAbout,
     Exit,
@@ -56,6 +58,15 @@ pub struct SabiApp {
     loader: Loader,
     next_request_id: u64,
     pending: Option<u64>,
+    /// 読み込み中のファイル（先読みの結果がこれなら、そのまま表示に使う）。
+    pending_path: Option<PathBuf>,
+    /// 先読みした画像（表示中の前後のファイル）。
+    cache: HashMap<PathBuf, LoadedImage>,
+    /// 最後に動いた向き（+1 で次へ、-1 で前へ）。先に読む側を決める。
+    direction: isize,
+    /// アニメーションの表示中のフレームと、次のフレームに進む時刻（egui の時計で秒）。
+    anim_frame: usize,
+    anim_next: f64,
 
     list: FileList,
     image: Option<LoadedImage>,
@@ -75,6 +86,8 @@ pub struct SabiApp {
     image_area: Rect,
     /// 画像の上に一時的に出す知らせと、消す時刻（egui の時計で秒）。
     toast: Option<(String, f64)>,
+    /// 起動時に開くファイル（最初の描画で開く）。
+    initial_path: Option<PathBuf>,
 }
 
 impl SabiApp {
@@ -124,6 +137,11 @@ impl SabiApp {
             loader: Loader::new(ctx.clone()),
             next_request_id: 0,
             pending: None,
+            pending_path: None,
+            cache: HashMap::new(),
+            direction: 1,
+            anim_frame: 0,
+            anim_next: 0.0,
             list: FileList::default(),
             image: None,
             view: ViewState::default(),
@@ -137,12 +155,12 @@ impl SabiApp {
             wheel_accum: 0.0,
             image_area: Rect::NOTHING,
             toast: None,
+            initial_path: None,
         };
         // 設定の警告は翻訳が決まってから文章にする。
         app.translate_startup_warnings();
-        if let Some(p) = initial_path {
-            app.open_path(ctx, &p);
-        }
+        // 最初の画像は、GPUのテクスチャの上限が分かる最初の描画のときに開く。
+        app.initial_path = initial_path;
         app
     }
 
@@ -171,47 +189,117 @@ impl SabiApp {
         }
     }
 
-    fn request_current(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.list.current().map(Path::to_path_buf) else {
-            return;
-        };
-        self.next_request_id += 1;
-        self.pending = Some(self.next_request_id);
+    fn load_options(&self, ctx: &egui::Context) -> LoadOptions {
         let magnification = if self.settings.interpolate_on_zoom_in {
             egui::TextureFilter::Linear
         } else {
             egui::TextureFilter::Nearest
         };
-        self.loader.request(Request {
-            id: self.next_request_id,
-            path,
+        LoadOptions {
             max_texture_side: ctx.input(|i| i.max_texture_side),
             texture_options: TextureOptions {
                 magnification,
                 ..TextureOptions::LINEAR
             },
+            animate: self.settings.animate,
+        }
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_request_id += 1;
+        self.next_request_id
+    }
+
+    /// 表示するファイルを読む。先読みしてあればすぐに出す。
+    fn request_current(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.list.current().map(Path::to_path_buf) else {
+            return;
+        };
+        if let Some(img) = self.cache.remove(&path) {
+            self.pending = None;
+            self.pending_path = None;
+            self.show_image(ctx, img);
+            return;
+        }
+        let id = self.new_id();
+        self.pending = Some(id);
+        self.pending_path = Some(path.clone());
+        let options = self.load_options(ctx);
+        self.loader.request(Request { id, path, options });
+    }
+
+    /// 読み込み条件が変わったとき：先読みを捨てて、表示中のファイルを読み直す。
+    fn reload_current(&mut self, ctx: &egui::Context) {
+        self.cache.clear();
+        // 読み直している間も、今の画像は表示したままにする。
+        self.request_current(ctx);
+    }
+
+    fn show_image(&mut self, ctx: &egui::Context, img: LoadedImage) {
+        let now = ctx.input(|i| i.time);
+        // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
+        self.toast = img.truncated.then(|| {
+            let until = now + TOAST_SECONDS;
+            (self.i18n.tr("warn-truncated"), until)
         });
+        self.anim_frame = 0;
+        self.anim_next = now + img.frames[0].delay.as_secs_f64();
+        if let Some(old) = self.image.replace(img) {
+            // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
+            self.cache.insert(old.path.clone(), old);
+        }
+        self.error = None;
+        self.wheel_accum = 0.0;
+        self.view.reset();
+        self.prefetch_neighbors(ctx);
+    }
+
+    /// 前後のファイルを先読みする。動いている向きの側を先に読む。
+    fn prefetch_neighbors(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.list.index else { return };
+        let neighbors: Vec<PathBuf> = [i as isize + self.direction, i as isize - self.direction]
+            .into_iter()
+            .filter(|&j| j >= 0 && (j as usize) < self.list.len() && j as usize != i)
+            .map(|j| self.list.files[j as usize].clone())
+            .collect();
+        self.cache.retain(|p, _| neighbors.contains(p));
+        let options = self.load_options(ctx);
+        let shown = self.image.as_ref().map(|img| img.path.clone());
+        let todo: Vec<PathBuf> = neighbors
+            .into_iter()
+            .filter(|p| !self.cache.contains_key(p) && Some(p) != shown.as_ref())
+            .collect();
+        let reqs = todo
+            .into_iter()
+            .map(|path| Request {
+                id: self.new_id(),
+                path,
+                options,
+            })
+            .collect();
+        self.loader.prefetch(reqs);
     }
 
     fn poll_loader(&mut self, ctx: &egui::Context) {
+        let options = self.load_options(ctx);
         while let Ok(resp) = self.loader.rx.try_recv() {
-            if self.pending != Some(resp.id) {
-                continue; // 古い依頼の結果は捨てる。
+            if !resp.options.same_result(&options) {
+                continue; // 条件が変わる前の結果は使わない。
             }
-            self.pending = None;
-            self.wheel_accum = 0.0;
-            match resp.result {
-                Ok(img) => {
-                    // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
-                    self.toast = img.truncated.then(|| {
-                        let until = ctx.input(|i| i.time) + TOAST_SECONDS;
-                        (self.i18n.tr("warn-truncated"), until)
-                    });
-                    self.image = Some(img);
-                    self.error = None;
-                    self.view.reset();
+            let wanted = if resp.prefetch {
+                self.pending_path.as_ref() == Some(&resp.path)
+            } else {
+                self.pending == Some(resp.id)
+            };
+            match (wanted, resp.result) {
+                (true, Ok(img)) => {
+                    self.pending = None;
+                    self.pending_path = None;
+                    self.show_image(ctx, img);
                 }
-                Err(reason) => {
+                (true, Err(reason)) => {
+                    self.pending = None;
+                    self.pending_path = None;
                     self.image = None;
                     let file = resp.path.display().to_string();
                     self.error = Some(
@@ -219,8 +307,34 @@ impl SabiApp {
                             .tr_args("error-load", &[("file", &file), ("reason", &reason)]),
                     );
                 }
+                (false, Ok(img)) if resp.prefetch => {
+                    self.cache.insert(resp.path, img);
+                }
+                // 古い依頼の結果や、先読みの失敗は捨てる（表示するときに読み直してエラーを出す）。
+                _ => {}
             }
         }
+    }
+
+    /// アニメーションを進める。
+    fn advance_animation(&mut self, ctx: &egui::Context) {
+        let Some(img) = &self.image else { return };
+        if !img.is_animated() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let n = img.frames.len();
+        // 間に合わなかったフレームは飛ばす。大きく遅れたら今から数え直す。
+        if now - self.anim_next > 1.0 {
+            self.anim_next = now;
+        }
+        while now >= self.anim_next {
+            self.anim_frame = (self.anim_frame + 1) % n;
+            self.anim_next += img.frames[self.anim_frame].delay.as_secs_f64();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+            (self.anim_next - now).max(0.0),
+        ));
     }
 
     fn image_size(&self) -> Option<Vec2> {
@@ -240,6 +354,11 @@ impl SabiApp {
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Next | Action::Prev | Action::First | Action::Last => {
+                self.direction = if matches!(action, Action::Prev | Action::First) {
+                    -1
+                } else {
+                    1
+                };
                 let moved = match action {
                     Action::Next => self.list.step(1),
                     Action::Prev => self.list.step(-1),
@@ -299,9 +418,11 @@ impl SabiApp {
             Action::ToggleInterpolate => {
                 self.settings.interpolate_on_zoom_in = !self.settings.interpolate_on_zoom_in;
                 // テクスチャの補間方法は作るときに決まるので読み直す。
-                let view = self.view;
-                self.request_current(ctx);
-                self.view = view;
+                self.reload_current(ctx);
+            }
+            Action::ToggleAnimate => {
+                self.settings.animate = !self.settings.animate;
+                self.reload_current(ctx);
             }
             Action::SetLanguage(lang) => {
                 self.settings.language = lang;
@@ -392,6 +513,12 @@ impl SabiApp {
                     actions.push(Action::ToggleInterpolate);
                 }
                 if ui
+                    .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
+                    .clicked()
+                {
+                    actions.push(Action::ToggleAnimate);
+                }
+                if ui
                     .checkbox(
                         &mut self.settings.show_menu_bar.clone(),
                         t("menu-view-menu-bar"),
@@ -465,6 +592,16 @@ impl SabiApp {
                 ui.separator();
                 ui.label(format!("{} × {}", img.width, img.height));
                 ui.separator();
+                if img.is_animated() {
+                    ui.label(self.i18n.tr_args(
+                        "status-frame",
+                        &[
+                            ("frame", &(self.anim_frame + 1).to_string()),
+                            ("count", &img.frames.len().to_string()),
+                        ],
+                    ));
+                    ui.separator();
+                }
                 if let Some(i) = self.list.index {
                     ui.label(format!("{} / {}", i + 1, self.list.len()));
                     ui.separator();
@@ -483,6 +620,10 @@ impl SabiApp {
                 if img.truncated {
                     ui.separator();
                     ui.colored_label(WARN_COLOR, self.i18n.tr("warn-truncated"));
+                }
+                if img.frames_limited {
+                    ui.separator();
+                    ui.colored_label(WARN_COLOR, self.i18n.tr("warn-frames-limited"));
                 }
             }
             if self.pending.is_some() {
@@ -583,9 +724,10 @@ impl SabiApp {
         );
 
         if let Some(img) = &self.image {
+            let frame = &img.frames[self.anim_frame.min(img.frames.len() - 1)];
             let level =
-                view::pick_level(scale, img.base_level, img.base_level + img.textures.len());
-            let tex = &img.textures[level - img.base_level];
+                view::pick_level(scale, img.base_level, img.base_level + frame.textures.len());
+            let tex = &frame.textures[level - img.base_level];
             painter.image(
                 tex.id(),
                 rect,
@@ -663,7 +805,11 @@ impl SabiApp {
 impl eframe::App for SabiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(p) = self.initial_path.take() {
+            self.open_path(&ctx, &p);
+        }
         self.poll_loader(&ctx);
+        self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。
         let dropped = ctx.input(|i| {

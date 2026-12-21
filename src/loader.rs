@@ -1,16 +1,24 @@
 //! 画像の読み込み（別スレッド）と、表示用の縮小画像の段の作成。
+//! 表示中のファイルを最優先で読み、手が空いたら前後のファイルを先読みする。
 
-use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use image::RgbaImage;
 
-use crate::integrity;
+use crate::decode::{self, Decoded};
 
-/// 読み込んだ画像。テクスチャは表示用の段（原寸、1/2、1/4 …）を持つ。
+/// 1枚のフレームのテクスチャ。表示用の段（原寸、1/2、1/4 …）を持つ。
+pub struct FrameTextures {
+    /// textures[0] が段 `LoadedImage::base_level` にあたる。
+    pub textures: Vec<TextureHandle>,
+    pub delay: Duration,
+}
+
+/// 読み込んだ画像。
 pub struct LoadedImage {
     pub path: PathBuf,
     pub width: u32,
@@ -19,48 +27,97 @@ pub struct LoadedImage {
     pub format: String,
     /// ファイルが途中で切れていて、読めた部分だけを表示している。
     pub truncated: bool,
-    /// textures[0] が段 `base_level` にあたる。原寸がGPUの上限を超える場合は base_level > 0。
-    pub textures: Vec<TextureHandle>,
+    /// フレームが多すぎて途中までしか読んでいない。
+    pub frames_limited: bool,
+    /// 静止画なら1枚。
+    pub frames: Vec<FrameTextures>,
+    /// 原寸がGPUの上限を超える場合は base_level > 0。
     pub base_level: usize,
     pub file_size: u64,
     pub load_time: Duration,
 }
 
+impl LoadedImage {
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+}
+
+/// 読み込みの条件。変わったら先読みした画像は使えない。
+#[derive(Debug, Clone, Copy)]
+pub struct LoadOptions {
+    pub max_texture_side: usize,
+    pub texture_options: TextureOptions,
+    pub animate: bool,
+}
+
+impl LoadOptions {
+    /// 同じ見た目の結果になるか（テクスチャの上限は、途中で分かることがあるので比べない）。
+    pub fn same_result(&self, other: &LoadOptions) -> bool {
+        self.texture_options == other.texture_options && self.animate == other.animate
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Request {
     pub id: u64,
     pub path: PathBuf,
-    pub max_texture_side: usize,
-    pub texture_options: TextureOptions,
+    pub options: LoadOptions,
 }
 
 pub struct Response {
     pub id: u64,
     pub path: PathBuf,
+    pub prefetch: bool,
+    pub options: LoadOptions,
     pub result: Result<LoadedImage, String>,
 }
 
-/// 読み込み用のスレッド。新しい依頼が来たら古い依頼は飛ばす。
+enum Message {
+    /// 表示する画像。たまった依頼は最後のものだけ処理する（キーを押し続けたとき用）。
+    Current(Request),
+    /// 先読み。前の先読みの依頼は置き換える。
+    Prefetch(Vec<Request>),
+}
+
 pub struct Loader {
-    tx: Sender<Request>,
+    tx: Sender<Message>,
     pub rx: Receiver<Response>,
 }
 
 impl Loader {
     pub fn new(ctx: egui::Context) -> Self {
-        let (tx, req_rx) = channel::<Request>();
+        let (tx, msg_rx) = channel::<Message>();
         let (res_tx, rx) = channel::<Response>();
         std::thread::Builder::new()
             .name("image-loader".into())
             .spawn(move || {
-                while let Ok(mut req) = req_rx.recv() {
-                    // たまった依頼は最後のものだけ処理する（キーを押し続けたとき用）。
-                    while let Ok(newer) = req_rx.try_recv() {
-                        req = newer;
+                let mut current: Option<Request> = None;
+                let mut prefetch: VecDeque<Request> = VecDeque::new();
+                loop {
+                    // 何もすることがなければ、次の依頼を待つ。
+                    if current.is_none() && prefetch.is_empty() {
+                        match msg_rx.recv() {
+                            Ok(m) => take(m, &mut current, &mut prefetch),
+                            Err(_) => break,
+                        }
                     }
+                    while let Ok(m) = msg_rx.try_recv() {
+                        take(m, &mut current, &mut prefetch);
+                    }
+                    let (req, is_prefetch) = match current.take() {
+                        Some(r) => (r, false),
+                        None => match prefetch.pop_front() {
+                            Some(r) => (r, true),
+                            None => continue,
+                        },
+                    };
                     let result = load(&ctx, &req);
                     let resp = Response {
                         id: req.id,
                         path: req.path,
+                        prefetch: is_prefetch,
+                        options: req.options,
                         result,
                     };
                     if res_tx.send(resp).is_err() {
@@ -74,82 +131,66 @@ impl Loader {
     }
 
     pub fn request(&self, req: Request) {
-        let _ = self.tx.send(req);
+        let _ = self.tx.send(Message::Current(req));
+    }
+
+    pub fn prefetch(&self, reqs: Vec<Request>) {
+        let _ = self.tx.send(Message::Prefetch(reqs));
+    }
+}
+
+fn take(m: Message, current: &mut Option<Request>, prefetch: &mut VecDeque<Request>) {
+    match m {
+        Message::Current(r) => *current = Some(r),
+        Message::Prefetch(rs) => *prefetch = rs.into(),
     }
 }
 
 fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     let start = Instant::now();
     let file_size = std::fs::metadata(&req.path).map(|m| m.len()).unwrap_or(0);
-    let Decoded {
-        image: img,
-        format,
-        truncated,
-    } = decode(&req.path)?;
-    let (width, height) = (img.width(), img.height());
-    let levels = build_levels(img.into_rgba8());
-    let base_level = levels
-        .iter()
-        .position(|l| {
-            l.width() as usize <= req.max_texture_side
-                && l.height() as usize <= req.max_texture_side
-        })
-        .unwrap_or(levels.len() - 1);
+    let decoded: Decoded = decode::decode(&req.path, req.options.animate)?;
+    let (width, height) = (decoded.width(), decoded.height());
     let name = req.path.to_string_lossy();
-    let textures = levels
-        .into_iter()
-        .enumerate()
-        .skip(base_level)
-        .map(|(i, l)| {
-            let size = [l.width() as usize, l.height() as usize];
-            let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
-            ctx.load_texture(format!("{name}#{i}"), color, req.texture_options)
-        })
-        .collect();
+    let mut base_level = 0;
+    let mut frames = Vec::with_capacity(decoded.frames.len());
+    for (fi, frame) in decoded.frames.into_iter().enumerate() {
+        let levels = build_levels(frame.image);
+        let max = req.options.max_texture_side;
+        base_level = levels
+            .iter()
+            .position(|l| l.width() as usize <= max && l.height() as usize <= max)
+            .unwrap_or(levels.len() - 1);
+        let textures = levels
+            .into_iter()
+            .enumerate()
+            .skip(base_level)
+            .map(|(i, l)| {
+                let size = [l.width() as usize, l.height() as usize];
+                let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
+                ctx.load_texture(
+                    format!("{name}#{fi}.{i}"),
+                    color,
+                    req.options.texture_options,
+                )
+            })
+            .collect();
+        frames.push(FrameTextures {
+            textures,
+            delay: frame.delay,
+        });
+    }
     Ok(LoadedImage {
         path: req.path.clone(),
         width,
         height,
-        format,
-        truncated,
-        textures,
+        format: decoded.format,
+        truncated: decoded.truncated,
+        frames_limited: decoded.frames_limited,
+        frames,
         base_level,
         file_size,
         load_time: start.elapsed(),
-    })
-}
-
-/// 読み込んだ画像と、その付帯情報。
-pub struct Decoded {
-    pub image: DynamicImage,
-    pub format: String,
-    /// ファイルが途中で切れているように見える（読めた部分だけを表示している）。
-    pub truncated: bool,
-}
-
-/// ファイルを読み、Exifの向きに従って回転した画像を返す。形式は中身で判定する。
-pub fn decode(path: &Path) -> Result<Decoded, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let mut reader = ImageReader::new(Cursor::new(&bytes[..]))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    // 64bit環境では大きな画像も扱う（既定の512MiBの上限を外す）。
-    reader.no_limits();
-    let image_format = reader.format();
-    let format = image_format
-        .map(|f| format!("{f:?}").to_uppercase())
-        .unwrap_or_default();
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let orientation = decoder.orientation().ok();
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    if let Some(o) = orientation {
-        image.apply_orientation(o);
-    }
-    let truncated = image_format.is_some_and(|f| integrity::looks_truncated(&bytes, f));
-    Ok(Decoded {
-        image,
-        format,
-        truncated,
     })
 }
 
@@ -245,56 +286,5 @@ mod tests {
             [(1000, 300), (500, 150), (250, 75), (125, 38), (63, 19)]
         );
         assert_eq!(build_levels(RgbaImage::new(10, 10)).len(), 1);
-    }
-
-    fn write_and_decode(fmt: image::ImageFormat, ext: &str) {
-        let dir = tempfile::tempdir().unwrap();
-        // 拡張子を偽っても中身で判定できることも確かめる。
-        let path = dir.path().join(format!("x.{ext}"));
-        let src = DynamicImage::ImageRgba8(RgbaImage::from_pixel(5, 3, Rgba([10, 20, 30, 255])));
-        let src = if fmt == image::ImageFormat::Jpeg {
-            DynamicImage::ImageRgb8(src.to_rgb8())
-        } else {
-            src
-        };
-        src.save_with_format(&path, fmt).unwrap();
-        let d = decode(&path).unwrap();
-        assert_eq!((d.image.width(), d.image.height()), (5, 3), "{fmt:?}");
-        assert!(!d.format.is_empty());
-        assert!(!d.truncated, "{fmt:?}");
-    }
-
-    #[test]
-    fn decode_supported_formats() {
-        use image::ImageFormat::*;
-        write_and_decode(Png, "png");
-        write_and_decode(Bmp, "bmp");
-        write_and_decode(Gif, "gif");
-        write_and_decode(Jpeg, "jpg");
-        write_and_decode(WebP, "webp");
-        write_and_decode(Png, "jpg");
-    }
-
-    #[test]
-    fn truncated_jpeg_opens_with_flag() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cut.jpg");
-        let img = image::RgbImage::from_fn(64, 64, |x, y| {
-            image::Rgb([(x * 4) as u8, (y * 4) as u8, 128])
-        });
-        DynamicImage::ImageRgb8(img).save(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        std::fs::write(&path, &bytes[..bytes.len() * 2 / 3]).unwrap();
-        let d = decode(&path).expect("読めた部分は表示する");
-        assert!(d.truncated);
-    }
-
-    #[test]
-    fn decode_error_is_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("broken.png");
-        std::fs::write(&path, b"not an image").unwrap();
-        assert!(decode(&path).is_err());
-        assert!(decode(&dir.path().join("missing.png")).is_err());
     }
 }

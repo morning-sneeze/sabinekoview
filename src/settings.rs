@@ -26,6 +26,8 @@ pub struct Settings {
     pub display_mode: DisplayMode,
     /// 拡大して表示するときに補間するか（オフならドット絵向けの単純拡大）。
     pub interpolate_on_zoom_in: bool,
+    /// アニメーション画像をアニメーション表示する（オフなら最初のフレームだけ）。
+    pub animate: bool,
     /// ウィンドウの中の大きさ（論理ピクセル）。
     pub window_width: f32,
     pub window_height: f32,
@@ -40,6 +42,7 @@ impl Default for Settings {
             font_file: None,
             display_mode: DisplayMode::FitLargeOnly,
             interpolate_on_zoom_in: true,
+            animate: true,
             window_width: 1024.0,
             window_height: 768.0,
             show_menu_bar: true,
