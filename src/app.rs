@@ -341,8 +341,8 @@ impl SabiApp {
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
         if let Some(stream) = &img.stream {
-            // 最初のフレームを出した今から、再生の時刻を数える。
-            stream.sync(Duration::ZERO, Instant::now());
+            // 最初のフレーム（戻ってきたときは、最後に出したフレーム）を出した今から数える。
+            stream.resume(Instant::now());
         }
         // 同じファイルの読み直し（補間などの設定を変えたとき）なら、倍率と位置はそのままにする。
         let reloaded = self.image.as_ref().is_some_and(|old| old.path == img.path);
