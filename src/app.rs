@@ -35,6 +35,8 @@ const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
 const TASKBAR_ALLOWANCE: f32 = 48.0;
 /// 全画面でマウスカーソルを隠すまでの秒数。
 const CURSOR_HIDE_SECONDS: f32 = 1.5;
+/// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
+const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -186,6 +188,12 @@ pub struct SabiApp {
     /// 使っているOSのフォント（バージョン情報に出す）。
     font_families: Vec<String>,
     fullscreen: bool,
+    /// 全画面の切り替えを頼んでから、OS 側が落ち着くまでの時刻（egui の時計で秒）。
+    /// その間はウィンドウの位置を覚えず、OS からの全画面の状態も読まない
+    /// （切り替えの途中の位置や大きさを覚えてしまうと、次に開いたときにずれる）。
+    fullscreen_settle_until: f64,
+    /// 前回全画面で終わったので、最初のフレームで全画面にする。
+    fullscreen_on_start: bool,
     about_open: bool,
     title: String,
     wheel_accum: f32,
@@ -241,6 +249,10 @@ impl SabiApp {
             },
         );
 
+        // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
+        // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
+        let settings_fullscreen_on_start =
+            settings.restore_window_state && settings.window_fullscreen;
         let mut app = Self {
             settings,
             settings_path,
@@ -265,6 +277,8 @@ impl SabiApp {
             warnings,
             font_families: report.used_families,
             fullscreen: false,
+            fullscreen_settle_until: 0.0,
+            fullscreen_on_start: settings_fullscreen_on_start,
             about_open: false,
             title: String::new(),
             wheel_accum: 0.0,
@@ -856,23 +870,18 @@ impl SabiApp {
                 self.zoom_dialog = self.current_scale().map(|s| (s * 100.0).round());
                 self.zoom_dialog_opened = true;
             }
-            Action::ToggleFullscreen => {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
-            }
+            Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
                 if self.zoom_dialog.is_some() {
                     self.zoom_dialog = None;
                 } else if self.fullscreen {
-                    self.fullscreen = false;
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                    self.set_fullscreen(ctx, false);
                 }
             }
             Action::ToggleMenuBar => self.settings.show_menu_bar = !self.settings.show_menu_bar,
             Action::WindowRestore => {
                 if self.fullscreen {
-                    self.fullscreen = false;
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                    self.set_fullscreen(ctx, false);
                 }
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
             }
@@ -1562,6 +1571,13 @@ impl SabiApp {
         }
     }
 
+    /// 全画面にする・戻す。OS 側が切り替え終わるまで少し待ってから、また位置を覚える。
+    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        self.fullscreen = on;
+        self.fullscreen_settle_until = ctx.input(|i| i.time) + FULLSCREEN_SETTLE_SECONDS;
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
+    }
+
     /// ウィンドウの位置・大きさ・状態を覚えておく（閉じるときに保存する）。
     fn track_window(&mut self, ctx: &egui::Context) {
         let (inner, outer, maximized) = ctx.input(|i| {
@@ -1687,11 +1703,17 @@ impl eframe::App for SabiApp {
             self.open_path(&ctx, &path);
         }
 
-        // 全画面の状態はOS側の操作でも変わるので合わせる。
-        if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
-            self.fullscreen = fs;
+        if std::mem::take(&mut self.fullscreen_on_start) {
+            self.set_fullscreen(&ctx, true);
         }
-        self.track_window(&ctx);
+        // 全画面の状態はOS側の操作でも変わるので合わせる。切り替えの途中は読まない。
+        let settling = ctx.input(|i| i.time) < self.fullscreen_settle_until;
+        if !settling {
+            if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
+                self.fullscreen = fs;
+            }
+            self.track_window(&ctx);
+        }
 
         let mut actions = self.keyboard_actions(&ctx);
         let show_bars = !self.fullscreen;

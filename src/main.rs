@@ -77,9 +77,8 @@ fn main() -> eframe::Result {
         viewport = viewport.with_position(p);
     }
     if settings.restore_window_state {
-        viewport = viewport
-            .with_maximized(settings.window_maximized)
-            .with_fullscreen(settings.window_fullscreen);
+        // 全画面は最初のフレームで app 側から頼む（app.rs の fullscreen_on_start）。
+        viewport = viewport.with_maximized(settings.window_maximized);
     }
     let options = eframe::NativeOptions {
         viewport,
