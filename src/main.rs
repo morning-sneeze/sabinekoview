@@ -12,6 +12,7 @@ mod integrity;
 mod loader;
 mod settings;
 mod view;
+mod webp_anim;
 
 use std::path::PathBuf;
 

@@ -235,35 +235,46 @@ pub fn build_levels(base: RgbaImage) -> Vec<RgbaImage> {
 }
 
 /// 2×2の平均で半分にする。アルファで重みを付けて、透明部分の色がにじまないようにする。
+/// （アニメーションでは毎フレーム呼ぶので、行ごとに切り出して速く回す。4つとも不透明なら単純な平均。）
 pub fn halve(src: &RgbaImage) -> RgbaImage {
     let (w, h) = src.dimensions();
     let nw = w.div_ceil(2);
     let nh = h.div_ceil(2);
-    let mut out = RgbaImage::new(nw, nh);
-    for y in 0..nh {
-        let y0 = (2 * y).min(h - 1);
-        let y1 = (2 * y + 1).min(h - 1);
-        for x in 0..nw {
-            let x0 = (2 * x).min(w - 1);
-            let x1 = (2 * x + 1).min(w - 1);
+    let stride = w as usize * 4;
+    let raw = src.as_raw();
+    let mut out = vec![0u8; nw as usize * nh as usize * 4];
+    for (y, out_row) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
+        let y0 = (2 * y).min(h as usize - 1);
+        let y1 = (2 * y + 1).min(h as usize - 1);
+        let r0 = &raw[y0 * stride..][..stride];
+        let r1 = &raw[y1 * stride..][..stride];
+        for (x, o) in out_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x0 = (2 * x).min(w as usize - 1) * 4;
+            let x1 = (2 * x + 1).min(w as usize - 1) * 4;
             let px = [
-                src.get_pixel(x0, y0).0,
-                src.get_pixel(x1, y0).0,
-                src.get_pixel(x0, y1).0,
-                src.get_pixel(x1, y1).0,
+                &r0[x0..x0 + 4],
+                &r0[x1..x1 + 4],
+                &r1[x0..x0 + 4],
+                &r1[x1..x1 + 4],
             ];
+            if px.iter().all(|p| p[3] == 255) {
+                for c in 0..3 {
+                    let s: u32 = px.iter().map(|p| p[c] as u32).sum();
+                    o[c] = ((s + 2) / 4) as u8;
+                }
+                o[3] = 255;
+                continue;
+            }
             let a_sum: u32 = px.iter().map(|p| p[3] as u32).sum();
-            let mut rgba = [0u8; 4];
-            for (c, out_c) in rgba.iter_mut().take(3).enumerate() {
+            for c in 0..3 {
                 let s: u32 = px.iter().map(|p| p[c] as u32 * p[3] as u32).sum();
                 // 全部が透明なら色は 0 のまま。
-                *out_c = (s + a_sum / 2).checked_div(a_sum).unwrap_or(0) as u8;
+                o[c] = (s + a_sum / 2).checked_div(a_sum).unwrap_or(0) as u8;
             }
-            rgba[3] = ((a_sum + 2) / 4) as u8;
-            out.put_pixel(x, y, image::Rgba(rgba));
+            o[3] = ((a_sum + 2) / 4) as u8;
         }
     }
-    out
+    RgbaImage::from_raw(nw, nh, out).expect("size matches")
 }
 
 #[cfg(test)]

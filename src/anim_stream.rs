@@ -14,7 +14,7 @@
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frames, RgbaImage};
 
 use crate::decode::normalize_delay;
+use crate::webp_anim::{self, ParallelFrames};
 
 /// 先に用意しておくフレームの数。
 const READ_AHEAD: usize = 4;
@@ -65,6 +66,80 @@ impl AnimSource {
     }
 }
 
+/// 1周ずつフレームを読むもの。WebP は複数のスレッドで読む（`webp_anim`）。
+enum Reader {
+    Image(Frames<'static>),
+    Webp(ParallelFrames),
+}
+
+impl Reader {
+    fn new(source: &AnimSource) -> Result<Self, String> {
+        if source.kind == AnimKind::WebP
+            && let Some(anim) = webp_anim::parse(&source.bytes)
+        {
+            return Ok(Self::Webp(ParallelFrames::start(
+                source.bytes.clone(),
+                anim,
+                webp_anim::default_threads(),
+            )));
+        }
+        source.frames().map(Self::Image)
+    }
+
+    /// 次のフレーム。周の終わりは None。
+    fn next_frame(&mut self) -> Option<Result<(RgbaImage, Duration), String>> {
+        match self {
+            Self::Image(frames) => Some(frames.next()?.map_err(|e| e.to_string()).map(|f| {
+                let (n, d) = f.delay().numer_denom_ms();
+                (f.into_buffer(), normalize_delay(n as f64 / d.max(1) as f64))
+            })),
+            Self::Webp(p) => p.next_frame(),
+        }
+    }
+}
+
+/// 読み込み（デコードと重ね合わせ）を先に進めるスレッドを立てる。
+/// 1周ごとに、フレームを順に送ったあと None を送る。
+fn spawn_reader(source: AnimSource, sh: Arc<Shared>) -> Receiver<Option<(RgbaImage, Duration)>> {
+    let (tx, rx) = sync_channel(2);
+    std::thread::Builder::new()
+        .name("anim-read".into())
+        .spawn(move || {
+            let mut reader: Option<Reader> = None;
+            loop {
+                // GIF・APNG は周ごとに読み直す。WebP のスレッドは周をまたいで先へ進む。
+                if !matches!(reader, Some(Reader::Webp(_))) {
+                    reader = Reader::new(&source).ok();
+                }
+                let Some(frames) = reader.as_mut() else {
+                    return;
+                };
+                loop {
+                    let t = Instant::now();
+                    match frames.next_frame() {
+                        Some(Ok(f)) => {
+                            add_average(&sh.decode_us, t.elapsed());
+                            if tx.send(Some(f)).is_err() {
+                                return; // 再生をやめた。
+                            }
+                        }
+                        // 途中で壊れていたら、そこまでを1周とみなす（次の周は最初から読み直す）。
+                        Some(Err(_)) => {
+                            reader = None;
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+                if tx.send(None).is_err() {
+                    return;
+                }
+            }
+        })
+        .expect("failed to spawn animation reader");
+    rx
+}
+
 /// `Arc<Vec<u8>>` をデコーダーに渡すための包み。
 struct ArcBytes(Arc<Vec<u8>>);
 
@@ -101,6 +176,29 @@ struct Shared {
     keep_time: AtomicBool,
     /// 再生の基準の時刻（`offset` が 0 のフレームを出した、とみなす時刻）。表示が始まるまでは None。
     start: Mutex<Option<Instant>>,
+    /// 1枚あたりの時間の移動平均（マイクロ秒）：デコード、表示用の準備、指定の表示間隔。
+    decode_us: AtomicU64,
+    prepare_us: AtomicU64,
+    delay_us: AtomicU64,
+    /// 1周目を覚えきって、2周目から使い回している。
+    cached: AtomicBool,
+}
+
+/// 再生の速さを調べるための数字（ステータスバーに出す）。
+#[derive(Debug, Clone, Copy)]
+pub struct StreamStats {
+    pub decode: Duration,
+    pub prepare: Duration,
+    pub delay: Duration,
+    pub cached: bool,
+}
+
+/// 移動平均に1つ足す（最初の値はそのまま入れる）。
+fn add_average(avg: &AtomicU64, value: Duration) {
+    let v = value.as_micros() as u64;
+    let old = avg.load(Ordering::Relaxed);
+    let new = if old == 0 { v } else { (old * 7 + v) / 8 };
+    avg.store(new.max(1), Ordering::Relaxed);
 }
 
 impl Shared {
@@ -133,8 +231,16 @@ impl AnimStream {
             total: AtomicUsize::new(0),
             keep_time: AtomicBool::new(false),
             start: Mutex::new(None),
+            decode_us: AtomicU64::new(0),
+            prepare_us: AtomicU64::new(0),
+            delay_us: AtomicU64::new(0),
+            cached: AtomicBool::new(false),
         });
         let sh = shared.clone();
+        // 枚数が先に分かる（WebP）なら、覚えきれない長さかを最初の1枚で判断し、無駄に覚えない。
+        let expected_frames = (source.kind == AnimKind::WebP)
+            .then(|| webp_anim::parse(&source.bytes).map(|a| a.frames.len()))
+            .flatten();
         std::thread::Builder::new()
             .name("anim-stream".into())
             .spawn(move || {
@@ -155,6 +261,9 @@ impl AnimStream {
                 let mut cache: Option<Vec<StreamFrame>> = Some(Vec::new());
                 let mut cache_bytes = 0usize;
                 let mut first_pass = true;
+                // 読み込み（デコードと重ね合わせ）は別のスレッドで先に進め、ここでは表示用の
+                // 準備だけをする。2つが同時に進むので、1枚あたりの時間は合計でなく大きいほうになる。
+                let mut produced: Option<Receiver<Option<(RgbaImage, Duration)>>> = None;
                 loop {
                     if !first_pass && let Some(frames) = &cache {
                         for f in frames {
@@ -177,33 +286,41 @@ impl AnimStream {
                         }
                         continue;
                     }
-                    let Ok(frames) = source.frames() else { return };
+                    let frames =
+                        produced.get_or_insert_with(|| spawn_reader(source.clone(), sh.clone()));
                     let mut count = 0;
-                    for frame in frames {
-                        // 途中で壊れていたら、そこまでを1周とみなす。
-                        let Ok(frame) = frame else { break };
+                    loop {
+                        let (frame, delay) = match frames.recv() {
+                            Ok(Some(f)) => f,
+                            Ok(None) => break, // 周の終わり
+                            Err(_) => return,  // 読めない
+                        };
                         let index = count;
                         count += 1;
-                        let (n, d) = frame.delay().numer_denom_ms();
-                        let delay = normalize_delay(n as f64 / d.max(1) as f64);
+                        add_average(&sh.delay_us, delay);
                         let at = offset;
                         offset += delay;
-                        // 間に合わないなら、表示用の準備ごと飛ばす。1周目を覚えている途中なら、
-                        // 欠けた1周は使い回せないので、覚えるのをやめて毎周読み直す。
-                        if !(first_pass && index == 0) && late(at, delay, last_sent) {
-                            cache = None;
+                        // 間に合わないフレームは渡さない。1周目を覚えている途中なら、2周目から
+                        // 使い回せるよう準備だけはして覚える（覚えないなら準備ごと飛ばす）。
+                        let late_now = !(first_pass && index == 0) && late(at, delay, last_sent);
+                        if late_now && cache.is_none() {
                             continue;
                         }
+                        let t = Instant::now();
                         let f = StreamFrame {
                             index,
                             offset: at,
-                            images: prepare(frame.into_buffer()),
+                            images: prepare(frame),
                             delay,
                         };
+                        add_average(&sh.prepare_us, t.elapsed());
                         if let Some(c) = &mut cache {
-                            cache_bytes +=
+                            let bytes =
                                 f.images.iter().map(|i| i.pixels().len() * 4).sum::<usize>();
-                            if cache_bytes > CACHE_BYTES {
+                            cache_bytes += bytes;
+                            let too_long = expected_frames
+                                .is_some_and(|n| n.saturating_mul(bytes) > CACHE_BYTES);
+                            if cache_bytes > CACHE_BYTES || too_long {
                                 cache = None; // 長すぎるので、毎周デコードする。
                             } else {
                                 c.push(StreamFrame {
@@ -215,7 +332,7 @@ impl AnimStream {
                             }
                         }
                         // 最初のフレームは表示済みなので、1周目は送らない。
-                        if first_pass && index == 0 {
+                        if late_now || (first_pass && index == 0) {
                             continue;
                         }
                         if tx.send(f).is_err() {
@@ -226,7 +343,11 @@ impl AnimStream {
                     }
                     if first_pass {
                         sh.total.store(count, Ordering::Relaxed);
+                        sh.cached.store(cache.is_some(), Ordering::Relaxed);
                         first_pass = false;
+                        if cache.is_some() {
+                            produced = None; // 覚えたので、もう読まない（読むスレッドも止まる）。
+                        }
                     }
                     if count <= 1 {
                         return;
@@ -300,6 +421,18 @@ impl AnimStream {
             Err(TryRecvError::Empty) => Err(false),
             Err(TryRecvError::Disconnected) => Err(true),
         }
+    }
+
+    /// 1枚あたりのデコード・準備の時間と、指定の表示間隔（まだ測れていなければ None）。
+    pub fn stats(&self) -> Option<StreamStats> {
+        let us = |a: &AtomicU64| Duration::from_micros(a.load(Ordering::Relaxed));
+        let sh = &self.shared;
+        (sh.decode_us.load(Ordering::Relaxed) > 0).then(|| StreamStats {
+            decode: us(&sh.decode_us),
+            prepare: us(&sh.prepare_us),
+            delay: us(&sh.delay_us),
+            cached: sh.cached.load(Ordering::Relaxed),
+        })
     }
 
     /// 全体のフレーム数（分からなければ None）。
