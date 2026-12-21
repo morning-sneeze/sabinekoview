@@ -42,7 +42,7 @@ jobs:
       - name: Check required glibc (Linux)
         if: runner.os == 'Linux'
         run: |
-          need=$(objdump -T target/release/sabiview | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          need=$(objdump -T target/release/sabinekoview | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
           echo "required glibc: $need"
           if [ "$(printf '%s\n' "$need" 2.35 | sort -V | tail -1)" != "2.35" ]; then
             echo "::error::glibc $need が必要になっている（2.35 以下にしたい）"
@@ -53,17 +53,17 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -czf dist/sabiview-linux-x86_64.tar.gz -C target/release sabiview
+          tar -czf dist/sabinekoview-linux-x86_64.tar.gz -C target/release sabinekoview
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p dist
-          cp target/release/sabiview.exe dist/
+          cp target/release/sabinekoview.exe dist/
       - name: Upload release binary
         uses: actions/upload-artifact@v4
         with:
-          name: sabiview-${{ runner.os }}
+          name: sabinekoview-${{ runner.os }}
           path: dist/*
           if-no-files-found: error
 

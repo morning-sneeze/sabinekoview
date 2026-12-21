@@ -1,4 +1,4 @@
-# SabiView English
+# SabiNekoView English
 # { $app } is replaced with the app name.
 
 menu-file = File

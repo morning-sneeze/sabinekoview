@@ -30,7 +30,7 @@ fn main() -> eframe::Result {
     let mut warnings = Vec::new();
     let settings = match &settings_path {
         Some(path) => {
-            let (s, err) = Settings::load_from(path);
+            let (s, err) = Settings::load_from(&settings::load_path(path));
             if let Some(e) = err {
                 warnings.push(format!("broken:{e}"));
             }

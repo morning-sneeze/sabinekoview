@@ -1,11 +1,11 @@
 [package]
-name = "sabiview"
+name = "sabinekoview"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 description = "An image viewer that inherits the operation of MassiGra 0.45"
-repository = "https://github.com/morning-sneeze/sabiview"
+repository = "https://github.com/morning-sneeze/sabinekoview"
 publish = false
 
 [dependencies]

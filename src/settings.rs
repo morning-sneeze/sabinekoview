@@ -136,6 +136,21 @@ pub fn settings_path() -> Option<PathBuf> {
     Some(exe.parent()?.join(app_info::settings_file_name()))
 }
 
+/// 読み込む設定ファイル。新しい名前のファイルが無く、前の名前のファイルがあればそちらを読む。
+pub fn load_path(path: &Path) -> PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    let Some(dir) = path.parent() else {
+        return path.to_path_buf();
+    };
+    app_info::OLD_SETTINGS_FILE_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// フォルダに書き込めるかを、実際に小さなファイルを作って確かめる。
 pub fn is_dir_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".{}-write-test", app_info::APP_ID));
@@ -225,5 +240,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(is_dir_writable(dir.path()));
         assert!(!is_dir_writable(&dir.path().join("no-such-dir")));
+    }
+
+    #[test]
+    fn reads_old_settings_file_when_new_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join(app_info::settings_file_name());
+        assert_eq!(load_path(&new), new);
+        let old = dir.path().join(app_info::OLD_SETTINGS_FILE_NAMES[0]);
+        std::fs::write(&old, "").unwrap();
+        assert_eq!(load_path(&new), old);
+        std::fs::write(&new, "").unwrap();
+        assert_eq!(load_path(&new), new);
     }
 }

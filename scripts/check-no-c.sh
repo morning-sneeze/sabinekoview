@@ -3,7 +3,7 @@
 #
 # 1. cargo tree で cc クレート（と cmake・bindgen）が依存に入っていないかを見る。
 #    例外：wayland-backend は cc を build-dependency に書いているが、C をビルドするのは
-#    "log" 機能を有効にしたときだけ。SabiView ではこの機能を使わないので、その場合に限り許す。
+#    "log" 機能を有効にしたときだけ。SabiNekoView ではこの機能を使わないので、その場合に限り許す。
 # 2. ビルドの後に、build スクリプトが C のオブジェクト（.o .a .obj .lib）を作っていないかを見る。
 #
 # 使い方: scripts/check-no-c.sh [ターゲット]   （ビルドの後に実行する）
