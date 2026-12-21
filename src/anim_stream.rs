@@ -4,12 +4,19 @@
 //! 最初のフレームはすぐ表示できるので、開くのを待たせない。
 //! 1周目のフレームは上限（`CACHE_BYTES`）までは覚えておき、2周目から使い回す。
 //! 上限を超える長さなら毎周読み直すので、どんなに長いアニメーションでも最後まで再生できる。
+//!
+//! 読むのが間に合わないときの動きは2通り（シート No.122 の補足）。
+//! - 全フレームを表示（既定）：そのフレームを待ってから進める。再生は遅れるが、1枚も飛ばさない。
+//! - 時間を優先：表示が間に合わないフレームは飛ばし、再生の時間を合わせる。
+//!   GIF・WebP・APNG のフレームは前のフレームに重ねて作るので、デコード（重ね合わせ）は飛ばせない。
+//!   飛ばせるのは、そのあとの表示用の準備（縮小の段の作成・回転）と GPU への転送。
 
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::ColorImage;
 use image::codecs::gif::GifDecoder;
@@ -23,6 +30,9 @@ use crate::decode::normalize_delay;
 const READ_AHEAD: usize = 4;
 /// 1周目に読んだフレームを覚えておく上限（バイト）。超える長さのアニメーションは、毎周読み直す。
 const CACHE_BYTES: usize = 512 << 20;
+/// 時間を優先するときでも、この間隔より長く表示が止まらないよう、遅れていても1枚は渡す。
+/// （デコードそのものが追いつかない重い画像で、画面が止まったままにならないように。）
+const MAX_SKIP_GAP: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimKind {
@@ -68,6 +78,8 @@ impl AsRef<[u8]> for ArcBytes {
 pub struct StreamFrame {
     /// アニメーションの中の番号（0 から）。
     pub index: usize,
+    /// 再生を始めてから、このフレームを出す時刻まで（周をまたいで足していく）。
+    pub offset: Duration,
     /// 表示用の段（`LoadedImage` のテクスチャと同じ並び）。
     pub images: Vec<ColorImage>,
     pub delay: Duration,
@@ -76,8 +88,37 @@ pub struct StreamFrame {
 /// 再生しながら読むスレッドとの窓口。落とすとスレッドも止まる。
 pub struct AnimStream {
     rx: Receiver<StreamFrame>,
+    shared: Arc<Shared>,
+    /// 受け取ったが、まだ出す時刻になっていないフレーム（時間を優先するとき）。
+    pending: Option<StreamFrame>,
+}
+
+/// 読むスレッドと分け合う状態。
+struct Shared {
     /// 全体のフレーム数。1周読み終わるまでは 0（分からない）。
-    total: Arc<AtomicUsize>,
+    total: AtomicUsize,
+    /// 遅れたフレームを飛ばして、時間を優先する。
+    keep_time: AtomicBool,
+    /// 再生の基準の時刻（`offset` が 0 のフレームを出した、とみなす時刻）。表示が始まるまでは None。
+    start: Mutex<Option<Instant>>,
+}
+
+impl Shared {
+    fn start(&self) -> Option<Instant> {
+        *self.start.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 時間を優先するときの、次に表示するもの。
+pub enum Due {
+    /// 今出すフレーム（間に合わなかったフレームは飛ばしてある）。
+    Show(StreamFrame),
+    /// 次のフレームはこの時刻に出す。
+    At(Instant),
+    /// まだ読めていない（読めたらスレッドが描き直しを頼む）。
+    NotReady,
+    /// 読み終えて止まった。
+    Finished,
 }
 
 impl AnimStream {
@@ -88,11 +129,28 @@ impl AnimStream {
         F: Fn(RgbaImage) -> Vec<ColorImage> + Send + 'static,
     {
         let (tx, rx) = sync_channel::<StreamFrame>(READ_AHEAD);
-        let total = Arc::new(AtomicUsize::new(0));
-        let total_w = total.clone();
+        let shared = Arc::new(Shared {
+            total: AtomicUsize::new(0),
+            keep_time: AtomicBool::new(false),
+            start: Mutex::new(None),
+        });
+        let sh = shared.clone();
         std::thread::Builder::new()
             .name("anim-stream".into())
             .spawn(move || {
+                // 再生の位置（周をまたいで足していく）と、最後に渡した時刻。
+                let mut offset = Duration::ZERO;
+                let mut last_sent = Instant::now();
+                // 時間を優先していて、このフレームを出す前に次のフレームの時刻が来ているなら飛ばす。
+                let late = |offset: Duration, delay: Duration, last_sent: Instant| {
+                    if !sh.keep_time.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    let now = Instant::now();
+                    sh.start().is_some_and(|s| {
+                        s + offset + delay <= now && now - last_sent < MAX_SKIP_GAP
+                    })
+                };
                 // 1周目に読んだフレームを、上限までは覚えておく。2周目からはデコードせずに使い回す。
                 let mut cache: Option<Vec<StreamFrame>> = Some(Vec::new());
                 let mut cache_bytes = 0usize;
@@ -100,14 +158,21 @@ impl AnimStream {
                 loop {
                     if !first_pass && let Some(frames) = &cache {
                         for f in frames {
+                            let at = offset;
+                            offset += f.delay;
+                            if late(at, f.delay, last_sent) {
+                                continue;
+                            }
                             let copy = StreamFrame {
                                 index: f.index,
+                                offset: at,
                                 images: f.images.clone(),
                                 delay: f.delay,
                             };
                             if tx.send(copy).is_err() {
                                 return;
                             }
+                            last_sent = Instant::now();
                             ctx.request_repaint();
                         }
                         continue;
@@ -121,8 +186,17 @@ impl AnimStream {
                         count += 1;
                         let (n, d) = frame.delay().numer_denom_ms();
                         let delay = normalize_delay(n as f64 / d.max(1) as f64);
+                        let at = offset;
+                        offset += delay;
+                        // 間に合わないなら、表示用の準備ごと飛ばす。1周目を覚えている途中なら、
+                        // 欠けた1周は使い回せないので、覚えるのをやめて毎周読み直す。
+                        if !(first_pass && index == 0) && late(at, delay, last_sent) {
+                            cache = None;
+                            continue;
+                        }
                         let f = StreamFrame {
                             index,
+                            offset: at,
                             images: prepare(frame.into_buffer()),
                             delay,
                         };
@@ -134,6 +208,7 @@ impl AnimStream {
                             } else {
                                 c.push(StreamFrame {
                                     index,
+                                    offset: Duration::ZERO,
                                     images: f.images.clone(),
                                     delay,
                                 });
@@ -146,10 +221,11 @@ impl AnimStream {
                         if tx.send(f).is_err() {
                             return; // 画像を閉じた。
                         }
+                        last_sent = Instant::now();
                         ctx.request_repaint();
                     }
                     if first_pass {
-                        total_w.store(count, Ordering::Relaxed);
+                        sh.total.store(count, Ordering::Relaxed);
                         first_pass = false;
                     }
                     if count <= 1 {
@@ -158,11 +234,67 @@ impl AnimStream {
                 }
             })
             .expect("failed to spawn animation thread");
-        Self { rx, total }
+        Self {
+            rx,
+            shared,
+            pending: None,
+        }
+    }
+
+    /// 遅れたフレームを飛ばして時間を優先するか。いつ切り替えてもよい。
+    pub fn set_keep_time(&self, on: bool) {
+        self.shared.keep_time.store(on, Ordering::Relaxed);
+    }
+
+    /// `offset` のフレームを `at` に出した（出す）ことを伝え、再生の基準の時刻を合わせる。
+    /// 全フレームを表示するときは、表示するたびに呼んで、遅れた分だけ基準をずらす。
+    pub fn sync(&self, offset: Duration, at: Instant) {
+        let start = at.checked_sub(offset).unwrap_or(at);
+        *self.shared.start.lock().unwrap_or_else(|e| e.into_inner()) = Some(start);
+    }
+
+    /// 時間を優先するとき：今出すべきフレームを返す。出す時刻を過ぎたフレームがいくつもあれば、
+    /// 最後のものだけを返す（それより前は飛ばす）。
+    pub fn next_due(&mut self, now: Instant) -> Due {
+        let Some(start) = self.shared.start() else {
+            return Due::NotReady;
+        };
+        let mut latest = None;
+        loop {
+            let f = match self.pending.take() {
+                Some(f) => f,
+                None => match self.rx.try_recv() {
+                    Ok(f) => f,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        return latest.map_or(Due::Finished, Due::Show);
+                    }
+                },
+            };
+            let due = start + f.offset;
+            if due > now {
+                self.pending = Some(f);
+                break;
+            }
+            latest = Some(f);
+        }
+        match (latest, &self.pending) {
+            (Some(f), _) => Due::Show(f),
+            (None, Some(p)) => Due::At(start + p.offset),
+            (None, None) => Due::NotReady,
+        }
+    }
+
+    /// 次に出すフレームの時刻（受け取ってあれば）。
+    pub fn pending_due(&self) -> Option<Instant> {
+        Some(self.shared.start()? + self.pending.as_ref()?.offset)
     }
 
     /// 次のフレームが用意できていれば受け取る。`Err(true)` は読み終えて止まったこと。
-    pub fn try_next(&self) -> Result<StreamFrame, bool> {
+    pub fn try_next(&mut self) -> Result<StreamFrame, bool> {
+        if let Some(f) = self.pending.take() {
+            return Ok(f);
+        }
         match self.rx.try_recv() {
             Ok(f) => Ok(f),
             Err(TryRecvError::Empty) => Err(false),
@@ -172,7 +304,7 @@ impl AnimStream {
 
     /// 全体のフレーム数（分からなければ None）。
     pub fn total(&self) -> Option<usize> {
-        match self.total.load(Ordering::Relaxed) {
+        match self.shared.total.load(Ordering::Relaxed) {
             0 => None,
             n => Some(n),
         }
@@ -210,7 +342,7 @@ mod tests {
             bytes: Arc::new(gif(5)),
             kind: AnimKind::Gif,
         };
-        let stream = AnimStream::start(source, egui::Context::default(), |img| {
+        let mut stream = AnimStream::start(source, egui::Context::default(), |img| {
             vec![ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],
                 img.as_raw(),
@@ -231,5 +363,61 @@ mod tests {
         // 1周目は2枚目から、2周目は最初から。
         assert_eq!(seen, [1, 2, 3, 4, 0, 1, 2, 3, 4]);
         assert_eq!(stream.total(), Some(5));
+    }
+
+    fn solid(img: RgbaImage) -> Vec<ColorImage> {
+        vec![ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        )]
+    }
+
+    #[test]
+    fn keep_time_skips_late_frames() {
+        let source = AnimSource {
+            bytes: Arc::new(gif(5)),
+            kind: AnimKind::Gif,
+        };
+        // 再生の基準を 1 秒前にして、はじめから大きく遅れている状態を作る。
+        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        stream.set_keep_time(true);
+        let now = Instant::now();
+        stream.sync(Duration::from_millis(1000), now);
+        std::thread::sleep(Duration::from_millis(100));
+        // 1000ms 経過 = 20 フレーム目あたり。遅れたフレームはまとめて飛ばし、最後の1枚だけを出す。
+        let mut shown = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while shown.len() < 3 && Instant::now() < deadline {
+            match stream.next_due(Instant::now()) {
+                Due::Show(f) => shown.push(f.offset),
+                Due::At(_) | Due::NotReady => std::thread::sleep(Duration::from_millis(2)),
+                Due::Finished => panic!("止まってはいけない"),
+            }
+        }
+        assert_eq!(shown.len(), 3);
+        // 最初に出たフレームは、すでに基準から 1 秒以上たった位置のもの（それより前は飛ばした）。
+        assert!(shown[0] >= Duration::from_millis(900), "{:?}", shown);
+        // そのあとは時刻どおりに 1 枚ずつ進む。
+        assert!(shown.windows(2).all(|w| w[1] > w[0]));
+    }
+
+    #[test]
+    fn wait_mode_never_skips() {
+        let source = AnimSource {
+            bytes: Arc::new(gif(5)),
+            kind: AnimKind::Gif,
+        };
+        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        // 時間を優先しないなら、大きく遅れていても1枚も飛ばさない。
+        stream.sync(Duration::from_secs(10), Instant::now());
+        let mut seen = Vec::new();
+        while seen.len() < 6 {
+            match stream.try_next() {
+                Ok(f) => seen.push(f.index),
+                Err(false) => std::thread::sleep(Duration::from_millis(1)),
+                Err(true) => panic!("止まってはいけない"),
+            }
+        }
+        assert_eq!(seen, [1, 2, 3, 4, 0, 1]);
     }
 }
