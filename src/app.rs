@@ -429,10 +429,7 @@ impl SabiApp {
                 Err(TryRecvError::Disconnected) => self.all_fonts = None,
                 Err(TryRecvError::Empty) => {}
             }
-        } else if !self.all_fonts_started
-            && self.pending_path.is_none()
-            && self.initial_path.is_none()
-        {
+        } else if !self.all_fonts_started && !self.is_waiting() && self.initial_path.is_none() {
             self.all_fonts_started = true;
             let (tx, rx) = channel();
             let user_font = self.settings.font_file.clone();
@@ -642,13 +639,16 @@ impl SabiApp {
         }
     }
 
+    /// 表示中の画像の読み込みか、高画質の縮小を待っている。
+    fn is_waiting(&self) -> bool {
+        self.pending_path.is_some()
+            || (self.scale_requested.is_some()
+                && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key))
+    }
+
     /// ウィンドウの大きさや設定が変わったら、先読みした画像の縮小も、手が空いたときに作り直す。
     fn refresh_prescaled(&mut self, ctx: &egui::Context) {
-        let waiting = self.pending_path.is_some()
-            || self.rescale_requested.is_some()
-            || (self.scale_requested.is_some()
-                && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key));
-        if waiting || self.cache.is_empty() {
+        if self.is_waiting() || self.rescale_requested.is_some() || self.cache.is_empty() {
             return;
         }
         let prescale = self.prescale_fn(ctx);
@@ -1898,7 +1898,6 @@ impl eframe::App for SabiApp {
         let ctx = ui.ctx().clone();
         self.poll_loader(&ctx);
         self.poll_scaler();
-        self.load_all_fonts(&ctx);
         self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。
@@ -1954,6 +1953,7 @@ impl eframe::App for SabiApp {
         }
         self.fit_window_to_image(&ctx);
         self.refresh_prescaled(&ctx);
+        self.load_all_fonts(&ctx);
         self.update_title(&ctx);
         self.hide_idle_cursor(&ctx);
     }
