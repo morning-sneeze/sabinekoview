@@ -50,6 +50,9 @@ fn main() -> eframe::Result {
         .map(PathBuf::from)
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
 
+    // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
+    let startup = app::Startup::begin(&settings, initial_path.as_deref());
+
     // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ、
     // 作業領域（タスクバーを除いた広さ）の中央に置く。前回の位置があれば、そのモニターを使う。
     let saved = window_pos::Saved {
@@ -86,11 +89,21 @@ fn main() -> eframe::Result {
         // 全画面は最初のフレームで app 側から頼む（app.rs の fullscreen_on_start）。
         viewport = viewport.with_maximized(settings.window_maximized);
     }
-    let options = eframe::NativeOptions {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut options = eframe::NativeOptions {
         viewport,
         centered: position.is_none(),
         ..Default::default()
     };
+
+    // Windows では DirectX 12 だけを使う。既定では Vulkan と OpenGL も調べるので、その分起動が遅れる。
+    // 動かない環境のために、環境変数 WGPU_BACKEND で変えられるようにしておく。
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none()
+        && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
+    {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    }
 
     let result = eframe::run_native(
         app_info::APP_ID,
@@ -102,6 +115,7 @@ fn main() -> eframe::Result {
                 settings_path,
                 warnings,
                 initial_path,
+                startup,
             )))
         }),
     );

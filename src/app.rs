@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -15,7 +16,7 @@ use crate::app_info;
 use crate::file_list::FileList;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
-use crate::loader::{self, LoadOptions, LoadedImage, Loader, PrescaleFn, Request};
+use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{self, LanguageSetting, Settings};
@@ -243,6 +244,26 @@ impl ScaleRules {
     }
 }
 
+type FontSet = (egui::FontDefinitions, fonts::FontReport);
+
+/// ウィンドウとGPUの準備を待つ間に、並行して進めておく仕事。
+pub struct Startup {
+    fonts: std::thread::JoinHandle<FontSet>,
+    preload: Option<Preload>,
+}
+
+impl Startup {
+    pub fn begin(settings: &Settings, initial_path: Option<&Path>) -> Self {
+        let user_font = settings.font_file.clone();
+        Self {
+            fonts: std::thread::spawn(move || fonts::quick_font_definitions(user_font.as_deref())),
+            preload: initial_path
+                .filter(|p| p.is_file())
+                .and_then(|p| Preload::start(p.to_path_buf(), settings.animate)),
+        }
+    }
+}
+
 pub struct SabiApp {
     settings: Settings,
     settings_path: Option<PathBuf>,
@@ -278,6 +299,9 @@ pub struct SabiApp {
 
     /// 使っているOSのフォント（バージョン情報に出す）。
     font_families: Vec<String>,
+    /// 残りのフォントを裏で読んでいるスレッドからの受け取り口。読み終えたら None。
+    all_fonts: Option<Receiver<FontSet>>,
+    all_fonts_started: bool,
     fullscreen: bool,
     /// 全画面の切り替えを頼んでから、OS 側が落ち着くまでの時刻（egui の時計で秒）。
     /// その間はウィンドウの位置を覚えず、OS からの全画面の状態も読まない
@@ -291,7 +315,7 @@ pub struct SabiApp {
     image_area: Rect,
     /// 画像の上に一時的に出す知らせと、消す時刻（egui の時計で秒）。
     toast: Option<(String, f64)>,
-    /// 起動時に開くファイル（最初の描画で開く）。
+    /// 起動時に開くファイル（最初の描画で表示領域を決めてから開く）。
     initial_path: Option<PathBuf>,
     /// 画像に合わせてウィンドウの大きさを変える（次の描画の終わりに行う）。
     want_window_fit: bool,
@@ -308,13 +332,17 @@ impl SabiApp {
         settings_path: Option<PathBuf>,
         warnings: Vec<String>,
         initial_path: Option<PathBuf>,
+        startup: Startup,
     ) -> Self {
         let ctx = &cc.egui_ctx;
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
         ctx.set_theme(egui::ThemePreference::Dark);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
 
-        let (defs, report) = fonts::build_font_definitions(settings.font_file.as_deref());
+        let (defs, report) = startup
+            .fonts
+            .join()
+            .unwrap_or_else(|_| fonts::build_font_definitions(settings.font_file.as_deref()));
         ctx.set_fonts(defs);
 
         let os_locale = sys_locale::get_locale();
@@ -349,7 +377,7 @@ impl SabiApp {
             settings_path,
             i18n,
             os_locale,
-            loader: Loader::new(ctx.clone()),
+            loader: Loader::new(ctx.clone(), startup.preload),
             pending_path: None,
             cache: HashMap::new(),
             direction: 1,
@@ -366,6 +394,8 @@ impl SabiApp {
             error: None,
             warnings,
             font_families: report.used_families,
+            all_fonts: None,
+            all_fonts_started: false,
             fullscreen: false,
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
@@ -384,6 +414,35 @@ impl SabiApp {
         // 最初の画像は、GPUのテクスチャの上限が分かる最初の描画のときに開く。
         app.initial_path = initial_path;
         app
+    }
+
+    /// 残りのフォントを裏で読み、読み終えたら足す。最初の画像を出すのと取り合わないよう、
+    /// 読み込みが落ち着いてから始める。
+    fn load_all_fonts(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.all_fonts {
+            match rx.try_recv() {
+                Ok((defs, report)) => {
+                    ctx.set_fonts(defs);
+                    self.font_families = report.used_families;
+                    self.all_fonts = None;
+                }
+                Err(TryRecvError::Disconnected) => self.all_fonts = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        } else if !self.all_fonts_started
+            && self.pending_path.is_none()
+            && self.initial_path.is_none()
+        {
+            self.all_fonts_started = true;
+            let (tx, rx) = channel();
+            let user_font = self.settings.font_file.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(fonts::build_font_definitions(user_font.as_deref()));
+                ctx.request_repaint();
+            });
+            self.all_fonts = Some(rx);
+        }
     }
 
     fn translate_startup_warnings(&mut self) {
@@ -1519,6 +1578,10 @@ impl SabiApp {
         }
 
         let Some(size) = self.image_size() else {
+            let loading = self.pending_path.is_some() || self.initial_path.is_some();
+            if self.error.is_none() && loading {
+                return; // 最初の画像を読んでいる間は、案内の文字を出さない。
+            }
             let text = self
                 .error
                 .clone()
@@ -1833,11 +1896,9 @@ impl SabiApp {
 impl eframe::App for SabiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some(p) = self.initial_path.take() {
-            self.open_path(&ctx, &p);
-        }
         self.poll_loader(&ctx);
         self.poll_scaler();
+        self.load_all_fonts(&ctx);
         self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。
@@ -1881,6 +1942,10 @@ impl eframe::App for SabiApp {
             egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
+        // 起動時のファイルは、表示領域の大きさが分かってから開く（縮小まで読み込みのスレッドで済ませる）。
+        if let Some(p) = self.initial_path.take() {
+            self.open_path(&ctx, &p);
+        }
         self.about_window(&ctx);
         self.zoom_window(&ctx);
 

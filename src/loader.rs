@@ -17,6 +17,36 @@ use crate::resample::Params;
 use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
 
+/// 起動してすぐ（ウィンドウを作るのと並行して）始めたデコード。最初に表示する画像に使う。
+pub struct Preload {
+    path: PathBuf,
+    animate: bool,
+    thread: std::thread::JoinHandle<Result<Decoded, String>>,
+}
+
+impl Preload {
+    pub fn start(path: PathBuf, animate: bool) -> Option<Self> {
+        let p = path.clone();
+        let thread = std::thread::Builder::new()
+            .name("preload".into())
+            .spawn(move || decode::decode(&p, animate))
+            .ok()?;
+        Some(Self {
+            path,
+            animate,
+            thread,
+        })
+    }
+
+    /// 同じ画像の依頼なら、デコードが終わるのを待って結果を返す。
+    fn take_for(slot: &Mutex<Option<Self>>, req: &Request) -> Option<Result<Decoded, String>> {
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let preload = slot.take_if(|p| p.path == req.path && p.animate == req.options.animate)?;
+        drop(slot);
+        preload.thread.join().ok()
+    }
+}
+
 /// 1枚のフレームのテクスチャ。表示用の段（原寸、1/2、1/4 …）を持つ。
 pub struct FrameTextures {
     /// textures[0] が段 `LoadedImage::base_level` にあたる。
@@ -172,6 +202,7 @@ impl Queue {
 struct Shared {
     queue: Mutex<Queue>,
     wake: Condvar,
+    preload: Mutex<Option<Preload>>,
 }
 
 impl Shared {
@@ -186,8 +217,11 @@ pub struct Loader {
 }
 
 impl Loader {
-    pub fn new(ctx: egui::Context) -> Self {
-        let shared = Arc::<Shared>::default();
+    pub fn new(ctx: egui::Context, preload: Option<Preload>) -> Self {
+        let shared = Arc::new(Shared {
+            preload: Mutex::new(preload),
+            ..Shared::default()
+        });
         let (res_tx, rx) = channel::<Response>();
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let threads = if cores >= 4 { 3 } else { 2 };
@@ -211,7 +245,7 @@ impl Loader {
                         };
                         // 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            load(&ctx, &req)
+                            load(&ctx, &req, &shared.preload)
                         }))
                         .unwrap_or_else(|_| Err("decoder panicked".into()));
                         shared.lock().finish(&req, is_prefetch);
@@ -260,12 +294,17 @@ pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
     width.max(height) <= max_side && width as u64 * height as u64 <= MAX_UPLOAD_PIXELS
 }
 
-fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
+fn load(
+    ctx: &egui::Context,
+    req: &Request,
+    preload: &Mutex<Option<Preload>>,
+) -> Result<LoadedImage, String> {
     let start = Instant::now();
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
-    let decoded: Decoded = decode::decode(&req.path, req.options.animate)?;
+    let decoded: Decoded = Preload::take_for(preload, req)
+        .unwrap_or_else(|| decode::decode(&req.path, req.options.animate))?;
     let turns = req
         .options
         .rotate
