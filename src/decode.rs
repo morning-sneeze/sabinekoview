@@ -29,6 +29,8 @@ pub struct Decoded {
     pub truncated: bool,
     /// アニメーションなら、2枚目以降を読むための中身（再生しながら読む）。
     pub animation: Option<AnimSource>,
+    /// 元のファイルの1画素あたりのビット数（ステータスバーに出す）。分からなければ 0。
+    pub bits_per_pixel: u16,
 }
 
 impl Decoded {
@@ -61,6 +63,7 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         .map(|f| format!("{f:?}").to_uppercase())
         .unwrap_or_default();
     let truncated = format.is_some_and(|f| integrity::looks_truncated(&bytes, f));
+    let bits_per_pixel = original_bpp(&bytes, format);
 
     // GIF はアニメーションでなくてもフレームの読み方で読む（途中で切れたファイルでも読めたフレームを出せる）。
     let kind = match format {
@@ -89,6 +92,7 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
                 format: name,
                 truncated,
                 animation: animate.then_some(source),
+                bits_per_pixel,
             });
         }
         // 1枚も読めないときは、エラーの文言を得るため静止画として読む。
@@ -103,7 +107,23 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         format: name,
         truncated,
         animation: None,
+        bits_per_pixel,
     })
+}
+
+/// 元のファイルの1画素あたりのビット数。ヘッダーだけを読む。
+fn original_bpp(bytes: &[u8], format: Option<ImageFormat>) -> u16 {
+    // GIF はパレット（最大256色）なので 8。image クレートは RGBA として報告する。
+    if format == Some(ImageFormat::Gif) {
+        return 8;
+    }
+    let Ok(reader) = ImageReader::new(Cursor::new(bytes)).with_guessed_format() else {
+        return 0;
+    };
+    reader
+        .into_decoder()
+        .map(|d| d.original_color_type().bits_per_pixel())
+        .unwrap_or(0)
 }
 
 fn is_animated_webp(bytes: &[u8]) -> bool {

@@ -25,6 +25,8 @@ unic-langid = "0.9"
 sys-locale = "0.3"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# 更新日時をその土地の時刻で出す（Windows ではタイムゾーンのデータを同梱、Linux は /usr/share/zoneinfo）。
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 image-webp = "0.2"
 
 [dev-dependencies]
@@ -33,3 +35,11 @@ tempfile = "3"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Windows の機能（モニターの作業領域など）は windows クレートから呼ぶ。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+
+# Linux（X11）では、起動前にモニターの配置と作業領域を X サーバーに尋ねる（純Rust の x11rb。winit も使っている）。
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["randr"] }

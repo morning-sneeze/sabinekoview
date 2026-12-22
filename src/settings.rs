@@ -57,6 +57,31 @@ pub struct Settings {
     /// ウィンドウの中の大きさ（論理ピクセル）。
     pub window_width: f32,
     pub window_height: f32,
+    /// 閉じたときのウィンドウの外枠の左上（論理ピクセル）。まだ無ければ None（中央に置く）。
+    pub window_x: Option<f32>,
+    pub window_y: Option<f32>,
+    /// 閉じたときのウィンドウの外枠の大きさ（論理ピクセル）と拡大率。画面外の補正に使う。
+    pub window_outer_width: f32,
+    pub window_outer_height: f32,
+    pub window_scale: f32,
+    /// 閉じたときに最大化・全画面だったか。
+    pub window_maximized: bool,
+    pub window_fullscreen: bool,
+    /// 起動するとき、ウィンドウを画面の中央に置く（外すと前回の位置）。
+    pub center_window: bool,
+    /// 起動するとき、前回が最大化なら最大化、全画面なら全画面で開く。
+    pub restore_window_state: bool,
+    /// 常に手前に表示する。
+    pub always_on_top: bool,
+    /// キャプション（タイトルバー）と枠を表示する。外すと枠なしのウィンドウ。
+    pub show_caption: bool,
+    /// キャプションにフルパスを出す（外すとファイル名だけ）。
+    pub caption_full_path: bool,
+    /// 画像の上にファイル名を出す：全画面のとき / キャプションを隠したとき。
+    pub filename_in_fullscreen: bool,
+    pub filename_without_caption: bool,
+    /// 全画面のとき、しばらく動かさないマウスカーソルを隠す。
+    pub hide_cursor_in_fullscreen: bool,
     pub show_menu_bar: bool,
     pub show_status_bar: bool,
 }
@@ -84,6 +109,21 @@ impl Default for Settings {
             anim_keep_time: false,
             window_width: 1024.0,
             window_height: 768.0,
+            window_x: None,
+            window_y: None,
+            window_outer_width: 0.0,
+            window_outer_height: 0.0,
+            window_scale: 1.0,
+            window_maximized: false,
+            window_fullscreen: false,
+            center_window: false,
+            restore_window_state: true,
+            always_on_top: false,
+            show_caption: true,
+            caption_full_path: false,
+            filename_in_fullscreen: true,
+            filename_without_caption: true,
+            hide_cursor_in_fullscreen: true,
             show_menu_bar: true,
             show_status_bar: true,
         }

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::RgbaImage;
@@ -46,6 +46,12 @@ pub struct LoadedImage {
     /// 原寸がGPUの上限を超える場合は base_level > 0。
     pub base_level: usize,
     pub file_size: u64,
+    /// ファイルの更新日時。
+    pub modified: Option<SystemTime>,
+    /// 元のファイルの1画素あたりのビット数（0 は不明）。
+    pub bits_per_pixel: u16,
+    /// 透明な部分がある（最初のフレームで判定）。
+    pub has_alpha: bool,
     pub load_time: Duration,
 }
 
@@ -180,7 +186,9 @@ fn take(m: Message, current: &mut Option<Request>, prefetch: &mut VecDeque<Reque
 
 fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     let start = Instant::now();
-    let file_size = std::fs::metadata(&req.path).map(|m| m.len()).unwrap_or(0);
+    let meta = std::fs::metadata(&req.path).ok();
+    let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta.and_then(|m| m.modified().ok());
     let decoded: Decoded = decode::decode(&req.path, req.options.animate)?;
     let turns = req
         .options
@@ -193,6 +201,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     };
     let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
+    let has_alpha = decoded.first.image.pixels().any(|p| p[3] < 255);
     let levels = build_levels(rotate(decoded.first.image, turns));
     let base_level = levels
         .iter()
@@ -240,6 +249,9 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         texture_options: req.options.texture_options,
         base_level,
         file_size,
+        modified,
+        bits_per_pixel: decoded.bits_per_pixel,
+        has_alpha,
         load_time: start.elapsed(),
     })
 }

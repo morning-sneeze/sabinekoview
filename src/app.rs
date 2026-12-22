@@ -33,6 +33,10 @@ const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
 /// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
 /// winit はOSの作業領域を教えてくれないので、決め打ちにする。
 const TASKBAR_ALLOWANCE: f32 = 48.0;
+/// 全画面でマウスカーソルを隠すまでの秒数。
+const CURSOR_HIDE_SECONDS: f32 = 1.5;
+/// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
+const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -52,6 +56,17 @@ enum Action {
     ToggleZoomLock,
     ToggleCenterImage,
     ShowZoomDialog,
+    WindowRestore,
+    WindowMinimize,
+    WindowMaximize,
+    ToggleAlwaysOnTop,
+    ToggleCaption,
+    ToggleCenterWindow,
+    ToggleRestoreState,
+    ToggleCaptionFullPath,
+    ToggleFilenameFullscreen,
+    ToggleFilenameNoCaption,
+    ToggleHideCursor,
     ToggleFullscreen,
     LeaveFullscreen,
     ToggleMenuBar,
@@ -150,6 +165,12 @@ pub struct SabiApp {
     /// 使っているOSのフォント（バージョン情報に出す）。
     font_families: Vec<String>,
     fullscreen: bool,
+    /// 全画面の切り替えを頼んでから、OS 側が落ち着くまでの時刻（egui の時計で秒）。
+    /// その間はウィンドウの位置を覚えず、OS からの全画面の状態も読まない
+    /// （切り替えの途中の位置や大きさを覚えてしまうと、次に開いたときにずれる）。
+    fullscreen_settle_until: f64,
+    /// 前回全画面で終わったので、最初のフレームで全画面にする。
+    fullscreen_on_start: bool,
     about_open: bool,
     title: String,
     wheel_accum: f32,
@@ -205,6 +226,10 @@ impl SabiApp {
             },
         );
 
+        // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
+        // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
+        let settings_fullscreen_on_start =
+            settings.restore_window_state && settings.window_fullscreen;
         let mut app = Self {
             settings,
             settings_path,
@@ -229,6 +254,8 @@ impl SabiApp {
             warnings,
             font_families: report.used_families,
             fullscreen: false,
+            fullscreen_settle_until: 0.0,
+            fullscreen_on_start: settings_fullscreen_on_start,
             about_open: false,
             title: String::new(),
             wheel_accum: 0.0,
@@ -785,19 +812,55 @@ impl SabiApp {
                 self.zoom_dialog = self.current_scale().map(|s| (s * 100.0).round());
                 self.zoom_dialog_opened = true;
             }
-            Action::ToggleFullscreen => {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
-            }
+            Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
                 if self.zoom_dialog.is_some() {
                     self.zoom_dialog = None;
                 } else if self.fullscreen {
-                    self.fullscreen = false;
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                    self.set_fullscreen(ctx, false);
                 }
             }
             Action::ToggleMenuBar => self.settings.show_menu_bar = !self.settings.show_menu_bar,
+            Action::WindowRestore => {
+                if self.fullscreen {
+                    self.set_fullscreen(ctx, false);
+                }
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            }
+            Action::WindowMinimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Action::WindowMaximize => ctx.send_viewport_cmd(ViewportCommand::Maximized(true)),
+            Action::ToggleAlwaysOnTop => {
+                self.settings.always_on_top = !self.settings.always_on_top;
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(
+                    if self.settings.always_on_top {
+                        egui::WindowLevel::AlwaysOnTop
+                    } else {
+                        egui::WindowLevel::Normal
+                    },
+                ));
+            }
+            Action::ToggleCaption => {
+                self.settings.show_caption = !self.settings.show_caption;
+                ctx.send_viewport_cmd(ViewportCommand::Decorations(self.settings.show_caption));
+            }
+            Action::ToggleCenterWindow => {
+                self.settings.center_window = !self.settings.center_window
+            }
+            Action::ToggleRestoreState => {
+                self.settings.restore_window_state = !self.settings.restore_window_state
+            }
+            Action::ToggleCaptionFullPath => {
+                self.settings.caption_full_path = !self.settings.caption_full_path
+            }
+            Action::ToggleFilenameFullscreen => {
+                self.settings.filename_in_fullscreen = !self.settings.filename_in_fullscreen
+            }
+            Action::ToggleFilenameNoCaption => {
+                self.settings.filename_without_caption = !self.settings.filename_without_caption
+            }
+            Action::ToggleHideCursor => {
+                self.settings.hide_cursor_in_fullscreen = !self.settings.hide_cursor_in_fullscreen
+            }
             Action::ToggleStatusBar => {
                 self.settings.show_status_bar = !self.settings.show_status_bar
             }
@@ -1013,6 +1076,61 @@ impl SabiApp {
                 {
                     actions.push(Action::ToggleStatusBar);
                 }
+                ui.menu_button(t("menu-window"), |ui| {
+                    for (key, action) in [
+                        ("menu-window-restore", Action::WindowRestore),
+                        ("menu-window-minimize", Action::WindowMinimize),
+                        ("menu-window-maximize", Action::WindowMaximize),
+                    ] {
+                        if ui.button(t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                    ui.separator();
+                    let s = &self.settings;
+                    for (value, key, action) in [
+                        (
+                            s.always_on_top,
+                            "menu-window-on-top",
+                            Action::ToggleAlwaysOnTop,
+                        ),
+                        (s.show_caption, "menu-window-caption", Action::ToggleCaption),
+                        (
+                            s.caption_full_path,
+                            "menu-window-full-path",
+                            Action::ToggleCaptionFullPath,
+                        ),
+                        (
+                            s.filename_in_fullscreen,
+                            "menu-window-name-fullscreen",
+                            Action::ToggleFilenameFullscreen,
+                        ),
+                        (
+                            s.filename_without_caption,
+                            "menu-window-name-no-caption",
+                            Action::ToggleFilenameNoCaption,
+                        ),
+                        (
+                            s.hide_cursor_in_fullscreen,
+                            "menu-window-hide-cursor",
+                            Action::ToggleHideCursor,
+                        ),
+                        (
+                            s.center_window,
+                            "menu-window-center",
+                            Action::ToggleCenterWindow,
+                        ),
+                        (
+                            s.restore_window_state,
+                            "menu-window-restore-state",
+                            Action::ToggleRestoreState,
+                        ),
+                    ] {
+                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
             });
             ui.menu_button(t("menu-list"), |ui| {
                 for (key, action, shortcut) in [
@@ -1068,7 +1186,11 @@ impl SabiApp {
                 ui.label(name);
                 ui.separator();
                 let (w, h) = img.original_size();
-                ui.label(format!("{w} × {h}"));
+                if img.bits_per_pixel > 0 {
+                    ui.label(format!("{w} × {h} × {}bpp", img.bits_per_pixel));
+                } else {
+                    ui.label(format!("{w} × {h}"));
+                }
                 ui.separator();
                 if img.is_animated() {
                     let count = img
@@ -1097,7 +1219,23 @@ impl SabiApp {
                     ui.label(self.i18n.tr_args("status-zoom", &[("percent", &percent)]));
                     ui.separator();
                 }
-                ui.label(format!("{} · {}", img.format, human_size(img.file_size)));
+                // ディスク上とメモリ上（表示用の RGBA）の大きさ、更新日時（シート No.184）。
+                let memory = img.width as u64 * img.height as u64 * 4;
+                ui.label(self.i18n.tr_args(
+                    "status-sizes",
+                    &[
+                        ("format", &img.format),
+                        ("disk", &human_size(img.file_size)),
+                        ("memory", &human_size(memory)),
+                    ],
+                ));
+                if let Some(t) = img.modified {
+                    ui.separator();
+                    if let Ok(t) = jiff::Timestamp::try_from(t) {
+                        let local = t.to_zoned_datetime(jiff::tz::TimeZone::system());
+                        ui.label(local.strftime("%Y-%m-%d %H:%M").to_string());
+                    }
+                }
                 ui.separator();
                 ui.label(format!("{} ms", img.load_time.as_millis()));
                 if img.truncated {
@@ -1217,6 +1355,7 @@ impl SabiApp {
             );
         }
 
+        self.draw_filename(&painter, area);
         self.draw_toast(ui, &painter, area);
     }
 
@@ -1244,18 +1383,121 @@ impl SabiApp {
         painter.galley(bg.min + pad, galley, WARN_COLOR);
     }
 
+    /// キャプション：ファイル名（またはフルパス）と状態タグ（シート No.148・No.183）。
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.list.current() {
-            Some(p) => format!(
-                "{} - {}",
-                p.file_name().unwrap_or_default().to_string_lossy(),
-                app_info::APP_NAME
-            ),
+            Some(p) => {
+                let name = if self.settings.caption_full_path {
+                    p.display().to_string()
+                } else {
+                    p.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
+                format!("{name}{tags} - {}", app_info::APP_NAME)
+            }
             None => app_info::APP_NAME.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+    }
+
+    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈アニメ〉〈透明〉。見開き・書庫・自動は後の段階で足す。
+    fn state_tags(&self) -> Vec<&'static str> {
+        let mut tags = Vec::new();
+        let Some(img) = &self.image else { return tags };
+        if self.view.manual_zoom.is_some() {
+            tags.push("tag-zoom");
+        } else if self.current_scale().is_some_and(|s| (s - 1.0).abs() > 1e-4) {
+            tags.push("tag-fit");
+        }
+        if img.is_animated() {
+            tags.push("tag-anim");
+        }
+        if img.has_alpha {
+            tags.push("tag-alpha");
+        }
+        tags
+    }
+
+    /// 全画面（またはキャプションを隠したとき）に、画像の上へファイル名を出す（シート No.147）。
+    fn draw_filename(&self, painter: &egui::Painter, area: Rect) {
+        let s = &self.settings;
+        let show = if self.fullscreen {
+            s.filename_in_fullscreen
+        } else {
+            !s.show_caption && s.filename_without_caption
+        };
+        let Some(p) = self.list.current().filter(|_| show) else {
+            return;
+        };
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        let text = match self.list.index {
+            Some(i) => format!("{name}  ({}/{})", i + 1, self.list.len()),
+            None => name.into_owned(),
+        };
+        let color = Color32::from_gray(230);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), color);
+        let pad = vec2(8.0, 4.0);
+        let bg = Rect::from_min_size(area.min + vec2(8.0, 8.0), galley.size() + pad * 2.0);
+        painter.rect_filled(bg, 4.0, Color32::from_black_alpha(160));
+        painter.galley(bg.min + pad, galley, color);
+    }
+
+    /// 全画面で、しばらく動かさないマウスカーソルを隠す（ボタンを押している間は出す。シート No.144）。
+    fn hide_idle_cursor(&self, ctx: &egui::Context) {
+        if !(self.fullscreen && self.settings.hide_cursor_in_fullscreen) {
+            return;
+        }
+        let (idle, down) =
+            ctx.input(|i| (i.pointer.time_since_last_movement(), i.pointer.any_down()));
+        if down {
+            return;
+        }
+        if idle >= CURSOR_HIDE_SECONDS {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f32(
+                CURSOR_HIDE_SECONDS - idle,
+            ));
+        }
+    }
+
+    /// 全画面にする・戻す。OS 側が切り替え終わるまで少し待ってから、また位置を覚える。
+    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        self.fullscreen = on;
+        self.fullscreen_settle_until = ctx.input(|i| i.time) + FULLSCREEN_SETTLE_SECONDS;
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
+    }
+
+    /// ウィンドウの位置・大きさ・状態を覚えておく（閉じるときに保存する）。
+    fn track_window(&mut self, ctx: &egui::Context) {
+        let (inner, outer, maximized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect, v.maximized)
+        });
+        let maximized = maximized.unwrap_or(false);
+        let s = &mut self.settings;
+        s.window_fullscreen = self.fullscreen;
+        s.window_maximized = maximized;
+        // 全画面・最大化のときは、戻したときの位置と大きさを残しておく。
+        if self.fullscreen || maximized {
+            return;
+        }
+        if let Some(r) = inner {
+            s.window_width = r.width();
+            s.window_height = r.height();
+        }
+        if let Some(o) = outer {
+            s.window_x = Some(o.min.x);
+            s.window_y = Some(o.min.y);
+            s.window_outer_width = o.width();
+            s.window_outer_height = o.height();
+            s.window_scale = ctx.pixels_per_point();
         }
     }
 
@@ -1357,15 +1599,16 @@ impl eframe::App for SabiApp {
             self.open_path(&ctx, &path);
         }
 
-        // 全画面の状態はOS側の操作でも変わるので合わせる。
-        if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
-            self.fullscreen = fs;
+        if std::mem::take(&mut self.fullscreen_on_start) {
+            self.set_fullscreen(&ctx, true);
         }
-        // 全画面・最大化でないときのウィンドウの大きさを覚えておく。
-        let (inner, maximized) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().maximized));
-        if let (Some(r), false, false) = (inner, self.fullscreen, maximized.unwrap_or(false)) {
-            self.settings.window_width = r.width();
-            self.settings.window_height = r.height();
+        // 全画面の状態はOS側の操作でも変わるので合わせる。切り替えの途中は読まない。
+        let settling = ctx.input(|i| i.time) < self.fullscreen_settle_until;
+        if !settling {
+            if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
+                self.fullscreen = fs;
+            }
+            self.track_window(&ctx);
         }
 
         let mut actions = self.keyboard_actions(&ctx);
@@ -1386,6 +1629,7 @@ impl eframe::App for SabiApp {
         }
         self.fit_window_to_image(&ctx);
         self.update_title(&ctx);
+        self.hide_idle_cursor(&ctx);
     }
 
     fn on_exit(&mut self) {
