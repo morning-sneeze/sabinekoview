@@ -330,8 +330,9 @@ fn load(
     };
     let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
-    let has_alpha = decoded.first.image.pixels().any(|p| p[3] < 255);
-    let levels = build_levels(rotate(decoded.first.image, turns));
+    // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
+    let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
+    let levels = build_levels(rotate(decoded.first.image, turns), opaque);
     // アニメーションは拡大縮小エンジンを通さないので、原寸も送る。
     let animated = decoded.animation.is_some();
     let base_level = levels
@@ -370,7 +371,8 @@ fn load(
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = decoded.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
-            build_levels(rotate(img, turns))
+            let opaque = is_opaque(&img);
+            build_levels(rotate(img, turns), opaque)
                 .into_iter()
                 .skip(base_level)
                 .map(|l| {
@@ -400,7 +402,7 @@ fn load(
         file_size,
         modified,
         bits_per_pixel: decoded.bits_per_pixel,
-        has_alpha,
+        has_alpha: !opaque,
         load_time: start.elapsed(),
     })
 }
@@ -421,7 +423,7 @@ const MIN_LEVEL_SIDE: u32 = 64;
 
 /// 原寸から 1/2 ずつ縮めた段を作る（GPUのミップマップの代わり。大きく縮小しても荒れにくくする）。
 /// 本格的な拡大縮小エンジン（Lanczos3 など）は別に入れる。
-pub fn build_levels(base: RgbaImage) -> Vec<RgbaImage> {
+pub fn build_levels(base: RgbaImage, opaque: bool) -> Vec<RgbaImage> {
     let mut levels = vec![base];
     loop {
         let last = levels.last().expect("non-empty");
@@ -431,26 +433,56 @@ pub fn build_levels(base: RgbaImage) -> Vec<RgbaImage> {
         {
             break;
         }
-        let next = halve(last);
+        let next = halve(last, opaque);
         levels.push(next);
     }
     levels
 }
 
+/// 透明な画素が1つも無いか。まとめて調べると速いので、1万画素ほどずつ見る。
+fn is_opaque(img: &RgbaImage) -> bool {
+    let alpha = u32::from_ne_bytes([0, 0, 0, 255]);
+    img.as_raw().chunks(1 << 15).all(|block| {
+        let and = block
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .fold(u32::MAX, |a, p| a & u32::from_ne_bytes(*p));
+        and & alpha == alpha
+    })
+}
+
+/// `halve` の、透明な画素が無く、幅が偶数のとき用の速い版。結果は同じ。
+fn halve_opaque_row(r0: &[u8], r1: &[u8], out: &mut [u8]) {
+    let pairs = r0.as_chunks::<8>().0.iter().zip(r1.as_chunks::<8>().0);
+    for (o, (a, b)) in out.as_chunks_mut::<4>().0.iter_mut().zip(pairs) {
+        for c in 0..4 {
+            let s = a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16;
+            o[c] = ((s + 2) / 4) as u8;
+        }
+    }
+}
+
 /// 2×2の平均で半分にする。アルファで重みを付けて、透明部分の色がにじまないようにする。
+/// `opaque` は、透明な画素が1つも無いと分かっているときに true にする（速くなる）。
 /// （アニメーションでは毎フレーム呼ぶので、行ごとに切り出して速く回す。4つとも不透明なら単純な平均。）
-pub fn halve(src: &RgbaImage) -> RgbaImage {
+pub fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
     let (w, h) = src.dimensions();
     let nw = w.div_ceil(2);
     let nh = h.div_ceil(2);
     let stride = w as usize * 4;
     let raw = src.as_raw();
     let mut out = vec![0u8; nw as usize * nh as usize * 4];
+    let fast = w % 2 == 0 && opaque;
     for (y, out_row) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
         let y0 = (2 * y).min(h as usize - 1);
         let y1 = (2 * y + 1).min(h as usize - 1);
         let r0 = &raw[y0 * stride..][..stride];
         let r1 = &raw[y1 * stride..][..stride];
+        if fast {
+            halve_opaque_row(r0, r1, out_row);
+            continue;
+        }
         for (x, o) in out_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x0 = (2 * x).min(w as usize - 1) * 4;
             let x1 = (2 * x + 1).min(w as usize - 1) * 4;
@@ -546,7 +578,7 @@ mod tests {
         for (x, y, p) in img.enumerate_pixels_mut() {
             *p = Rgba([(x * 100) as u8, (y * 100) as u8, 0, 255]);
         }
-        let h = halve(&img);
+        let h = halve(&img, false);
         assert_eq!(h.dimensions(), (2, 1));
         assert_eq!(h.get_pixel(0, 0).0, [50, 50, 0, 255]);
         // 奇数幅の端は同じ列を2回使う。
@@ -560,19 +592,37 @@ mod tests {
         img.put_pixel(1, 0, Rgba([0, 255, 0, 0]));
         img.put_pixel(0, 1, Rgba([0, 255, 0, 0]));
         img.put_pixel(1, 1, Rgba([0, 255, 0, 0]));
-        let p = halve(&img).get_pixel(0, 0).0;
+        let p = halve(&img, false).get_pixel(0, 0).0;
         assert_eq!(&p[..3], &[255, 0, 0]);
         assert_eq!(p[3], 64);
     }
 
     #[test]
+    fn fast_halve_gives_the_same_result() {
+        let mut img = RgbaImage::from_fn(10, 7, |x, y| {
+            Rgba([
+                (x * 23 + y * 7) as u8,
+                (x * y * 5) as u8,
+                (y * 31) as u8,
+                255,
+            ])
+        });
+        assert!(is_opaque(&img));
+        let fast = halve(&img, true);
+        let slow = halve(&img, false);
+        assert!(fast == slow);
+        img.get_pixel_mut(9, 6)[3] = 254;
+        assert!(!is_opaque(&img));
+    }
+
+    #[test]
     fn levels_stop_at_min_side() {
-        let levels = build_levels(RgbaImage::new(1000, 300));
+        let levels = build_levels(RgbaImage::new(1000, 300), false);
         let sizes: Vec<_> = levels.iter().map(|l| l.dimensions()).collect();
         assert_eq!(
             sizes,
             [(1000, 300), (500, 150), (250, 75), (125, 38), (63, 19)]
         );
-        assert_eq!(build_levels(RgbaImage::new(10, 10)).len(), 1);
+        assert_eq!(build_levels(RgbaImage::new(10, 10), false).len(), 1);
     }
 }
