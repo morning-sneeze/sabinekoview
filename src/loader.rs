@@ -287,7 +287,13 @@ impl Loader {
         });
         let (res_tx, rx) = channel::<Response>();
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        let threads = if cores >= 4 { 3 } else { 2 };
+        // 1本は表示する画像のために空けておき、残りで先読みする。先読みする枚数は変わらないので、
+        // 増やしても使うメモリはほとんど変わらない。
+        let threads = match cores {
+            0..=3 => 2,
+            4..=7 => 3,
+            _ => 4,
+        };
         for i in 0..threads {
             let (shared, ctx, res_tx) = (shared.clone(), ctx.clone(), res_tx.clone());
             std::thread::Builder::new()
