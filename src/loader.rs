@@ -29,6 +29,8 @@ struct Prepared {
     delay: Duration,
     animation: Option<AnimSource>,
     bits_per_pixel: u16,
+    /// ここまでにかかった時間。
+    time: Duration,
 }
 
 /// 読み終えた画像の画素。GPU の準備ができる前に、仮の表示をするのに使う。
@@ -390,6 +392,7 @@ pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
 
 /// デコードして向きを直し、縮めた段を作る。
 fn prepare(path: &Path, animate: bool, rotate_option: RotateOption) -> Result<Prepared, String> {
+    let start = Instant::now();
     let decoded = decode::decode(path, animate)?;
     let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
     // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
@@ -404,6 +407,7 @@ fn prepare(path: &Path, animate: bool, rotate_option: RotateOption) -> Result<Pr
         delay: decoded.first.delay,
         animation: decoded.animation,
         bits_per_pixel: decoded.bits_per_pixel,
+        time: start.elapsed(),
     })
 }
 
@@ -412,12 +416,12 @@ fn load(
     req: &Request,
     preload: &Mutex<Option<Preload>>,
 ) -> Result<LoadedImage, String> {
-    let start = Instant::now();
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
     let prepared = Preload::take_for(preload, req)
         .unwrap_or_else(|| prepare(&req.path, req.options.animate, req.options.rotate))?;
+    let start = Instant::now();
     let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
     let levels = prepared.levels;
     let (width, height) = levels[0].dimensions();
@@ -493,7 +497,7 @@ fn load(
         modified,
         bits_per_pixel: prepared.bits_per_pixel,
         has_alpha: !opaque,
-        load_time: start.elapsed(),
+        load_time: prepared.time + start.elapsed(),
     })
 }
 

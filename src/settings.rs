@@ -130,8 +130,8 @@ impl Default for Settings {
             hide_cursor_in_fullscreen: true,
             show_menu_bar: true,
             show_status_bar: true,
-            menu_bar_height: 24.0,
-            status_bar_height: 24.0,
+            menu_bar_height: 25.0,
+            status_bar_height: 25.0,
         }
     }
 }

@@ -1998,14 +1998,13 @@ impl eframe::App for SabiApp {
             self.scaled = Some(scaler::upload(&ctx, &sharp.image, sharp.key));
         }
 
-        let window = ui.max_rect();
         if show_bars && self.settings.show_menu_bar {
-            egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui, &mut actions));
-            self.settings.menu_bar_height = ui.max_rect().min.y - window.min.y;
+            let bar = egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui, &mut actions));
+            self.settings.menu_bar_height = bar.response.rect.height();
         }
         if show_bars && self.settings.show_status_bar {
-            egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
-            self.settings.status_bar_height = window.max.y - ui.max_rect().max.y;
+            let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+            self.settings.status_bar_height = bar.response.rect.height();
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
         if first_draw && self.image.is_some() {
