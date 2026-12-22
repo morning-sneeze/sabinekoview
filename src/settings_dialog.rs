@@ -11,6 +11,7 @@ use egui::{Vec2, vec2};
 use crate::fonts;
 use crate::i18n::I18n;
 use crate::settings::{Corner, Settings, ZoomStepMode};
+use crate::view::{self, DisplayMode};
 
 /// 画面の中の、項目のまとまり。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,8 +223,15 @@ impl SettingsDialog {
                 });
             });
         });
+        // 今の選び方で 100% から何回か押したときの倍率を見せる。
+        let (down, up) = zoom_examples(d);
+        ui.indent("zoom-example", |ui| {
+            ui.small(i18n.tr_args("settings-zoom-step-example-in", &[("steps", &up)]));
+            ui.small(i18n.tr_args("settings-zoom-step-example-out", &[("steps", &down)]));
+        });
+        ui.small(t("settings-zoom-step-note"));
         ui.add_space(8.0);
-        ui.strong(t("settings-fit"));
+        ui.strong(t("settings-enlarge"));
         let mut limit = d.fit_max_enlarge_percent > 0;
         ui.horizontal(|ui| {
             if ui
@@ -233,6 +241,16 @@ impl SettingsDialog {
                 d.fit_max_enlarge_percent = if limit { 200 } else { 0 };
             }
             limited_percent(ui, limit, &mut d.fit_max_enlarge_percent, 100..=3200);
+            ui.label(t("settings-fit-max-enlarge-after"));
+        });
+        ui.indent("fit-max-note", |ui| {
+            ui.small(t("settings-fit-max-enlarge-note"));
+            if d.display_mode != DisplayMode::FitWindow {
+                ui.small(
+                    egui::RichText::new(t("settings-fit-max-enlarge-inactive"))
+                        .color(crate::app::WARN_COLOR),
+                );
+            }
         });
         let mut simple = d.simple_enlarge_from_percent > 0;
         ui.horizontal(|ui| {
@@ -243,6 +261,10 @@ impl SettingsDialog {
                 d.simple_enlarge_from_percent = if simple { 400 } else { 0 };
             }
             limited_percent(ui, simple, &mut d.simple_enlarge_from_percent, 100..=3200);
+            ui.label(t("settings-simple-enlarge-from-after"));
+        });
+        ui.indent("simple-note", |ui| {
+            ui.small(t("settings-simple-enlarge-note"));
         });
     }
 
@@ -406,6 +428,28 @@ impl SettingsDialog {
     }
 }
 
+/// 100% から縮小・拡大を3回ずつ押したときの倍率（例として見せる）。
+fn zoom_examples(s: &Settings) -> (String, String) {
+    let step = |z: f32, up: bool| match s.zoom_step_mode {
+        ZoomStepMode::Table => view::zoom_step(z, up),
+        ZoomStepMode::Fixed => view::zoom_step_fixed(z, up, s.zoom_step_below, s.zoom_step_above),
+    };
+    let walk = |up: bool| {
+        let mut z = 1.0;
+        let mut out = vec!["100%".to_owned()];
+        for _ in 0..3 {
+            let next = step(z, up);
+            if (next - z).abs() < 1e-6 {
+                break;
+            }
+            z = next;
+            out.push(format!("{}%", (z * 100.0).round()));
+        }
+        out.join(" → ")
+    };
+    (walk(false), walk(true))
+}
+
 fn corner_key(c: Corner) -> &'static str {
     match c {
         Corner::TopLeft => "settings-corner-top-left",
@@ -450,13 +494,35 @@ fn limited_percent(
 fn percent(value: &mut u32, range: std::ops::RangeInclusive<u32>) -> egui::DragValue<'_> {
     egui::DragValue::new(value)
         .range(range)
-        .speed(1.0)
+        .speed(0.25)
         .suffix(" %")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_examples_follow_the_mode() {
+        let mut s = Settings::default();
+        assert_eq!(
+            zoom_examples(&s),
+            (
+                "100% → 75% → 67% → 50%".into(),
+                "100% → 125% → 150% → 200%".into()
+            )
+        );
+        s.zoom_step_mode = ZoomStepMode::Fixed;
+        s.zoom_step_below = 10;
+        s.zoom_step_above = 50;
+        assert_eq!(
+            zoom_examples(&s),
+            (
+                "100% → 90% → 80% → 70%".into(),
+                "100% → 150% → 200% → 250%".into()
+            )
+        );
+    }
 
     #[test]
     fn apply_copies_only_dialog_items() {

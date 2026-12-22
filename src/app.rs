@@ -31,7 +31,7 @@ use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
 /// 注意の文字の色。
-const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
+pub const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
 const TOAST_SECONDS: f64 = 4.0;
 /// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
@@ -297,7 +297,8 @@ impl ScaleRules {
         let vx1 = (((visible.max.x - rect.min.x) * ppp).ceil() as u32).min(dw);
         let vy1 = (((visible.max.y - rect.min.y) * ppp).ceil() as u32).min(dh);
         let shrink = dw < image.0 || dh < image.1;
-        let percent = dw as f32 / image.0 as f32 * 100.0;
+        // 画面に出す倍率（ステータスバーと同じ。高DPIの拡大率を除いた値）。
+        let percent = rect.width() / image.0 as f32 * 100.0;
         let max_side = self.max_side;
         let region =
             if dw <= max_side && dh <= max_side && dw as u64 * dh as u64 <= FULL_SCALE_MAX_PIXELS {
