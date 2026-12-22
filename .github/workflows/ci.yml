@@ -1,10 +1,22 @@
 name: CI
 
+# GitHub Actions の無料枠を節約する（2026-12-22）：
+# - main への push では走らせない。PR の CI で同じ中身を確かめてからマージするため。
+#   main のビルドが要るときは Actions の画面から手で走らせる（workflow_dispatch）。
+# - 文書だけの変更では走らせない。
+# - 同じ PR で新しい実行が始まったら、古い実行は止める（積み上げた PR では、土台の
+#   ブランチへの push でも同じコミットの実行が重なるため）。
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE*'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,8 +41,6 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Build
-        run: cargo build --locked
       - name: Test
         run: cargo test --locked
       - name: Pure Rust check (no C/C++ builds)
