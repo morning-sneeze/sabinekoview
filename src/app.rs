@@ -2396,6 +2396,8 @@ impl SabiApp {
             #[cfg(windows)]
             crate::first_paint::remove_cover();
         } else {
+            #[cfg(windows)]
+            crate::first_paint::raise_cover();
             ctx.request_repaint();
         }
         !done && !filled

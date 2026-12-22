@@ -255,7 +255,7 @@ impl Target {
 #[cfg(windows)]
 use windows_impl::Target;
 #[cfg(windows)]
-pub use windows_impl::{hide_window, remove_cover};
+pub use windows_impl::{hide_window, raise_cover, remove_cover};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -279,9 +279,9 @@ mod windows_impl {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, EnumThreadWindows, GetClientRect,
         GetWindowTextW, HWND_TOPMOST, IsZoomed, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOW,
-        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos,
-        ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT, WS_POPUP,
+        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{BOOL, w};
 
@@ -535,6 +535,17 @@ mod windows_impl {
                 ppp: GetDpiForWindow(main).max(96) as f32 / 96.0,
             };
             Some((Target(hwnd), client))
+        }
+    }
+
+    /// 覆いを一番手前に戻す。本番のウィンドウが出るときに、タスクバーなどが手前に来ることがある。
+    pub fn raise_cover() {
+        if let Some((cover, _)) = COVER.get() {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            // SAFETY: このスレッドが作った、まだ片付けていないウィンドウ。
+            unsafe {
+                let _ = SetWindowPos(cover, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
         }
     }
 
