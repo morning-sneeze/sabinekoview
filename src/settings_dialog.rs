@@ -60,8 +60,40 @@ pub struct Outcome {
     pub close: bool,
 }
 
+/// この画面で扱う項目（フォントファイルは入力欄の文字で持つので別に扱う）。
+macro_rules! for_each_field {
+    ($m:ident) => {
+        $m!(
+            font_family,
+            zoom_step_mode,
+            zoom_step_below,
+            zoom_step_above,
+            fit_max_enlarge_percent,
+            simple_enlarge_from_percent,
+            checker_tile,
+            checker_size,
+            checker_color1,
+            checker_color2,
+            filename_corner,
+            filename_size,
+            filename_color,
+            filename_background,
+            filename_bg_color,
+            center_window,
+            start_custom,
+            start_x,
+            start_y,
+            start_width,
+            start_height
+        )
+    };
+}
+
 pub struct SettingsDialog {
+    /// 画面で直している値。
     draft: Settings,
+    /// 画面に取り込んだときの値。直したかどうかを、これと比べて決める。
+    base: Settings,
     tab: Tab,
     font_file: String,
     families: Vec<String>,
@@ -84,51 +116,63 @@ impl SettingsDialog {
         });
         Self {
             draft: settings.clone(),
+            base: settings.clone(),
             tab: Tab::View,
-            font_file: settings
-                .font_file
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default(),
+            font_file: path_text(settings.font_file.as_ref()),
             families: Vec::new(),
             families_rx: Some(rx),
         }
     }
 
-    /// この画面で扱う項目を `target` に移す。フォントが変わったら true。
-    pub fn apply_to(&self, target: &mut Settings) -> bool {
-        let d = &self.draft;
-        let font_file = Some(self.font_file.trim())
+    /// 入力欄のフォントファイル。
+    fn font_file(&self) -> Option<PathBuf> {
+        Some(self.font_file.trim())
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        let font_changed = target.font_file != font_file || target.font_family != d.font_family;
-        target.font_file = font_file;
-        target.font_family = d.font_family.clone();
-        target.zoom_step_mode = d.zoom_step_mode;
-        target.zoom_step_below = d.zoom_step_below;
-        target.zoom_step_above = d.zoom_step_above;
-        target.fit_max_enlarge_percent = d.fit_max_enlarge_percent;
-        target.simple_enlarge_from_percent = d.simple_enlarge_from_percent;
-        target.checker_tile = d.checker_tile;
-        target.checker_size = d.checker_size;
-        target.checker_color1 = d.checker_color1;
-        target.checker_color2 = d.checker_color2;
-        target.filename_corner = d.filename_corner;
-        target.filename_size = d.filename_size;
-        target.filename_color = d.filename_color;
-        target.filename_background = d.filename_background;
-        target.filename_bg_color = d.filename_bg_color;
-        target.center_window = d.center_window;
-        target.start_custom = d.start_custom;
-        target.start_x = d.start_x;
-        target.start_y = d.start_y;
-        target.start_width = d.start_width;
-        target.start_height = d.start_height;
-        font_changed
+            .map(PathBuf::from)
+    }
+
+    /// 画面を開いている間に、メニューやキーで変わった設定を取り込む。この画面で直していない
+    /// 項目だけを、今の値に合わせる（直している項目は、直した値のままにする）。
+    fn sync(&mut self, current: &Settings) {
+        macro_rules! sync {
+            ($($f:ident),*) => {$(
+                if self.draft.$f == self.base.$f && current.$f != self.base.$f {
+                    self.draft.$f = current.$f.clone();
+                    self.base.$f = current.$f.clone();
+                }
+            )*};
+        }
+        for_each_field!(sync);
+        if self.font_file() == self.base.font_file && current.font_file != self.base.font_file {
+            self.font_file = path_text(current.font_file.as_ref());
+            self.base.font_file = current.font_file.clone();
+        }
+    }
+
+    /// この画面で直した項目だけを `target` に移す。直していない項目は、開いている間に
+    /// メニューなどで変わった値を消さないよう、そのままにする。フォントが変わったら true。
+    pub fn apply_to(&mut self, target: &mut Settings) -> bool {
+        let before = (target.font_file.clone(), target.font_family.clone());
+        macro_rules! apply {
+            ($($f:ident),*) => {$(
+                if self.draft.$f != self.base.$f {
+                    target.$f = self.draft.$f.clone();
+                    self.base.$f = self.draft.$f.clone();
+                }
+            )*};
+        }
+        for_each_field!(apply);
+        let font_file = self.font_file();
+        if font_file != self.base.font_file {
+            target.font_file = font_file.clone();
+            self.base.font_file = font_file;
+        }
+        before != (target.font_file.clone(), target.font_family.clone())
     }
 
     /// 画面を出す。`current` は今の設定（ウィンドウの今の位置を入れるのに使う）。
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n, current: &Settings) -> Outcome {
+        self.sync(current);
         if let Some(rx) = &self.families_rx {
             match rx.try_recv() {
                 Ok(list) => {
@@ -160,7 +204,7 @@ impl SettingsDialog {
                 ui.allocate_ui(vec2(CONTENT_WIDTH, CONTENT_HEIGHT), |ui| {
                     ui.set_min_size(vec2(CONTENT_WIDTH, CONTENT_HEIGHT));
                     ui.vertical(|ui| match self.tab {
-                        Tab::View => self.view_tab(ui, i18n),
+                        Tab::View => self.view_tab(ui, i18n, current),
                         Tab::Background => self.background_tab(ui, i18n),
                         Tab::FileName => self.filename_tab(ui, i18n),
                         Tab::Window => self.window_tab(ui, i18n, current),
@@ -199,7 +243,7 @@ impl SettingsDialog {
         outcome
     }
 
-    fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+    fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, current: &Settings) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         // 今の選び方で 100% から何回か押したときの倍率を、説明と一緒にヒントで見せる。
@@ -235,7 +279,8 @@ impl SettingsDialog {
         });
         ui.add_space(8.0);
         ui.strong(t("settings-enlarge"));
-        let inactive = d.display_mode != DisplayMode::FitWindow;
+        // 表示オプションは画面の外（メニュー）で変えるので、今の値を見る。
+        let inactive = current.display_mode != DisplayMode::FitWindow;
         let mut fit_hint = t("settings-fit-max-enlarge-note");
         if inactive {
             fit_hint = format!("{fit_hint}\n{}", t("settings-fit-max-enlarge-inactive"));
@@ -456,6 +501,10 @@ fn zoom_examples(s: &Settings) -> (String, String) {
     (walk(false), walk(true))
 }
 
+fn path_text(path: Option<&PathBuf>) -> String {
+    path.map(|p| p.display().to_string()).unwrap_or_default()
+}
+
 fn corner_key(c: Corner) -> &'static str {
     match c {
         Corner::TopLeft => "settings-corner-top-left",
@@ -559,5 +608,26 @@ mod tests {
         dialog.font_file = "/fonts/a.ttf".into();
         assert!(dialog.apply_to(&mut target));
         assert_eq!(target.font_file, Some(PathBuf::from("/fonts/a.ttf")));
+    }
+
+    #[test]
+    fn keeps_changes_made_outside_while_open() {
+        let ctx = egui::Context::default();
+        let mut current = Settings::default();
+        let mut dialog = SettingsDialog::new(&current, &ctx);
+        // 画面で背景の大きさを直している間に、メニューで「中央に置く」を切り替えた。
+        dialog.draft.checker_size = 16.0;
+        current.center_window = !current.center_window;
+        dialog.sync(&current);
+        assert_eq!(dialog.draft.center_window, current.center_window);
+        let mut target = current.clone();
+        dialog.apply_to(&mut target);
+        assert_eq!(target.checker_size, 16.0);
+        assert_eq!(target.center_window, current.center_window);
+        // 画面で直した項目は、外で変わっても直した値のまま。
+        dialog.draft.zoom_step_below = 5;
+        current.zoom_step_below = 20;
+        dialog.sync(&current);
+        assert_eq!(dialog.draft.zoom_step_below, 5);
     }
 }
