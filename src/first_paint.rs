@@ -3,6 +3,8 @@
 //! GPU の準備には、速い PC でも 0.4 秒ほどかかる。その間 eframe はウィンドウを隠しているので、
 //! 準備を始める直前にウィンドウを出し、読み終えた画像を OS の機能（GDI）で描いておく。
 //! 置く場所と縮小のしかたは本番の画面と同じ計算で決めるので、本番に替わっても絵は動かない。
+//! 全画面で始めるときは、eframe がウィンドウを出してから全画面に切り替えるので、その間を隠すように、
+//! 画面いっぱいの別のウィンドウ（覆い）を重ねて、そこに描く。本番の画面が全画面になったら外す。
 //! うまくいかないときは何も描かず、本番の画面が出るのを待つだけになる。
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,7 +15,7 @@ use image::RgbaImage;
 
 use crate::app::{self, ScaleRules};
 use crate::loader::{self, Picture};
-use crate::resample::{self, Method, Params};
+use crate::resample::{self, Params};
 use crate::scaler::ScaleKey;
 use crate::settings::Settings;
 use crate::view::ViewState;
@@ -51,33 +53,49 @@ struct Layout {
     area: Rect,
     rect: Rect,
     params: Params,
+    /// 透明な部分の背景（設定の市松模様）。
+    checker: Checker,
+}
+
+/// 透明な部分の背景：1マスの大きさ（論理ピクセル）と2つの色。模様にしないときは色1だけ。
+#[derive(Clone, Copy)]
+struct Checker {
+    cell: f32,
+    colors: [[u8; 3]; 2],
+    tile: bool,
 }
 
 /// 本番の画面（app.rs）と同じ計算で、最初の画像を置く場所を決める。
 fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layout> {
     let ppp = client.ppp;
     let size = vec2(client.width as f32, client.height as f32) / ppp;
-    let top = if settings.show_menu_bar {
-        settings.menu_bar_height
+    let fullscreen = settings.starts_fullscreen();
+    let (top, bottom) = if fullscreen {
+        (0.0, 0.0)
     } else {
-        0.0
-    };
-    let bottom = if settings.show_status_bar {
-        settings.status_bar_height
-    } else {
-        0.0
+        settings.bar_heights()
     };
     let area = Rect::from_min_max(pos2(0.0, top), pos2(size.x, size.y - bottom));
     if !area.is_positive() {
         return None;
     }
-    let fit = app::fit_of(settings, false);
+    let fit = app::fit_of(settings, fullscreen);
     let mut view = ViewState::default();
     let rect = view.image_rect(vec2(image.0 as f32, image.1 as f32), area, &fit);
     let rect = app::snap_rect(rect, ppp);
-    let rules = ScaleRules::new(settings, false, MAX_TEXTURE_SIDE, ppp);
+    let rules = ScaleRules::new(settings, fullscreen, MAX_TEXTURE_SIDE, ppp);
     let params = rules.plan(image, rect, area, false)?.params;
-    Some(Layout { area, rect, params })
+    let checker = Checker {
+        cell: settings.checker_size.clamp(1.0, 256.0),
+        colors: [settings.checker_color1, settings.checker_color2],
+        tile: settings.checker_tile,
+    };
+    Some(Layout {
+        area,
+        rect,
+        params,
+        checker,
+    })
 }
 
 /// ウィンドウの中身を1枚の絵（0x00RRGGBB）にする。`image` は `layout.params.region` の範囲の画素。
@@ -94,52 +112,64 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
         return out;
     };
 
-    let cell = (app::CHECKER_CELL * client.ppp).max(1.0);
+    let checker = layout.checker;
+    let cell = (checker.cell * client.ppp).max(1.0);
     let (rx, ry) = (px(layout.rect.min.x), px(layout.rect.min.y));
     let region = layout.params.region;
     let x0 = rx + region.x as i64;
     let y0 = ry + region.y as i64;
-    for (iy, row) in image.rows().enumerate() {
-        let y = y0 + iy as i64;
-        if y < top as i64 || y >= bottom as i64 {
-            continue;
-        }
-        let line = &mut out[y as usize * w..][..w];
-        for (ix, p) in row.enumerate() {
-            let x = x0 + ix as i64;
-            let Some(o) = usize::try_from(x).ok().and_then(|x| line.get_mut(x)) else {
-                continue;
-            };
-            let [r, g, b, a] = p.0;
+    // 画像のうち、左右にはみ出さない範囲。
+    let first = (-x0).clamp(0, image.width() as i64) as usize;
+    let last = (w as i64 - x0).clamp(first as i64, image.width() as i64) as usize;
+    let left = (x0 + first as i64).max(0) as usize;
+    let pixels = image.as_raw().as_chunks::<4>().0;
+    let stride = image.width() as usize;
+    if first == last {
+        return out;
+    }
+    for_each_row(&mut out[top * w..bottom * w], w, |row, line| {
+        let y = (top + row) as i64;
+        let Some(iy) = usize::try_from(y - y0)
+            .ok()
+            .filter(|iy| *iy < image.height() as usize)
+        else {
+            return;
+        };
+        let source = &pixels[iy * stride..][first..last];
+        let line = &mut line[left..][..source.len()];
+        for (ix, (o, &[r, g, b, a])) in line.iter_mut().zip(source).enumerate() {
             *o = if a == 255 {
                 u32::from_be_bytes([0, r, g, b])
             } else {
                 // 透明な部分には市松模様が見える。
-                let cx = ((x - rx) as f32 / cell) as i64;
+                let cx = ((left as i64 + ix as i64 - rx) as f32 / cell) as i64;
                 let cy = ((y - ry) as f32 / cell) as i64;
-                let back = if (cx + cy) % 2 == 0 { 0x66 } else { 0x99 };
-                let mix = |c: u8| ((c as u32 * a as u32 + back * (255 - a as u32)) / 255) as u8;
-                u32::from_be_bytes([0, mix(r), mix(g), mix(b)])
+                let odd = checker.tile && (cx + cy) % 2 != 0;
+                let back = checker.colors[usize::from(odd)];
+                let mix = |c: u8, k: u8| {
+                    ((c as u32 * a as u32 + k as u32 * (255 - a as u32)) / 255) as u8
+                };
+                u32::from_be_bytes([0, mix(r, back[0]), mix(g, back[1]), mix(b, back[2])])
             };
         }
-    }
+    });
     out
 }
 
-/// すぐに見せるための粗い縮小。求める大きさより小さくならない段から作る。
-fn coarse(picture: &Picture, params: &Params) -> RgbaImage {
-    let level = picture
-        .levels
-        .iter()
-        .rev()
-        .find(|l| l.width() >= params.dst_width && l.height() >= params.dst_height)
-        .unwrap_or(&picture.levels[0]);
-    let params = Params {
-        method: Method::Linear,
-        linear_light: false,
-        ..*params
-    };
-    resample::resize(level, &params)
+/// 行ごとの計算を、スレッドに分けて行う。`row` に渡すのは、行の番号とその行の要素。
+fn for_each_row<T: Send>(out: &mut [T], width: usize, row: impl Fn(usize, &mut [T]) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
+    let rows = (out.len() / width.max(1)).div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (i, chunk) in out.chunks_mut((rows * width).max(1)).enumerate() {
+            let row = &row;
+            s.spawn(move || {
+                for (k, line) in chunk.chunks_mut(width).enumerate() {
+                    row(i * rows + k, line);
+                }
+            });
+        }
+    });
 }
 
 /// 仮の表示をするスレッド。
@@ -151,7 +181,7 @@ fn run(
 ) -> Option<()> {
     let (target, client) = window.recv().ok()?;
     let picture = picture.recv().ok()?;
-    let original = picture.levels[0].dimensions();
+    let original = picture.image.dimensions();
     let layout = layout(settings, client, original)?;
     // 描くのは印を確かめるのと同じロックの中で行い、本番の画面の上には決して描かない。
     let paint = |image: &RgbaImage| {
@@ -162,19 +192,17 @@ fn run(
         }
         !state.finished
     };
-    if !paint(&coarse(&picture, &layout.params)) {
-        return None;
-    }
+    // 粗い画像から替わる様子を見せないよう、最初から本番と同じ縮小で出す。
     let params = layout.params;
+    let image = resample::resize(&picture.image, &params);
     let same = (params.dst_width, params.dst_height) == original;
-    // 本番の画面で高画質の縮小を使わない場合は、ここまで。
-    if picture.animated
+    // 本番の画面で高画質の縮小を使わない場合は、見せるだけにする。
+    if !paint(&image)
+        || picture.animated
         || (same && loader::uploads_original(original.0, original.1, MAX_TEXTURE_SIDE))
     {
         return None;
     }
-    let image = resample::resize(&picture.levels[0], &params);
-    paint(&image);
     let key = ScaleKey {
         path: picture.path,
         params,
@@ -233,7 +261,7 @@ impl Target {
 #[cfg(windows)]
 use windows_impl::Target;
 #[cfg(windows)]
-pub use windows_impl::hide_window;
+pub use windows_impl::{hide_window, remove_cover};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -241,19 +269,27 @@ mod windows_impl {
     use eframe::egui_wgpu::EguiDisplayHandle;
     use eframe::wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
     use eframe::wgpu::wgt::WgpuHasDisplayHandle;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, ReleaseDC,
-        SetDIBitsToDevice,
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+        DwmSetWindowAttribute,
     };
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, GetMonitorInfoW,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SetDIBitsToDevice,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GetClientRect, GetWindowTextW, IsZoomed, SW_HIDE, SW_SHOW,
-        SW_SHOWMAXIMIZED, ShowWindow,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, EnumThreadWindows, GetClientRect,
+        GetWindowTextW, HWND_TOPMOST, IsZoomed, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOW,
+        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos,
+        ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
-    use windows::core::BOOL;
+    use windows::core::{BOOL, w};
 
     /// 描く先のウィンドウ。
     #[derive(Clone, Copy)]
@@ -372,17 +408,17 @@ mod windows_impl {
             }
             let Some(hwnd) = find_window() else { return };
             let Some(window) = slot.take() else { return };
+            if self.settings.starts_fullscreen() {
+                if let Some((target, client)) = cover(hwnd) {
+                    self.begin(target, client, &window);
+                }
+                return;
+            }
             let mut rect = RECT::default();
             // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
             let client = unsafe {
                 // タイトルバーも最初からダークにする。
-                let dark = BOOL::from(true);
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_USE_IMMERSIVE_DARK_MODE,
-                    (&raw const dark).cast(),
-                    size_of::<BOOL>() as u32,
-                );
+                set_flag(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, true);
                 // ただの SW_SHOW は、起動した側（エクスプローラーなど）の指定で「元の大きさで表示」に
                 // 読み替えられ、最大化が解けることがある。最初の1回は指定が無視されることもあるので、
                 // 最大化されていなければもう一度頼む。
@@ -403,8 +439,11 @@ mod windows_impl {
                     ppp: GetDpiForWindow(hwnd).max(96) as f32 / 96.0,
                 }
             };
-            // 画像を読み終えるまでは、背景だけを見せる。
-            let target = Target(hwnd);
+            self.begin(Target(hwnd), client, &window);
+        }
+
+        /// 画像を読み終えるまでは、背景だけを見せる。
+        fn begin(&self, target: Target, client: Client, window: &WindowSender) {
             if let Some(l) = layout(&self.settings, client, (1, 1)) {
                 target.paint(client, &compose(client, None, l.area));
             }
@@ -412,9 +451,114 @@ mod windows_impl {
         }
     }
 
+    fn set_flag(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) {
+        let value = BOOL::from(on);
+        // SAFETY: 渡すのは、この呼び出しの間有効な BOOL とその大きさ。
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&raw const value).cast(),
+                size_of::<BOOL>() as u32,
+            );
+        }
+    }
+
+    thread_local! {
+        /// 全画面で始めるときの覆いと、その下の本番のウィンドウ。
+        static COVER: Cell<Option<(HWND, HWND)>> = const { Cell::new(None) };
+    }
+
+    /// `main` のあるモニターいっぱいに、覆いを出す。
+    /// クリックは下に通し、キーの入力先にもならない。タスクバーにも出ない。
+    fn cover(main: HWND) -> Option<(Target, Client)> {
+        unsafe extern "system" fn procedure(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            // SAFETY: 受け取ったものを、そのまま OS の既定の処理に渡す。
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: 渡すものは、どれも呼び出しの間有効。作ったウィンドウは `remove_cover` が片付ける。
+        unsafe {
+            let monitor = MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+            let r = info.rcMonitor;
+            let (width, height) = (r.right - r.left, r.bottom - r.top);
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: GetModuleHandleW(None).ok()?.into(),
+                lpszClassName: w!("SabiCover"),
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                return None;
+            }
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW,
+                class.lpszClassName,
+                None,
+                WS_POPUP,
+                r.left,
+                r.top,
+                width,
+                height,
+                None,
+                None,
+                Some(class.hInstance),
+                None,
+            )
+            .ok()?;
+            COVER.set(Some((hwnd, main)));
+            // 覆いを外したときに、現れる途中や広がる途中の姿が見えないようにする。
+            set_flag(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+            set_flag(main, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                r.left,
+                r.top,
+                width,
+                height,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
+            let client = Client {
+                width: width.max(0) as u32,
+                height: height.max(0) as u32,
+                ppp: GetDpiForWindow(main).max(96) as f32 / 96.0,
+            };
+            Some((Target(hwnd), client))
+        }
+    }
+
+    /// 全画面で始めるときの覆いを外す（ウィンドウを作ったスレッドで呼ぶ）。
+    pub fn remove_cover() {
+        if let Some((cover, main)) = COVER.take() {
+            // SAFETY: このスレッドが作ったウィンドウで、片付けるのは1回だけ。
+            unsafe {
+                let _ = DestroyWindow(cover);
+            }
+            set_flag(main, DWMWA_TRANSITIONS_FORCEDISABLED, false);
+        }
+    }
+
     /// ウィンドウをすぐに消す。終わるときは、画像のメモリや GPU の後片付けに時間がかかり、
     /// そのあとまでウィンドウが残るので、先に見えなくする。
     pub fn hide_window() {
+        remove_cover();
         if let Some(hwnd) = find_window() {
             // SAFETY: hwnd は今のスレッドのウィンドウ。
             unsafe {
@@ -451,6 +595,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             menu_bar_height: 20.0,
+            show_toolbar: false,
             status_bar_height: 30.0,
             ..Default::default()
         }
@@ -466,6 +611,19 @@ mod tests {
         // 高さ 650 に合わせる（幅は 975）。
         assert_eq!((l.params.dst_width, l.params.dst_height), (975, 650));
         assert_eq!(l.rect.min.y, 20.0);
+    }
+
+    #[test]
+    fn fullscreen_start_uses_the_whole_screen() {
+        let mut s = settings();
+        s.restore_window_state = true;
+        s.window_fullscreen = true;
+        let l = layout(&s, CLIENT, (6000, 4000)).unwrap();
+        assert_eq!(
+            l.area,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 700.0))
+        );
+        assert_eq!((l.params.dst_width, l.params.dst_height), (1000, 666));
     }
 
     #[test]
@@ -486,20 +644,15 @@ mod tests {
     }
 
     #[test]
-    fn coarse_picture_has_the_requested_size() {
-        let levels = loader::build_levels(RgbaImage::new(600, 400), true);
-        let picture = Picture {
-            path: "a".into(),
-            levels: levels.into_iter().map(Arc::new).collect(),
-            animated: false,
-        };
-        let client = Client {
-            width: 200,
-            height: 150,
-            ppp: 1.0,
-        };
-        let l = layout(&settings(), client, (600, 400)).unwrap();
-        let c = coarse(&picture, &l.params);
-        assert_eq!(c.dimensions(), (l.params.dst_width, l.params.dst_height));
+    fn composed_picture_is_cut_at_the_edges() {
+        let mut l = layout(&settings(), CLIENT, (100, 100)).unwrap();
+        l.rect = l.rect.translate(vec2(-500.0, -350.0));
+        let image = RgbaImage::from_fn(100, 100, |x, y| Rgba([x as u8, y as u8, 0, 255]));
+        let out = compose(CLIENT, Some((&l, &image)), l.area);
+        // 画像の (50, y) が左端に来る。上のバー（20）には重ならない。
+        let y = 25 - l.rect.min.y as i64;
+        assert_eq!(out[25 * 1000], u32::from_be_bytes([0, 50, y as u8, 0]));
+        assert_eq!(out[5 * 1000], gray(egui::Visuals::dark().panel_fill.r()));
+        assert_eq!(out[25 * 1000 + 50], gray(app::BACKGROUND.r()));
     }
 }

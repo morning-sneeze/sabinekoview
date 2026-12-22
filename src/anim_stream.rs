@@ -170,7 +170,14 @@ pub struct AnimStream {
     pending: Option<StreamFrame>,
     /// 最後に表示したフレームの再生位置。別の画像から戻ってきたとき、ここから数え直す。
     shown_offset: Duration,
+    /// 最初から読み直すときのための、元の中身と準備のしかた。
+    source: AnimSource,
+    ctx: egui::Context,
+    prepare: Prepare,
 }
+
+/// フレームを表示用の段に変える関数。
+type Prepare = Arc<dyn Fn(RgbaImage) -> Vec<ColorImage> + Send + Sync>;
 
 /// 読むスレッドと分け合う状態。
 struct Shared {
@@ -228,8 +235,33 @@ impl AnimStream {
     /// `prepare` はフレームを表示用の段に変える（回転・縮小の段の作成など）。
     pub fn start<F>(source: AnimSource, ctx: egui::Context, prepare: F) -> Self
     where
-        F: Fn(RgbaImage) -> Vec<ColorImage> + Send + 'static,
+        F: Fn(RgbaImage) -> Vec<ColorImage> + Send + Sync + 'static,
     {
+        Self::start_with(source, ctx, Arc::new(prepare), false)
+    }
+
+    /// 最初から読み直す（前のフレームへ戻るとき）。最初のフレームも渡す。
+    pub fn restart(&self) -> Self {
+        let s = Self::start_with(
+            self.source.clone(),
+            self.ctx.clone(),
+            self.prepare.clone(),
+            true,
+        );
+        s.set_keep_time(false);
+        // 全体のフレーム数は分かっていれば引き継ぐ（最後のフレームへ戻るときに使う）。
+        let total = self.shared.total.load(Ordering::Relaxed);
+        s.shared.total.store(total, Ordering::Relaxed);
+        s
+    }
+
+    fn start_with(
+        source: AnimSource,
+        ctx: egui::Context,
+        prepare: Prepare,
+        send_first: bool,
+    ) -> Self {
+        let (src, ctx2, prep) = (source.clone(), ctx.clone(), prepare.clone());
         let (tx, rx) = sync_channel::<StreamFrame>(READ_AHEAD);
         let shared = Arc::new(Shared {
             total: AtomicUsize::new(0),
@@ -336,7 +368,7 @@ impl AnimStream {
                             }
                         }
                         // 最初のフレームは表示済みなので、1周目は送らない。
-                        if late_now || (first_pass && index == 0) {
+                        if late_now || (first_pass && index == 0 && !send_first) {
                             continue;
                         }
                         if tx.send(f).is_err() {
@@ -364,6 +396,9 @@ impl AnimStream {
             shared,
             pending: None,
             shown_offset: Duration::ZERO,
+            source: src,
+            ctx: ctx2,
+            prepare: prep,
         }
     }
 
@@ -524,6 +559,18 @@ mod tests {
         // 1周目は2枚目から、2周目は最初から。
         assert_eq!(seen, [1, 2, 3, 4, 0, 1, 2, 3, 4]);
         assert_eq!(stream.total(), Some(5));
+
+        // 読み直すと、最初のフレームから渡す。
+        let mut again = stream.restart();
+        let mut seen = Vec::new();
+        while seen.len() < 6 {
+            match again.try_next() {
+                Ok(f) => seen.push(f.index),
+                Err(false) => std::thread::sleep(Duration::from_millis(1)),
+                Err(true) => panic!("止まってはいけない"),
+            }
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4, 0]);
     }
 
     fn solid(img: RgbaImage) -> Vec<ColorImage> {

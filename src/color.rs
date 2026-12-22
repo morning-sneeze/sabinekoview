@@ -6,9 +6,12 @@
 //!
 //! 変換は読み込みのときに行い、表示用の画素だけを変える（保存の機能が入ったら、元の画素を別に持つ）。
 
+use std::sync::Arc;
+
 use moxcms::{
     Chromaticity, CicpColorPrimaries, CicpProfile, ColorPrimaries, ColorProfile, DataColorSpace,
-    Layout, MatrixCoefficients, TransferCharacteristics, TransformOptions, XyY, curve_from_gamma,
+    Layout, MatrixCoefficients, TransferCharacteristics, Transform8BitExecutor, TransformOptions,
+    XyY, curve_from_gamma,
 };
 
 use image::RgbaImage;
@@ -157,35 +160,66 @@ fn is_srgb_like(p: &ColorProfile) -> bool {
         && close(p.blue_colorant, srgb.blue_colorant)
 }
 
+/// 色の変換を区切る大きさ（RGBA の画素の途中では切らない）。
+const BAND_BYTES: usize = 4 * 64 * 1024;
+
 fn options() -> TransformOptions {
     TransformOptions::default()
 }
 
-/// RGBA の画像を、元のプロファイルから sRGB に直す（アルファはそのまま）。
-/// 変換できないプロファイルなら、何もせず false を返す。
-pub fn rgba_to_srgb(img: &mut RgbaImage, src: &ColorProfile) -> bool {
-    let dst = ColorProfile::new_srgb();
-    let layout = match src.color_space {
-        DataColorSpace::Rgb => Layout::Rgba,
-        DataColorSpace::Gray => {
-            return gray_to_srgb(img, src, &dst);
-        }
-        _ => return false,
-    };
-    let Ok(t) = src.create_transform_8bit(layout, &dst, Layout::Rgba, options()) else {
-        return false;
-    };
-    let input = img.as_raw().clone();
-    t.transform(&input, img.as_mut()).is_ok()
+/// RGBA の画素を、元のプロファイルから sRGB に直す変換（アルファはそのまま）。
+pub struct ToSrgb {
+    transform: Arc<Transform8BitExecutor>,
+    gray: bool,
+    /// 変換前の画素の写し。
+    input: Vec<u8>,
 }
 
-/// グレイのプロファイル：明るさの値を使って変換し、RGB に広げる。
-fn gray_to_srgb(img: &mut RgbaImage, src: &ColorProfile, dst: &ColorProfile) -> bool {
-    let Ok(t) = src.create_transform_8bit(Layout::GrayAlpha, dst, Layout::Rgba, options()) else {
+impl ToSrgb {
+    /// 変換できないプロファイルなら None。
+    pub fn new(src: &ColorProfile) -> Option<Self> {
+        // グレイのプロファイルでは、明るさの値を使って変換し、RGB に広げる。
+        let (layout, gray) = match src.color_space {
+            DataColorSpace::Rgb => (Layout::Rgba, false),
+            DataColorSpace::Gray => (Layout::GrayAlpha, true),
+            _ => return None,
+        };
+        let dst = ColorProfile::new_srgb();
+        let transform = src
+            .create_transform_8bit(layout, &dst, Layout::Rgba, options())
+            .ok()?;
+        Some(Self {
+            transform,
+            gray,
+            input: Vec::new(),
+        })
+    }
+
+    /// 全体の写しを作ると大きい画像でメモリを多く使うので、少しずつ変換する。
+    pub fn apply(&mut self, rgba: &mut [u8]) {
+        for band in rgba.chunks_mut(BAND_BYTES) {
+            self.input.clear();
+            if self.gray {
+                let pixels = band.as_chunks::<4>().0.iter();
+                self.input.extend(pixels.flat_map(|p| [p[0], p[3]]));
+            } else {
+                self.input.extend_from_slice(band);
+            }
+            if self.transform.transform(&self.input, band).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// RGBA の画像を、元のプロファイルから sRGB に直す。
+/// 変換できないプロファイルなら、何もせず false を返す。
+pub fn rgba_to_srgb(img: &mut RgbaImage, src: &ColorProfile) -> bool {
+    let Some(mut t) = ToSrgb::new(src) else {
         return false;
     };
-    let ga: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[3]]).collect();
-    t.transform(&ga, img.as_mut()).is_ok()
+    t.apply(img);
+    true
 }
 
 /// CMYK（インクの量。0 = インクなし）を sRGB の RGBA に直す。

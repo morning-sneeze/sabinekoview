@@ -11,28 +11,33 @@ use egui::{
     ViewportCommand, pos2, vec2,
 };
 
+use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
-use crate::file_list::FileList;
+use crate::assoc;
+use crate::file_list::{FileList, IMAGE_EXTENSIONS};
 use crate::first_paint::FirstPaint;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
-use crate::settings::{self, LanguageSetting, Saver, Settings};
+use crate::scrollbar;
+use crate::settings::{self, Corner, LanguageSetting, Saver, Settings, ZoomStepMode};
+use crate::settings_dialog::SettingsDialog;
+use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
-/// 透明部分の市松模様の1マスの大きさ（論理ピクセル）。
-pub const CHECKER_CELL: f32 = 8.0;
 /// 注意の文字の色。
 const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
 const TOAST_SECONDS: f64 = 4.0;
 /// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
 const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
+/// 自動で出し入れするバーを出す、上・下の端からの距離（論理ピクセル）。
+const AUTO_BAR_ZONE: f32 = 24.0;
 /// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
 /// winit はOSの作業領域を教えてくれないので、決め打ちにする。
 const TASKBAR_ALLOWANCE: f32 = 48.0;
@@ -40,20 +45,50 @@ const TASKBAR_ALLOWANCE: f32 = 48.0;
 const CURSOR_HIDE_SECONDS: f32 = 1.5;
 /// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
+/// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
+const COVERED_FRAMES: u32 = 3;
 /// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
 const DIALOG_MARGIN: i8 = 12;
 const DIALOG_SPACING: f32 = 8.0;
 /// ダイアログのボタンの最小の幅（論理ピクセル）。
 const DIALOG_BUTTON_WIDTH: f32 = 72.0;
+/// 関連付けのダイアログの幅（論理ピクセル）。
+const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
-fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
 }
 /// 設定やウィンドウの状態が変わってから、保存するまでの時間（秒）。
 const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
+
+/// 関連付けのダイアログの中身。
+struct AssocDialog {
+    status: assoc::Status,
+    /// `IMAGE_EXTENSIONS` と同じ順で、登録する拡張子。
+    checks: Vec<bool>,
+    /// 最後の操作の結果。
+    message: Option<Result<String, String>>,
+}
+
+impl AssocDialog {
+    fn new() -> Self {
+        let status = assoc::status();
+        // まだ何も登録していなければ、すべて選んでおく。
+        let checks = if status.any() {
+            status.registered.clone()
+        } else {
+            vec![true; IMAGE_EXTENSIONS.len()]
+        };
+        Self {
+            status,
+            checks,
+            message: None,
+        }
+    }
+}
 
 /// メニューやキーから起こす操作。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,14 +124,27 @@ enum Action {
     LeaveFullscreen,
     ToggleMenuBar,
     ToggleStatusBar,
+    ToggleToolbar,
+    ToggleScrollBars,
+    ToggleToolbarCenter,
+    ToggleToolbarLarge,
+    ToggleAutoBars,
+    ToggleToolbarMinWidth,
     ToggleInterpolate,
     ToggleAnimate,
     ToggleInterpolateOut,
     ToggleLinearLight,
     SetMethod(MethodSlot, Method),
     ToggleAnimKeepTime,
+    /// アニメーションの一時停止・再開。
+    ToggleAnimPause,
+    /// 一時停止して、次のフレーム・前のフレームを出す。
+    AnimNextFrame,
+    AnimPrevFrame,
     SetLanguage(LanguageSetting),
     ShowAbout,
+    ShowSettings,
+    ShowAssoc,
     Exit,
 }
 
@@ -171,6 +219,9 @@ const SCALE_MARGIN: u32 = 512;
 const PREFETCH_RANGE: usize = 3;
 /// 先読みに使うメモリの目安（バイト）。大きい画像では、これに収まるよう先読みの枚数を減らす。
 const PREFETCH_BYTES: u64 = 768 * 1024 * 1024;
+/// ウィンドウの大きさや倍率が変わってから、先読みを読み直すまでの時間（秒）。
+/// 枠をドラッグしている間に何度も読み直さないよう、落ち着くのを待つ。
+const PREFETCH_SETTLE_SECONDS: f64 = 0.2;
 /// 続けて送ったとき、途中の画像とみなす範囲（枚数）。
 const ON_THE_WAY_RANGE: usize = 50;
 
@@ -303,10 +354,10 @@ impl Startup {
         first_paint: Option<FirstPaint>,
     ) -> Self {
         let dir = settings_dir.map(Path::to_path_buf);
-        let user_font = settings.font_file.clone();
+        let user_font = settings.user_font();
         let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
-            fonts: std::thread::spawn(move || fonts::quick_font_definitions(user_font.as_deref())),
+            fonts: std::thread::spawn(move || fonts::quick_font_definitions(&user_font)),
             preload: initial_path.filter(|p| p.is_file()).and_then(|p| {
                 Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
             }),
@@ -339,6 +390,19 @@ pub struct SabiApp {
     /// アニメーションの表示中のフレームと、次のフレームに進む時刻（egui の時計で秒）。
     anim_frame: usize,
     anim_next: f64,
+    /// 自動で出し入れするツールバーとステータスバーを前のフレームで出した場所（カーソルが
+    /// その上にある間は出したままにする）。
+    auto_bar_rects: [Option<Rect>; 2],
+    /// 一時停止中。
+    anim_paused: bool,
+    /// 一時停止中に「次のフレーム」を頼まれ、まだ読めていない。
+    anim_step_pending: bool,
+    /// 前のフレームへ戻るために最初から読み直していて、このフレームまで進める。
+    anim_seek: Option<usize>,
+    /// 覚えていたフレームを出したあとで、読むスレッドの時刻を合わせ直す。
+    anim_resync: bool,
+    /// 表示したフレームの覚え（前へ戻るため）。
+    anim_history: History,
 
     /// 拡大縮小エンジン。
     scaler: Scaler,
@@ -346,11 +410,17 @@ pub struct SabiApp {
     scale_requested: Option<ScaleKey>,
     /// 先読みした画像の縮小を、今の表示領域に合わせて作り直している最中のもの。
     rescale_requested: Option<ScaleKey>,
+    /// 元の画素を手放した画像を表示したので、読み直しを頼んだファイル。
+    source_requested: Option<PathBuf>,
+    /// 表示領域や倍率の目印（決まった大きさの画像の縮小の条件）と、それが変わった時刻。
+    prescale_mark: (Option<Params>, f64),
 
     list: FileList,
     image: Option<LoadedImage>,
     view: ViewState,
     checker: TextureHandle,
+    /// 市松模様のテクスチャを作ったときの2つの色（設定が変わったら作り直す）。
+    checker_colors: ([u8; 3], [u8; 3]),
 
     /// 画面に出しておく知らせ（読み込みの失敗、設定の警告など）。
     error: Option<String>,
@@ -368,7 +438,10 @@ pub struct SabiApp {
     fullscreen_settle_until: f64,
     /// 前回全画面で終わったので、最初のフレームで全画面にする。
     fullscreen_on_start: bool,
+    /// 全画面で始めるときの覆い（first_paint.rs）を外すまでに、全画面で描いた回数。外したら None。
+    covered_frames: Option<u32>,
     about_open: bool,
+    settings_dialog: Option<SettingsDialog>,
     title: String,
     wheel_accum: f32,
     image_area: Rect,
@@ -384,6 +457,8 @@ pub struct SabiApp {
     zoom_dialog: Option<f32>,
     /// ズームのダイアログを開いたばかり（入力欄に入力を向ける）。
     zoom_dialog_opened: bool,
+    /// 関連付けのダイアログ（開いていれば中身）。
+    assoc_dialog: Option<AssocDialog>,
 }
 
 impl SabiApp {
@@ -403,7 +478,7 @@ impl SabiApp {
         let (defs, report) = startup
             .fonts
             .join()
-            .unwrap_or_else(|_| fonts::build_font_definitions(settings.font_file.as_deref()));
+            .unwrap_or_else(|_| fonts::build_font_definitions(&settings.user_font()));
         ctx.set_fonts(defs);
 
         let os_locale = sys_locale::get_locale();
@@ -415,25 +490,12 @@ impl SabiApp {
             warnings.push(e);
         }
 
-        let checker = ctx.load_texture(
-            "checker",
-            ColorImage::from_rgba_unmultiplied(
-                [2, 2],
-                &[
-                    0x66, 0x66, 0x66, 0xff, 0x99, 0x99, 0x99, 0xff, //
-                    0x99, 0x99, 0x99, 0xff, 0x66, 0x66, 0x66, 0xff,
-                ],
-            ),
-            TextureOptions {
-                wrap_mode: egui::TextureWrapMode::Repeat,
-                ..TextureOptions::NEAREST
-            },
-        );
+        let checker = make_checker(ctx, settings.checker_color1, settings.checker_color2);
+        let checker_colors = (settings.checker_color1, settings.checker_color2);
 
         // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
-        let settings_fullscreen_on_start =
-            settings.restore_window_state && settings.window_fullscreen;
+        let settings_fullscreen_on_start = settings.starts_fullscreen();
         let mut app = Self {
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
@@ -448,14 +510,23 @@ impl SabiApp {
             direction: 1,
             anim_frame: 0,
             anim_next: 0.0,
+            auto_bar_rects: [None, None],
+            anim_paused: false,
+            anim_step_pending: false,
+            anim_seek: None,
+            anim_resync: false,
+            anim_history: History::new(HISTORY_BYTES),
             scaler: Scaler::new(ctx.clone()),
             scaled: None,
             scale_requested: None,
             rescale_requested: None,
+            source_requested: None,
+            prescale_mark: (None, 0.0),
             list: FileList::default(),
             image: None,
             view: ViewState::default(),
             checker,
+            checker_colors,
             error: None,
             warnings,
             font_families: report.used_families,
@@ -464,7 +535,9 @@ impl SabiApp {
             fullscreen: false,
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
+            covered_frames: (cfg!(windows) && settings_fullscreen_on_start).then_some(0),
             about_open: false,
+            settings_dialog: None,
             title: String::new(),
             wheel_accum: 0.0,
             image_area: Rect::NOTHING,
@@ -474,6 +547,7 @@ impl SabiApp {
             first_paint: startup.first_paint,
             zoom_dialog: None,
             zoom_dialog_opened: false,
+            assoc_dialog: None,
         };
         // 設定の警告は翻訳が決まってから文章にする。
         app.translate_startup_warnings();
@@ -490,6 +564,11 @@ impl SabiApp {
                 Ok((defs, report)) => {
                     ctx.set_fonts(defs);
                     self.font_families = report.used_families;
+                    if let Some(e) = report.user_font_error
+                        && !self.warnings.contains(&e)
+                    {
+                        self.warnings.push(e);
+                    }
                     self.all_fonts = None;
                 }
                 Err(TryRecvError::Disconnected) => self.all_fonts = None,
@@ -498,14 +577,27 @@ impl SabiApp {
         } else if !self.all_fonts_started && !self.is_waiting() && self.initial_path.is_none() {
             self.all_fonts_started = true;
             let (tx, rx) = channel();
-            let user_font = self.settings.font_file.clone();
+            let user_font = self.settings.user_font();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(fonts::build_font_definitions(user_font.as_deref()));
+                let _ = tx.send(fonts::build_font_definitions(&user_font));
                 ctx.request_repaint();
             });
             self.all_fonts = Some(rx);
         }
+    }
+
+    /// フォントの指定が変わったら、読み直して差し替える。
+    fn reload_fonts(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        let user_font = self.settings.user_font();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(fonts::build_font_definitions(&user_font));
+            repaint.request_repaint();
+        });
+        self.all_fonts_started = true;
+        self.all_fonts = Some(rx);
     }
 
     fn translate_startup_warnings(&mut self) {
@@ -555,7 +647,11 @@ impl SabiApp {
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
-        if let Some(img) = self.cache.remove(&path) {
+        let cached = self.cache.remove(&path).filter(|img| {
+            // 表示領域が変わって縮小が合わなくなり、元の画素も無いものは、粗く見えるので使わずに読む。
+            img.source.is_some() || is_prescaled_for(img, &self.prescale_fn(ctx))
+        });
+        if let Some(img) = cached {
             self.pending_path = None;
             self.show_image(ctx, img);
             return;
@@ -563,7 +659,9 @@ impl SabiApp {
         let req = Request {
             path,
             options: self.load_options(ctx),
-            prescale: None,
+            // 粗い画像から替わる様子を見せないよう、画面用の縮小まで済ませてから出す。
+            prescale: Some(self.prescale_fn(ctx)),
+            keep_source: true,
         };
         if let Some(result) = self.loader.take_preloaded(ctx, &req) {
             // 起動してすぐ読み始めた画像は、最初の描画に間に合わせる。
@@ -614,6 +712,12 @@ impl SabiApp {
         });
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
+        // 一時停止と、表示したフレームの覚えは画像ごと。
+        self.anim_paused = false;
+        self.anim_step_pending = false;
+        self.anim_seek = None;
+        self.anim_resync = false;
+        self.anim_history.clear();
         if let Some(stream) = &img.stream {
             // 最初のフレーム（戻ってきたときは、最後に出したフレーム）を出した今から数える。
             stream.resume(Instant::now());
@@ -633,6 +737,8 @@ impl SabiApp {
         // 読み込みのときに画面用の縮小まで済んでいれば、それを使う。
         self.scaled = prescaled;
         self.scale_requested = None;
+        self.source_requested = None;
+        self.loader.cancel_source();
         if reloaded {
             // 設定を変えて読み直しただけなら、倍率と位置はそのまま。
         } else if self.settings.zoom_lock {
@@ -670,6 +776,7 @@ impl SabiApp {
         }
         let options = self.load_options(ctx);
         let prescale = self.prescale_fn(ctx);
+        let keep_source = self.keeps_sources();
         let shown = self.image.as_ref().map(|img| &img.path);
         let reqs = neighbors
             .into_iter()
@@ -678,6 +785,7 @@ impl SabiApp {
                 path,
                 options,
                 prescale: Some(prescale.clone()),
+                keep_source,
             })
             .collect();
         self.loader.prefetch(reqs);
@@ -740,12 +848,77 @@ impl SabiApp {
                 && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key))
     }
 
+    /// 先読みした画像の、元の画素も残すか。画像に合わせてウィンドウの大きさを変えるモードでは、
+    /// 送るたびに表示領域が変わって縮小を作り直すので、残しておく。
+    fn keeps_sources(&self) -> bool {
+        self.settings.display_mode.resizes_window() && !self.fullscreen
+    }
+
+    /// 元の画素を手放した画像を表示したら、拡大などに備えて裏で読み直す。
+    fn load_source(&mut self, ctx: &egui::Context) {
+        let options = self.load_options(ctx);
+        while let Some(resp) = self.loader.try_recv_source() {
+            let Some(img) = &mut self.image else { continue };
+            // 読めなければ、縮めた段のまま表示する（頼み直さない）。
+            if let Ok(source) = resp.result
+                && resp.options.same_result(&options)
+                && img.path == resp.path
+                && source.dimensions() == (img.width, img.height)
+            {
+                img.source = Some(source);
+                ctx.request_repaint();
+            }
+        }
+        if let Some(img) = &self.image
+            && img.source.is_none()
+            && self.pending_path.is_none()
+            && self.source_requested.as_ref() != Some(&img.path)
+        {
+            self.source_requested = Some(img.path.clone());
+            self.loader.request_source(img.path.clone(), options, false);
+        }
+    }
+
     /// ウィンドウの大きさや設定が変わったら、先読みした画像の縮小も、手が空いたときに作り直す。
     fn refresh_prescaled(&mut self, ctx: &egui::Context) {
         if self.is_waiting() || self.rescale_requested.is_some() || self.cache.is_empty() {
             return;
         }
         let prescale = self.prescale_fn(ctx);
+        // 縮小が今の表示に合っていれば、大きい元の画素は手放す（前に表示した画像など）。
+        if !self.keeps_sources() {
+            let unneeded: Vec<_> = self
+                .cache
+                .values_mut()
+                .filter(|img| {
+                    img.source.is_some()
+                        && img.stream.is_none()
+                        && img.is_large()
+                        && is_prescaled_for(img, &prescale)
+                })
+                .filter_map(|img| img.source.take())
+                .collect();
+            if !unneeded.is_empty() {
+                std::thread::spawn(move || drop(unneeded));
+            }
+        }
+        // 縮小が合わなくなり、元の画素も無いものは、変化が落ち着いてから読み直す。
+        let now = ctx.input(|i| i.time);
+        let mark = prescale(6000, 4000);
+        if self.prescale_mark.0 != mark {
+            self.prescale_mark = (mark, now);
+        }
+        let is_stale =
+            |img: &LoadedImage| img.source.is_none() && !is_prescaled_for(img, &prescale);
+        if self.cache.values().any(is_stale) {
+            let wait = self.prescale_mark.1 + PREFETCH_SETTLE_SECONDS - now;
+            if wait > 0.0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(wait));
+            } else {
+                self.cache.retain(|_, img| !is_stale(img));
+                self.prefetch_neighbors(ctx);
+            }
+        }
         let job = self.cache.iter().find_map(|(path, img)| {
             if img.stream.is_some() {
                 return None;
@@ -780,9 +953,6 @@ impl SabiApp {
         if img.stream.is_some() {
             return false;
         }
-        let Some(source) = img.source.clone() else {
-            return false;
-        };
         let rules = self.scale_rules(ctx);
         let ppp = rules.ppp;
         let manual = self.view.manual_zoom.is_some();
@@ -824,6 +994,11 @@ impl SabiApp {
             }
         }
 
+        let Some(source) = img.source.clone() else {
+            // 元の画素を裏で読み直している。今すぐ要るので急がせる。
+            self.loader.hurry_source();
+            return false;
+        };
         let key = ScaleKey {
             path: img.path.clone(),
             params,
@@ -894,6 +1069,69 @@ impl SabiApp {
         let Some(stream) = &mut img.stream else {
             return;
         };
+        // 前のフレームへ戻るため、最初から読み直している：目当てのフレームまで読み進める。
+        if let Some(target) = self.anim_seek {
+            loop {
+                match stream.try_next() {
+                    Ok(f) => {
+                        let found = f.index == target;
+                        let shown = ShownFrame {
+                            index: f.index,
+                            images: f.images,
+                            delay: f.delay,
+                        };
+                        self.anim_history.push(shown.clone());
+                        if found {
+                            self.anim_seek = None;
+                            Self::put_frame(img, &mut self.anim_frame, shown);
+                            return;
+                        }
+                    }
+                    Err(false) => return,
+                    Err(true) => {
+                        self.anim_seek = None;
+                        return;
+                    }
+                }
+            }
+        }
+        if self.anim_paused {
+            // 一時停止中は、頼まれたときだけ1枚進める。
+            if self.anim_step_pending
+                && let Ok(f) = stream.try_next()
+            {
+                self.anim_step_pending = false;
+                let shown = ShownFrame {
+                    index: f.index,
+                    images: f.images,
+                    delay: f.delay,
+                };
+                self.anim_history.push(shown.clone());
+                Self::put_frame(img, &mut self.anim_frame, shown);
+            }
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        // 前へ戻ったあとの再生は、覚えているフレームから続ける。
+        if self.anim_history.has_ahead() {
+            if now - self.anim_next > 1.0 {
+                self.anim_next = now;
+            }
+            if now < self.anim_next {
+                ctx.request_repaint_after(Duration::from_secs_f64(self.anim_next - now));
+                return;
+            }
+            if let Some(f) = self.anim_history.forward().cloned() {
+                self.anim_next += f.delay.as_secs_f64();
+                ctx.request_repaint_after(f.delay);
+                self.anim_resync = true;
+                Self::put_frame(img, &mut self.anim_frame, f);
+            }
+            return;
+        }
+        if std::mem::take(&mut self.anim_resync) {
+            stream.resume(Instant::now());
+        }
         stream.set_keep_time(keep_time);
         let frame = if keep_time {
             // 時間を優先：出す時刻を過ぎたフレームは飛ばし、今出すべき1枚だけを出す。
@@ -911,7 +1149,6 @@ impl SabiApp {
             }
         } else {
             // 全フレームを表示：読むのが間に合わないときは、そのフレームを待ってから進める。
-            let now = ctx.input(|i| i.time);
             // 大きく遅れたら（ウィンドウが隠れていたなど）今から数え直す。
             if now - self.anim_next > 1.0 {
                 self.anim_next = now;
@@ -939,20 +1176,65 @@ impl SabiApp {
                 }
             }
         };
+        let shown = ShownFrame {
+            index: frame.index,
+            images: frame.images,
+            delay: frame.delay,
+        };
+        self.anim_history.push(shown.clone());
+        Self::put_frame(img, &mut self.anim_frame, shown);
+        if keep_time {
+            // 全フレームを表示に切り替えたときは、ここから数える。
+            self.anim_next = ctx.input(|i| i.time) + img.frames[0].delay.as_secs_f64();
+            if let Some(t) = img.stream.as_ref().and_then(|s| s.pending_due()) {
+                ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
+            }
+        }
+    }
+
+    /// フレームをテクスチャに入れて表示する。
+    fn put_frame(img: &mut LoadedImage, anim_frame: &mut usize, frame: ShownFrame) {
         let textures = &mut img.frames[0].textures;
         for (tex, image) in textures.iter_mut().zip(frame.images) {
             tex.set(image, img.texture_options);
         }
         img.frames[0].delay = frame.delay;
         img.shown_frame = frame.index;
-        self.anim_frame = frame.index;
-        if keep_time {
-            // 全フレームを表示に切り替えたときは、ここから数える。
-            self.anim_next = ctx.input(|i| i.time) + frame.delay.as_secs_f64();
-            if let Some(t) = img.stream.as_ref().and_then(|s| s.pending_due()) {
-                ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
-            }
+        *anim_frame = frame.index;
+    }
+
+    /// 一時停止して、1枚進める・戻す。
+    fn step_animation(&mut self, ctx: &egui::Context, forward: bool) {
+        let Some(img) = &mut self.image else { return };
+        let Some(stream) = &img.stream else { return };
+        if !img.is_animated() {
+            return;
         }
+        self.anim_paused = true;
+        if self.anim_seek.is_some() {
+            return; // 読み直している途中。
+        }
+        if forward {
+            if let Some(f) = self.anim_history.forward().cloned() {
+                Self::put_frame(img, &mut self.anim_frame, f);
+            } else {
+                self.anim_step_pending = true;
+            }
+        } else if let Some(f) = self.anim_history.back().cloned() {
+            Self::put_frame(img, &mut self.anim_frame, f);
+        } else {
+            // 覚えていないところまで戻る：最初から読み直して、そのフレームまで進める（重い）。
+            let target = match (self.anim_frame, img.frame_count()) {
+                (0, Some(n)) => n - 1,
+                (0, None) => return,
+                (i, _) => i - 1,
+            };
+            img.stream = Some(stream.restart());
+            self.anim_history.clear();
+            self.anim_step_pending = false;
+            self.anim_seek = Some(target);
+        }
+        ctx.request_repaint();
     }
 
     /// 倍率と置き方を決める条件。
@@ -989,7 +1271,11 @@ impl SabiApp {
             let frame = outer.map(|o| o.size() - inner.size()).unwrap_or(Vec2::ZERO);
             want = want.min(m - frame - vec2(0.0, TASKBAR_ALLOWANCE));
         }
-        let want = want.max(MIN_AUTO_WINDOW);
+        let mut min = MIN_AUTO_WINDOW;
+        if self.settings.toolbar_min_width && self.settings.show_toolbar {
+            min.x = min.x.max(self.toolbar_width(ctx));
+        }
+        let want = want.max(min);
         if (want - inner.size()).length() > 1.0 {
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
             // 大きくしたウィンドウが画面からはみ出すなら、内側へ動かす。
@@ -1063,7 +1349,14 @@ impl SabiApp {
             }
             Action::ZoomIn | Action::ZoomOut => {
                 if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
-                    let new = view::zoom_step(scale, action == Action::ZoomIn);
+                    let up = action == Action::ZoomIn;
+                    let st = &self.settings;
+                    let new = match st.zoom_step_mode {
+                        ZoomStepMode::Table => view::zoom_step(scale, up),
+                        ZoomStepMode::Fixed => {
+                            view::zoom_step_fixed(scale, up, st.zoom_step_below, st.zoom_step_above)
+                        }
+                    };
                     let fit = self.fit();
                     self.view
                         .zoom_to(new, Vec2::ZERO, size, self.image_area, &fit);
@@ -1150,7 +1443,11 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.zoom_dialog.is_some() {
+                if self.settings_dialog.is_some() {
+                    self.settings_dialog = None;
+                } else if self.assoc_dialog.is_some() {
+                    self.assoc_dialog = None;
+                } else if self.zoom_dialog.is_some() {
                     self.zoom_dialog = None;
                 } else if self.fullscreen {
                     self.set_fullscreen(ctx, false);
@@ -1212,6 +1509,33 @@ impl SabiApp {
                 self.settings.linear_light_display = !self.settings.linear_light_display
             }
             Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
+            Action::ToggleToolbar => self.settings.show_toolbar = !self.settings.show_toolbar,
+            Action::ToggleScrollBars => {
+                self.settings.show_scroll_bars = !self.settings.show_scroll_bars
+            }
+            Action::ToggleToolbarCenter => {
+                self.settings.toolbar_center = !self.settings.toolbar_center
+            }
+            Action::ToggleToolbarLarge => {
+                self.settings.toolbar_large = !self.settings.toolbar_large
+            }
+            Action::ToggleAutoBars => self.settings.auto_bars = !self.settings.auto_bars,
+            Action::ToggleToolbarMinWidth => {
+                self.settings.toolbar_min_width = !self.settings.toolbar_min_width
+            }
+            Action::ToggleAnimPause => {
+                if self.image.as_ref().is_some_and(|i| i.is_animated()) {
+                    self.anim_paused = !self.anim_paused;
+                    self.anim_step_pending = false;
+                    if !self.anim_paused {
+                        // 止めていた間の分は進めず、今から数え直す。
+                        self.anim_next = ctx.input(|i| i.time);
+                        self.anim_resync = true;
+                    }
+                }
+            }
+            Action::AnimNextFrame => self.step_animation(ctx, true),
+            Action::AnimPrevFrame => self.step_animation(ctx, false),
             Action::ToggleAnimKeepTime => {
                 self.settings.anim_keep_time = !self.settings.anim_keep_time
             }
@@ -1224,6 +1548,12 @@ impl SabiApp {
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
             Action::ShowAbout => self.about_open = true,
+            Action::ShowSettings => {
+                if self.settings_dialog.is_none() {
+                    self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
+                }
+            }
+            Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -1266,13 +1596,19 @@ impl SabiApp {
             (none, Key::Minus, Action::ZoomOut),
             (shift, Key::Z, Action::ShowZoomDialog),
             (shift, Key::L, Action::ToggleZoomLock),
+            (none, Key::Slash, Action::ToggleAnimPause),
+            (none, Key::Period, Action::AnimNextFrame),
+            (none, Key::Comma, Action::AnimPrevFrame),
             (none, Key::G, Action::OriginalSize),
             (none, Key::F, Action::FitToWindow),
             (none, Key::Enter, Action::ToggleFullscreen),
             (none, Key::M, Action::WindowMinimize),
+            (none, Key::P, Action::ShowSettings),
             (ctrl_shift, Key::C, Action::ToggleCaption),
             (ctrl_shift, Key::M, Action::ToggleMenuBar),
             (ctrl_shift, Key::S, Action::ToggleStatusBar),
+            (ctrl_shift, Key::T, Action::ToggleToolbar),
+            (ctrl_shift, Key::L, Action::ToggleScrollBars),
             // ファイル
             (none, Key::Escape, Action::Exit),
         ];
@@ -1284,7 +1620,9 @@ impl SabiApp {
         });
         let mut actions = Vec::new();
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
-        let typing = self.zoom_dialog.is_some();
+        let typing = self.zoom_dialog.is_some()
+            || self.assoc_dialog.is_some()
+            || self.settings_dialog.is_some();
         ctx.input_mut(|i| {
             for (m, k, a) in &bindings {
                 if typing {
@@ -1420,22 +1758,56 @@ impl SabiApp {
                         actions.push(Action::ToggleLinearLight);
                     }
                 });
-                if ui
-                    .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
-                    .clicked()
-                {
-                    actions.push(Action::ToggleAnimate);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.anim_keep_time.clone(),
-                        t("menu-view-anim-keep-time"),
-                    )
-                    .on_hover_text(t("menu-view-anim-keep-time-tip"))
-                    .clicked()
-                {
-                    actions.push(Action::ToggleAnimKeepTime);
-                }
+                ui.menu_button(t("menu-view-animation"), |ui| {
+                    let anim = self.image.as_ref().is_some_and(|i| i.is_animated());
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Checkbox::new(
+                                &mut self.anim_paused.clone(),
+                                t("menu-anim-pause"),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimPause);
+                    }
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Button::new(t("menu-anim-next-frame")).shortcut_text("."),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::AnimNextFrame);
+                    }
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Button::new(t("menu-anim-prev-frame")).shortcut_text(","),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::AnimPrevFrame);
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimate);
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.anim_keep_time.clone(),
+                            t("menu-view-anim-keep-time"),
+                        )
+                        .on_hover_text(t("menu-view-anim-keep-time-tip"))
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimKeepTime);
+                    }
+                });
                 if ui
                     .checkbox(
                         &mut self.settings.show_menu_bar.clone(),
@@ -1454,6 +1826,49 @@ impl SabiApp {
                 {
                     actions.push(Action::ToggleStatusBar);
                 }
+                if ui
+                    .checkbox(
+                        &mut self.settings.show_toolbar.clone(),
+                        t("menu-view-toolbar"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleToolbar);
+                }
+                if ui
+                    .checkbox(
+                        &mut self.settings.show_scroll_bars.clone(),
+                        t("menu-view-scroll-bars"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleScrollBars);
+                }
+                ui.menu_button(t("menu-view-toolbar-options"), |ui| {
+                    let s = &self.settings;
+                    for (value, key, action) in [
+                        (
+                            s.toolbar_center,
+                            "menu-toolbar-center",
+                            Action::ToggleToolbarCenter,
+                        ),
+                        (
+                            s.toolbar_large,
+                            "menu-toolbar-large",
+                            Action::ToggleToolbarLarge,
+                        ),
+                        (s.auto_bars, "menu-toolbar-auto", Action::ToggleAutoBars),
+                        (
+                            s.toolbar_min_width,
+                            "menu-toolbar-min-width",
+                            Action::ToggleToolbarMinWidth,
+                        ),
+                    ] {
+                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
                 ui.menu_button(t("menu-window"), |ui| {
                     for (key, action) in [
                         ("menu-window-restore", Action::WindowRestore),
@@ -1546,11 +1961,150 @@ impl SabiApp {
                         }
                     }
                 });
+                if ui
+                    .add(egui::Button::new(t("menu-other-settings")).shortcut_text("P"))
+                    .clicked()
+                {
+                    actions.push(Action::ShowSettings);
+                }
+                if assoc::SUPPORTED && ui.button(t("menu-other-assoc")).clicked() {
+                    actions.push(Action::ShowAssoc);
+                }
                 if ui.button(t("menu-other-about")).clicked() {
                     actions.push(Action::ShowAbout);
                 }
             });
         });
+    }
+
+    /// ツールバーの並び。
+    fn toolbar_items(&self) -> Vec<Item<Action>> {
+        use Item::{Button, Separator};
+        let mut items = vec![
+            Button(Icon::First, Action::First),
+            Button(Icon::Prev, Action::Prev),
+            Button(Icon::Next, Action::Next),
+            Button(Icon::Last, Action::Last),
+            Separator,
+            Button(Icon::ZoomIn, Action::ZoomIn),
+            Button(Icon::ZoomOut, Action::ZoomOut),
+            Button(Icon::OriginalSize, Action::OriginalSize),
+            Button(Icon::FitToWindow, Action::FitToWindow),
+            Button(Icon::ZoomLock, Action::ToggleZoomLock),
+            Separator,
+            Button(Icon::Fullscreen, Action::ToggleFullscreen),
+        ];
+        if self.image.as_ref().is_some_and(|i| i.is_animated()) {
+            items.push(Separator);
+            let icon = if self.anim_paused {
+                Icon::Play
+            } else {
+                Icon::Pause
+            };
+            items.push(Button(icon, Action::ToggleAnimPause));
+            items.push(Button(Icon::Next, Action::AnimNextFrame));
+        }
+        items
+    }
+
+    /// ツールバーの幅（ウィンドウを画像に合わせるときに、これより狭くしない）。
+    fn toolbar_width(&self, ctx: &egui::Context) -> f32 {
+        let spacing = ctx.global_style().spacing.item_spacing.x;
+        let margin = ctx.global_style().spacing.window_margin.sum().x;
+        toolbar::width(&self.toolbar_items(), self.settings.toolbar_large, spacing) + margin
+    }
+
+    fn toolbar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let t = |k: &str| self.i18n.tr(k);
+        let large = self.settings.toolbar_large;
+        let items = self.toolbar_items();
+        let has_image = self.image.is_some();
+        ui.horizontal(|ui| {
+            if self.settings.toolbar_center {
+                let w = toolbar::width(&items, large, ui.spacing().item_spacing.x);
+                ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+            }
+            for item in items {
+                match item {
+                    Item::Separator => toolbar::separator(ui, large),
+                    Item::Button(icon, action) => {
+                        let (tip, key, on) = match action {
+                            Action::First => ("menu-list-first", "Ctrl+Home", false),
+                            Action::Prev => ("menu-list-prev", "BackSpace", false),
+                            Action::Next => ("menu-list-next", "Space", false),
+                            Action::Last => ("menu-list-last", "Ctrl+End", false),
+                            Action::ZoomIn => ("menu-view-zoom-in", "+", false),
+                            Action::ZoomOut => ("menu-view-zoom-out", "-", false),
+                            Action::OriginalSize => ("menu-view-original-size", "G", false),
+                            Action::FitToWindow => ("menu-view-fit-to-window", "F", false),
+                            Action::ToggleZoomLock => {
+                                ("menu-view-zoom-lock", "Shift+L", self.settings.zoom_lock)
+                            }
+                            Action::ToggleFullscreen => {
+                                ("menu-view-fullscreen", "Enter", self.fullscreen)
+                            }
+                            Action::ToggleAnimPause => ("menu-anim-pause", "/", self.anim_paused),
+                            Action::AnimNextFrame => ("menu-anim-next-frame", ".", false),
+                            _ => ("", "", false),
+                        };
+                        let enabled = has_image || matches!(action, Action::ToggleFullscreen);
+                        let r = toolbar::button(ui, icon, large, on, enabled)
+                            .on_hover_text(format!("{}  ({key})", t(tip)));
+                        if r.clicked() {
+                            actions.push(action);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// 全画面のときと「自動で出し入れ」のとき：カーソルを上・下の端に寄せたら、
+    /// ツールバーとステータスバーを画像に重ねて出す。Ctrl か Shift を押している間は出さない。
+    fn auto_bars(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let area = self.image_area;
+        let (pointer, held) = ctx.input(|i| {
+            (
+                i.pointer.hover_pos(),
+                i.modifiers.ctrl || i.modifiers.shift || i.modifiers.command,
+            )
+        });
+        let Some(p) = pointer.filter(|_| !held && area.is_positive()) else {
+            self.auto_bar_rects = [None, None];
+            return;
+        };
+        let zone = AUTO_BAR_ZONE;
+        let near_top =
+            p.y <= area.top() + zone || self.auto_bar_rects[0].is_some_and(|r| r.contains(p));
+        let near_bottom =
+            p.y >= area.bottom() - zone || self.auto_bar_rects[1].is_some_and(|r| r.contains(p));
+        let frame = egui::Frame::side_top_panel(&ctx.global_style());
+        self.auto_bar_rects = [None, None];
+        if near_top && self.settings.show_toolbar {
+            let r = egui::Area::new(egui::Id::unique("toolbar_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(area.min)
+                .show(ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(area.width() - frame.total_margin().sum().x);
+                        self.toolbar(ui, actions);
+                    });
+                });
+            self.auto_bar_rects[0] = Some(r.response.rect);
+        }
+        if near_bottom && self.settings.show_status_bar {
+            let h = self.settings.status_bar_height;
+            let r = egui::Area::new(egui::Id::unique("status_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos2(area.left(), area.bottom() - h))
+                .show(ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(area.width() - frame.total_margin().sum().x);
+                        self.status_bar(ui);
+                    });
+                });
+            self.auto_bar_rects[1] = Some(r.response.rect);
+        }
     }
 
     fn status_bar(&self, ui: &mut egui::Ui) {
@@ -1583,6 +2137,9 @@ impl SabiApp {
                         ],
                     ))
                     .on_hover_text(self.anim_stats_text());
+                    if self.anim_paused {
+                        ui.label(self.i18n.tr("status-anim-paused"));
+                    }
                     ui.separator();
                 }
                 if let Some(i) = self.list.index {
@@ -1722,14 +2279,26 @@ impl SabiApp {
         let rect = snap_rect(rect, ui.ctx().pixels_per_point());
         let scale = self.view.scale(size, area.size(), &fit) * ui.ctx().pixels_per_point();
 
-        // 透明部分のための市松模様。
-        let cells = rect.size() / (CHECKER_CELL * 2.0);
-        painter.image(
-            self.checker.id(),
-            rect,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(cells.x, cells.y)),
-            Color32::WHITE,
-        );
+        // 透明部分の背景：市松模様か、一色（シート No.22・No.34）。
+        let st = &self.settings;
+        let colors = (st.checker_color1, st.checker_color2);
+        if colors != self.checker_colors {
+            self.checker = make_checker(ui.ctx(), colors.0, colors.1);
+            self.checker_colors = colors;
+        }
+        if self.settings.checker_tile {
+            let cell = self.settings.checker_size.clamp(1.0, 256.0);
+            let cells = rect.size() / (cell * 2.0);
+            painter.image(
+                self.checker.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(cells.x, cells.y)),
+                Color32::WHITE,
+            );
+        } else {
+            let [r, g, b] = self.settings.checker_color1;
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
+        }
 
         let drawn = self.draw_scaled(ui.ctx(), &painter, rect, area);
         if let (false, Some(img)) = (drawn, &self.image) {
@@ -1743,6 +2312,14 @@ impl SabiApp {
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
+        }
+
+        // スクロールバー（全画面のときは出さない）。動かした分だけ画像を逆へずらす。
+        if self.settings.show_scroll_bars && !self.fullscreen {
+            let moved = scrollbar::show(ui, area, rect);
+            if moved != Vec2::ZERO {
+                self.view.pan -= moved;
+            }
         }
 
         self.draw_filename(&painter, area);
@@ -1830,11 +2407,26 @@ impl SabiApp {
             Some(i) => format!("{name}  ({}/{})", i + 1, self.list.len()),
             None => name.into_owned(),
         };
-        let color = Color32::from_gray(230);
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), color);
+        let [r, g, b] = s.filename_color;
+        let color = Color32::from_rgb(r, g, b);
+        let size = s.filename_size.clamp(6.0, 96.0);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(size), color);
         let pad = vec2(8.0, 4.0);
-        let bg = Rect::from_min_size(area.min + vec2(8.0, 8.0), galley.size() + pad * 2.0);
-        painter.rect_filled(bg, 4.0, Color32::from_black_alpha(160));
+        let margin = 8.0;
+        let box_size = galley.size() + pad * 2.0;
+        let x = match s.filename_corner {
+            Corner::TopLeft | Corner::BottomLeft => area.left() + margin,
+            Corner::TopRight | Corner::BottomRight => area.right() - margin - box_size.x,
+        };
+        let y = match s.filename_corner {
+            Corner::TopLeft | Corner::TopRight => area.top() + margin,
+            Corner::BottomLeft | Corner::BottomRight => area.bottom() - margin - box_size.y,
+        };
+        let bg = Rect::from_min_size(pos2(x, y), box_size);
+        if s.filename_background {
+            let [r, g, b, a] = s.filename_bg_color;
+            painter.rect_filled(bg, 4.0, Color32::from_rgba_unmultiplied(r, g, b, a));
+        }
         painter.galley(bg.min + pad, galley, color);
     }
 
@@ -1864,6 +2456,35 @@ impl SabiApp {
         self.settings.window_fullscreen = on;
         self.fullscreen_settle_until = ctx.input(|i| i.time) + FULLSCREEN_SETTLE_SECONDS;
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
+    }
+
+    /// 全画面で始めるときの覆いを、本番の画面が全画面で何回か描かれたら外す。
+    /// まだ全画面の大きさになっていなければ true。
+    fn wait_for_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+        let Some(frames) = &mut self.covered_frames else {
+            return false;
+        };
+        let (inner, monitor, time) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.monitor_size, i.time)
+        });
+        let filled = inner
+            .zip(monitor)
+            .is_some_and(|(r, m)| (r.size() - m).abs().max_elem() < 1.0);
+        if filled {
+            *frames += 1;
+        }
+        // 描いたものが画面に出るまでに少しかかるので、余裕を見る。全画面にならなければ諦める。
+        let done =
+            *frames > COVERED_FRAMES || !self.fullscreen || time > self.fullscreen_settle_until;
+        if done {
+            self.covered_frames = None;
+            #[cfg(windows)]
+            crate::first_paint::remove_cover();
+        } else {
+            ctx.request_repaint();
+        }
+        !done && !filled
     }
 
     /// 設定やウィンドウの状態が変わったら、落ち着いてから保存する。
@@ -1977,6 +2598,116 @@ impl SabiApp {
         }
     }
 
+    /// 関連付けのダイアログ：開ける形式を選んで OS に登録する。
+    fn assoc_window(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.assoc_dialog.take() else {
+            return;
+        };
+        let t = |k: &str| self.i18n.tr(k);
+        let args = [("app", app_info::APP_NAME)];
+        let mut open = true;
+        let mut result = None;
+        egui::Window::new(t("assoc-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(dialog_frame(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(ASSOC_DIALOG_WIDTH);
+                ui.label(self.i18n.tr_args("assoc-step1", &args));
+                ui.add_space(DIALOG_SPACING);
+                egui::Grid::new("assoc-extensions").show(ui, |ui| {
+                    let boxes = IMAGE_EXTENSIONS.iter().zip(&mut dialog.checks);
+                    for (i, (ext, on)) in boxes.enumerate() {
+                        ui.checkbox(on, format!(".{ext}"));
+                        if i % 5 == 4 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                ui.add_space(DIALOG_SPACING);
+                ui.horizontal(|ui| {
+                    if ui.button(t("assoc-all")).clicked() {
+                        dialog.checks.fill(true);
+                    }
+                    if ui.button(t("assoc-none")).clicked() {
+                        dialog.checks.fill(false);
+                    }
+                    ui.separator();
+                    let any = dialog.checks.contains(&true);
+                    if ui
+                        .add_enabled(any, egui::Button::new(t("assoc-register")))
+                        .clicked()
+                    {
+                        let extensions: Vec<&str> = IMAGE_EXTENSIONS
+                            .iter()
+                            .zip(&dialog.checks)
+                            .filter_map(|(ext, on)| on.then_some(*ext))
+                            .collect();
+                        result = Some((assoc::register(&extensions), "assoc-registered"));
+                    }
+                    if ui
+                        .add_enabled(
+                            dialog.status.any(),
+                            egui::Button::new(t("assoc-unregister")),
+                        )
+                        .clicked()
+                    {
+                        result = Some((assoc::unregister(), "assoc-unregistered"));
+                    }
+                });
+                if dialog.status.other_exe {
+                    ui.colored_label(WARN_COLOR, t("assoc-other-exe"));
+                }
+                match &dialog.message {
+                    Some(Ok(text)) => {
+                        ui.label(text);
+                    }
+                    Some(Err(text)) => {
+                        ui.colored_label(WARN_COLOR, text);
+                    }
+                    None => {}
+                }
+                ui.separator();
+                ui.label(self.i18n.tr_args("assoc-step2", &args));
+                ui.add_space(DIALOG_SPACING);
+                if ui
+                    .add_enabled(
+                        dialog.status.any(),
+                        egui::Button::new(t("assoc-open-settings")),
+                    )
+                    .clicked()
+                    && let Err(e) = assoc::open_settings()
+                {
+                    dialog.message = Some(Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])));
+                }
+            });
+        if let Some((result, done)) = result {
+            dialog.message = Some(match result {
+                Ok(()) => Ok(t(done)),
+                Err(e) => Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])),
+            });
+            dialog.status = assoc::status();
+        }
+        self.assoc_dialog = open.then_some(dialog);
+    }
+
+    /// 設定の画面。「OK」か「適用」で、直した値を使い始める。
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let outcome = dialog.show(ctx, &self.i18n, &self.settings);
+        if outcome.apply && dialog.apply_to(&mut self.settings) {
+            self.reload_fonts(ctx);
+        }
+        if outcome.close {
+            self.settings_dialog = None;
+        }
+    }
+
     fn about_window(&mut self, ctx: &egui::Context) {
         let text = self.i18n.tr_args(
             "about-text",
@@ -2046,7 +2777,13 @@ impl eframe::App for SabiApp {
 
         // 起動時のファイルをもう読み終えていれば、最初の描画から画像を出す。
         // 仮の表示を先に止める（仮の表示が出ていれば、必ずもう読み終えている）。
-        let sharp = self.first_paint.take().and_then(FirstPaint::finish);
+        // 全画面で始めるときは、本当に全画面になるまで仮の表示（覆い）を続ける。
+        let covered = self.wait_for_fullscreen(&ctx);
+        let sharp = if covered {
+            None
+        } else {
+            self.first_paint.take().and_then(FirstPaint::finish)
+        };
         let first_draw = !self.image_area.is_positive();
         if self.loader.is_preloaded()
             && let Some(p) = self.initial_path.take()
@@ -2063,15 +2800,27 @@ impl eframe::App for SabiApp {
             self.scaled = Some(scaler::upload(&ctx, &sharp.image, sharp.key));
         }
 
+        // 全画面のときと「自動で出し入れ」のときは、ツールバーとステータスバーを画像に重ねて、
+        // カーソルを端に寄せたときだけ出す。
+        let auto_bars = self.fullscreen || self.settings.auto_bars;
         if show_bars && self.settings.show_menu_bar {
             let bar = egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui, &mut actions));
             self.settings.menu_bar_height = bar.response.rect.height();
         }
-        if show_bars && self.settings.show_status_bar {
+        if !auto_bars && self.settings.show_toolbar {
+            let bar = egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut actions));
+            self.settings.toolbar_height = bar.response.rect.height();
+        }
+        if !auto_bars && self.settings.show_status_bar {
             let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
             self.settings.status_bar_height = bar.response.rect.height();
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
+        if auto_bars {
+            self.auto_bars(&ctx, &mut actions);
+        } else {
+            self.auto_bar_rects = [None, None];
+        }
         if first_draw && self.image.is_some() {
             self.prefetch_neighbors(&ctx);
         }
@@ -2081,11 +2830,14 @@ impl eframe::App for SabiApp {
         }
         self.about_window(&ctx);
         self.zoom_window(&ctx);
+        self.assoc_window(&ctx);
+        self.settings_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
         }
         self.fit_window_to_image(&ctx);
+        self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
         self.load_all_fonts(&ctx);
         self.update_title(&ctx);
@@ -2121,6 +2873,12 @@ pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
     }
 }
 
+/// 読み込みのときに済ませた縮小が、今の表示にそのまま使えるか（縮小が要らないときも true）。
+fn is_prescaled_for(img: &LoadedImage, prescale: &PrescaleFn) -> bool {
+    prescale(img.width, img.height)
+        .is_none_or(|want| img.prescaled.as_ref().is_some_and(|s| s.key.params == want))
+}
+
 /// 前と後ろに、それぞれ先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
 /// `bytes` は1枚あたりの大きさ（まだ分からなければ 0）。
 fn prefetch_range(bytes: u64) -> usize {
@@ -2143,6 +2901,20 @@ fn neighbor_offsets(direction: isize, range: usize) -> impl Iterator<Item = isiz
 /// `at` が `from` と `target` の間（両端を除く）にあるか。
 fn is_between(from: usize, at: usize, target: usize) -> bool {
     (from < at && at < target) || (target < at && at < from)
+}
+
+/// 透明な部分の背景にする、2×2 の市松模様（くり返して貼る）。
+fn make_checker(ctx: &egui::Context, a: [u8; 3], b: [u8; 3]) -> TextureHandle {
+    let px = |c: [u8; 3]| [c[0], c[1], c[2], 0xff];
+    let data: Vec<u8> = [px(a), px(b), px(b), px(a)].concat();
+    ctx.load_texture(
+        "checker",
+        ColorImage::from_rgba_unmultiplied([2, 2], &data),
+        TextureOptions {
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            ..TextureOptions::NEAREST
+        },
+    )
 }
 
 /// 画面の画素にそろえて、ぼやけを防ぐ。

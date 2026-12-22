@@ -25,6 +25,8 @@ pub struct Settings {
     pub language: LanguageSetting,
     /// 画面の文字に使うフォントファイル。空ならOSのフォントから選ぶ。
     pub font_file: Option<PathBuf>,
+    /// 画面の文字に使う OS のフォントの名前（ファイルが無いとき）。空なら決まった順で選ぶ。
+    pub font_family: Option<String>,
     pub display_mode: DisplayMode,
     /// どの辺を基準に合わせるか。
     pub fit_option: FitOption,
@@ -84,11 +86,99 @@ pub struct Settings {
     /// 全画面のとき、しばらく動かさないマウスカーソルを隠す。
     pub hide_cursor_in_fullscreen: bool,
     pub show_menu_bar: bool,
+    pub show_toolbar: bool,
+    /// 画像が表示領域より大きい向きに、スクロールバーを出す。
+    pub show_scroll_bars: bool,
     pub show_status_bar: bool,
-    /// メニューバーとステータスバーの高さ（論理ピクセル）。描いたときに覚え、
+    /// ツールバーのボタンを中央にそろえる / 大きくする。
+    pub toolbar_center: bool,
+    pub toolbar_large: bool,
+    /// カーソルを上・下の端に寄せたときだけ、ツールバーとステータスバーを出す（画像に重ねる）。
+    /// 全画面のときは、この設定によらずいつもそうする。Ctrl か Shift を押している間は出さない。
+    pub auto_bars: bool,
+    /// ウィンドウの大きさを画像に合わせるとき、ツールバーより狭くしない。
+    pub toolbar_min_width: bool,
+    /// メニューバー・ツールバー・ステータスバーの高さ（論理ピクセル）。描いたときに覚え、
     /// 次の起動で、画面の準備ができる前の仮の表示の位置を決めるのに使う。
     pub menu_bar_height: f32,
+    pub toolbar_height: f32,
     pub status_bar_height: f32,
+    /// 透明な部分の背景：市松模様にするか（外すと色1の一色）、模様の1マスの大きさ、2つの色。
+    pub checker_tile: bool,
+    pub checker_size: f32,
+    pub checker_color1: [u8; 3],
+    pub checker_color2: [u8; 3],
+    /// ズームイン・アウトの刻み。
+    pub zoom_step_mode: ZoomStepMode,
+    /// 一定の刻みのとき、100% 未満と 100% 以上の1回あたりの増減（% ポイント）。
+    pub zoom_step_below: u32,
+    pub zoom_step_above: u32,
+    /// 画像の上に出すファイル名の、位置・文字の大きさ・色・背景。
+    pub filename_corner: Corner,
+    pub filename_size: f32,
+    pub filename_color: [u8; 3],
+    pub filename_background: bool,
+    pub filename_bg_color: [u8; 4],
+    /// 起動時の位置と大きさを指定する（前回の位置や中央の代わりに）。位置は外枠の左上、
+    /// 大きさはウィンドウの内側（論理ピクセル）。
+    pub start_custom: bool,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub start_width: f32,
+    pub start_height: f32,
+}
+
+/// ズームの刻み方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZoomStepMode {
+    /// 決まった倍率の表（… 50% 75% 100% 125% 150% 200% …）を順にたどる。
+    Table,
+    /// 一定の % ずつ増やす・減らす（100% 未満と以上で別の刻み）。
+    Fixed,
+}
+
+/// 画像の上に文字を出す場所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Settings {
+    /// 画面の文字に使うフォントの指定。
+    pub fn user_font(&self) -> crate::fonts::UserFont {
+        crate::fonts::UserFont {
+            file: self.font_file.clone(),
+            family: self.font_family.clone(),
+        }
+    }
+
+    /// 全画面で始めるか。
+    pub fn starts_fullscreen(&self) -> bool {
+        self.restore_window_state && self.window_fullscreen
+    }
+
+    /// ウィンドウ表示のとき、画像の上に場所を取るバーの高さ（上・下）。
+    /// 自動で出し入れするバーは画像に重ねるので数えない。
+    pub fn bar_heights(&self) -> (f32, f32) {
+        let mut top = 0.0;
+        if self.show_menu_bar {
+            top += self.menu_bar_height;
+        }
+        if self.show_toolbar && !self.auto_bars {
+            top += self.toolbar_height;
+        }
+        let bottom = if self.show_status_bar && !self.auto_bars {
+            self.status_bar_height
+        } else {
+            0.0
+        };
+        (top, bottom)
+    }
 }
 
 impl Default for Settings {
@@ -96,6 +186,7 @@ impl Default for Settings {
         Self {
             language: LanguageSetting::Auto,
             font_file: None,
+            font_family: None,
             display_mode: DisplayMode::FitLargeOnly,
             fit_option: FitOption::Inside,
             rotate: RotateOption::None,
@@ -130,9 +221,33 @@ impl Default for Settings {
             filename_without_caption: true,
             hide_cursor_in_fullscreen: true,
             show_menu_bar: true,
+            show_toolbar: true,
+            show_scroll_bars: true,
             show_status_bar: true,
+            toolbar_center: false,
+            toolbar_large: false,
+            auto_bars: false,
+            toolbar_min_width: true,
             menu_bar_height: 25.0,
+            toolbar_height: 32.0,
             status_bar_height: 25.0,
+            checker_tile: true,
+            checker_size: 8.0,
+            checker_color1: [0x66, 0x66, 0x66],
+            checker_color2: [0x99, 0x99, 0x99],
+            zoom_step_mode: ZoomStepMode::Table,
+            zoom_step_below: 10,
+            zoom_step_above: 25,
+            filename_corner: Corner::TopLeft,
+            filename_size: 14.0,
+            filename_color: [230, 230, 230],
+            filename_background: true,
+            filename_bg_color: [0, 0, 0, 160],
+            start_custom: false,
+            start_x: 100.0,
+            start_y: 100.0,
+            start_width: 1024.0,
+            start_height: 768.0,
         }
     }
 }

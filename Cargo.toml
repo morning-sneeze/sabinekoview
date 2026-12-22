@@ -19,7 +19,11 @@ moxcms = "0.8"
 # CMYK の JPEG を、色変換の前の CMYK のまま読むため（image クレートの JPEG デコーダーと同じもの）
 zune-jpeg = "0.5"
 zune-core = "0.5"
+# PNG を1行ずつ読んで、メモリを減らすため（image クレートの PNG デコーダーと同じもの）
+png = "0.18"
 fontdb = "0.24"
+# フォントのファイルを丸ごと読まずに使う（fontdb も使っている純Rustのクレート）。
+memmap2 = "0.9"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 sys-locale = "0.3"
@@ -42,8 +46,11 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。

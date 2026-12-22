@@ -1,0 +1,480 @@
+//! 設定の画面（P キー、メニューの「その他 > 設定」）。
+//!
+//! 設定の写しを直して、「OK」か「適用」で本物に移す。ウィンドウの位置のように、開いている間も
+//! 変わる値を上書きしないよう、移すのはこの画面で扱う項目だけ。
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use egui::{Vec2, vec2};
+
+use crate::fonts;
+use crate::i18n::I18n;
+use crate::settings::{Corner, Settings, ZoomStepMode};
+
+/// 画面の中の、項目のまとまり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    View,
+    Background,
+    FileName,
+    Window,
+    Font,
+}
+
+impl Tab {
+    const ALL: [Tab; 5] = [
+        Tab::View,
+        Tab::Background,
+        Tab::FileName,
+        Tab::Window,
+        Tab::Font,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Tab::View => "settings-tab-view",
+            Tab::Background => "settings-tab-background",
+            Tab::FileName => "settings-tab-filename",
+            Tab::Window => "settings-tab-window",
+            Tab::Font => "settings-tab-font",
+        }
+    }
+}
+
+/// 起動時の位置の選び方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartPosition {
+    Last,
+    Center,
+    Custom,
+}
+
+/// ボタンを押した結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Outcome {
+    /// 直した値を本物に移す。
+    pub apply: bool,
+    /// 画面を閉じる。
+    pub close: bool,
+}
+
+pub struct SettingsDialog {
+    draft: Settings,
+    tab: Tab,
+    font_file: String,
+    families: Vec<String>,
+    families_rx: Option<Receiver<Vec<String>>>,
+}
+
+const LABEL_WIDTH: f32 = 160.0;
+const BUTTON_WIDTH: f32 = 72.0;
+const CONTENT_WIDTH: f32 = 440.0;
+const CONTENT_HEIGHT: f32 = 200.0;
+
+impl SettingsDialog {
+    pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
+        // OS のフォントの名前は、数百あると時間がかかるので裏で集める。
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(fonts::system_families());
+            repaint.request_repaint();
+        });
+        Self {
+            draft: settings.clone(),
+            tab: Tab::View,
+            font_file: settings
+                .font_file
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            families: Vec::new(),
+            families_rx: Some(rx),
+        }
+    }
+
+    /// この画面で扱う項目を `target` に移す。フォントが変わったら true。
+    pub fn apply_to(&self, target: &mut Settings) -> bool {
+        let d = &self.draft;
+        let font_file = Some(self.font_file.trim())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let font_changed = target.font_file != font_file || target.font_family != d.font_family;
+        target.font_file = font_file;
+        target.font_family = d.font_family.clone();
+        target.zoom_step_mode = d.zoom_step_mode;
+        target.zoom_step_below = d.zoom_step_below;
+        target.zoom_step_above = d.zoom_step_above;
+        target.fit_max_enlarge_percent = d.fit_max_enlarge_percent;
+        target.simple_enlarge_from_percent = d.simple_enlarge_from_percent;
+        target.checker_tile = d.checker_tile;
+        target.checker_size = d.checker_size;
+        target.checker_color1 = d.checker_color1;
+        target.checker_color2 = d.checker_color2;
+        target.filename_corner = d.filename_corner;
+        target.filename_size = d.filename_size;
+        target.filename_color = d.filename_color;
+        target.filename_background = d.filename_background;
+        target.filename_bg_color = d.filename_bg_color;
+        target.center_window = d.center_window;
+        target.start_custom = d.start_custom;
+        target.start_x = d.start_x;
+        target.start_y = d.start_y;
+        target.start_width = d.start_width;
+        target.start_height = d.start_height;
+        font_changed
+    }
+
+    /// 画面を出す。`current` は今の設定（ウィンドウの今の位置を入れるのに使う）。
+    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n, current: &Settings) -> Outcome {
+        if let Some(rx) = &self.families_rx {
+            match rx.try_recv() {
+                Ok(list) => {
+                    self.families = list;
+                    self.families_rx = None;
+                }
+                Err(TryRecvError::Disconnected) => self.families_rx = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let t = |k: &str| i18n.tr(k);
+        let mut open = true;
+        let mut outcome = Outcome::default();
+        egui::Window::new(t("settings-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(crate::app::dialog_frame(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(CONTENT_WIDTH);
+                ui.horizontal(|ui| {
+                    for tab in Tab::ALL {
+                        ui.selectable_value(&mut self.tab, tab, t(tab.key()));
+                    }
+                });
+                ui.separator();
+                ui.allocate_ui(vec2(CONTENT_WIDTH, CONTENT_HEIGHT), |ui| {
+                    ui.set_min_size(vec2(CONTENT_WIDTH, CONTENT_HEIGHT));
+                    ui.vertical(|ui| match self.tab {
+                        Tab::View => self.view_tab(ui, i18n),
+                        Tab::Background => self.background_tab(ui, i18n),
+                        Tab::FileName => self.filename_tab(ui, i18n),
+                        Tab::Window => self.window_tab(ui, i18n, current),
+                        Tab::Font => self.font_tab(ui, i18n),
+                    });
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let size = vec2(BUTTON_WIDTH, 0.0);
+                    if ui
+                        .add(egui::Button::new(t("button-ok")).min_size(size))
+                        .clicked()
+                    {
+                        outcome = Outcome {
+                            apply: true,
+                            close: true,
+                        };
+                    }
+                    if ui
+                        .add(egui::Button::new(t("button-cancel")).min_size(size))
+                        .clicked()
+                    {
+                        outcome.close = true;
+                    }
+                    if ui
+                        .add(egui::Button::new(t("button-apply")).min_size(size))
+                        .clicked()
+                    {
+                        outcome.apply = true;
+                    }
+                });
+            });
+        if !open {
+            outcome.close = true;
+        }
+        outcome
+    }
+
+    fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        ui.strong(t("settings-zoom-step"));
+        ui.radio_value(
+            &mut d.zoom_step_mode,
+            ZoomStepMode::Table,
+            t("settings-zoom-step-table"),
+        );
+        ui.radio_value(
+            &mut d.zoom_step_mode,
+            ZoomStepMode::Fixed,
+            t("settings-zoom-step-fixed"),
+        );
+        ui.add_enabled_ui(d.zoom_step_mode == ZoomStepMode::Fixed, |ui| {
+            ui.indent("zoom-step", |ui| {
+                row(ui, &t("settings-zoom-step-below"), |ui| {
+                    ui.add(percent(&mut d.zoom_step_below, 1..=100));
+                });
+                row(ui, &t("settings-zoom-step-above"), |ui| {
+                    ui.add(percent(&mut d.zoom_step_above, 1..=1000));
+                });
+            });
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-fit"));
+        let mut limit = d.fit_max_enlarge_percent > 0;
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut limit, t("settings-fit-max-enlarge"))
+                .changed()
+            {
+                d.fit_max_enlarge_percent = if limit { 200 } else { 0 };
+            }
+            limited_percent(ui, limit, &mut d.fit_max_enlarge_percent, 100..=3200);
+        });
+        let mut simple = d.simple_enlarge_from_percent > 0;
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut simple, t("settings-simple-enlarge-from"))
+                .changed()
+            {
+                d.simple_enlarge_from_percent = if simple { 400 } else { 0 };
+            }
+            limited_percent(ui, simple, &mut d.simple_enlarge_from_percent, 100..=3200);
+        });
+    }
+
+    fn background_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        ui.label(t("settings-background-note"));
+        ui.checkbox(&mut d.checker_tile, t("settings-checker-tile"));
+        ui.add_enabled_ui(d.checker_tile, |ui| {
+            row(ui, &t("settings-checker-size"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.checker_size)
+                        .range(1.0..=256.0)
+                        .speed(0.5)
+                        .suffix(" px"),
+                );
+            });
+        });
+        row(ui, &t("settings-checker-color1"), |ui| {
+            ui.color_edit_button_srgb(&mut d.checker_color1);
+        });
+        ui.add_enabled_ui(d.checker_tile, |ui| {
+            row(ui, &t("settings-checker-color2"), |ui| {
+                ui.color_edit_button_srgb(&mut d.checker_color2);
+            });
+        });
+        ui.add_space(8.0);
+        if ui.button(t("settings-reset")).clicked() {
+            let def = Settings::default();
+            d.checker_tile = def.checker_tile;
+            d.checker_size = def.checker_size;
+            d.checker_color1 = def.checker_color1;
+            d.checker_color2 = def.checker_color2;
+        }
+    }
+
+    fn filename_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        ui.label(t("settings-filename-note"));
+        row(ui, &t("settings-filename-corner"), |ui| {
+            egui::ComboBox::from_id_salt("filename-corner")
+                .selected_text(t(corner_key(d.filename_corner)))
+                .show_ui(ui, |ui| {
+                    for c in [
+                        Corner::TopLeft,
+                        Corner::TopRight,
+                        Corner::BottomLeft,
+                        Corner::BottomRight,
+                    ] {
+                        ui.selectable_value(&mut d.filename_corner, c, t(corner_key(c)));
+                    }
+                });
+        });
+        row(ui, &t("settings-filename-size"), |ui| {
+            ui.add(
+                egui::DragValue::new(&mut d.filename_size)
+                    .range(6.0..=96.0)
+                    .speed(0.5)
+                    .suffix(" px"),
+            );
+        });
+        row(ui, &t("settings-filename-color"), |ui| {
+            ui.color_edit_button_srgb(&mut d.filename_color);
+        });
+        ui.checkbox(
+            &mut d.filename_background,
+            t("settings-filename-background"),
+        );
+        ui.add_enabled_ui(d.filename_background, |ui| {
+            row(ui, &t("settings-filename-bg-color"), |ui| {
+                ui.color_edit_button_srgba_unmultiplied(&mut d.filename_bg_color);
+            });
+        });
+        ui.add_space(8.0);
+        if ui.button(t("settings-reset")).clicked() {
+            let def = Settings::default();
+            d.filename_corner = def.filename_corner;
+            d.filename_size = def.filename_size;
+            d.filename_color = def.filename_color;
+            d.filename_background = def.filename_background;
+            d.filename_bg_color = def.filename_bg_color;
+        }
+    }
+
+    fn window_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, current: &Settings) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        ui.strong(t("settings-start-position"));
+        let mut pos = if d.start_custom {
+            StartPosition::Custom
+        } else if d.center_window {
+            StartPosition::Center
+        } else {
+            StartPosition::Last
+        };
+        let before = pos;
+        ui.radio_value(&mut pos, StartPosition::Last, t("settings-start-last"));
+        ui.radio_value(&mut pos, StartPosition::Center, t("settings-start-center"));
+        ui.radio_value(&mut pos, StartPosition::Custom, t("settings-start-custom"));
+        if pos != before {
+            d.start_custom = pos == StartPosition::Custom;
+            d.center_window = pos == StartPosition::Center;
+        }
+        ui.add_enabled_ui(d.start_custom, |ui| {
+            row(ui, &t("settings-start-xy"), |ui| {
+                ui.add(egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "));
+                ui.add(egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "));
+            });
+            row(ui, &t("settings-start-size"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.start_width)
+                        .range(200.0..=16384.0)
+                        .speed(1.0)
+                        .prefix("W "),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut d.start_height)
+                        .range(150.0..=16384.0)
+                        .speed(1.0)
+                        .prefix("H "),
+                );
+            });
+            if ui.button(t("settings-start-use-current")).clicked() {
+                d.start_x = current.window_x.unwrap_or(d.start_x).round();
+                d.start_y = current.window_y.unwrap_or(d.start_y).round();
+                d.start_width = current.window_width.round();
+                d.start_height = current.window_height.round();
+            }
+        });
+        ui.add_space(4.0);
+        ui.small(t("settings-start-note"));
+    }
+
+    fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let auto = t("settings-font-auto");
+        ui.label(t("settings-font-note"));
+        ui.add_space(4.0);
+        row(ui, &t("settings-font-family"), |ui| {
+            let d = &mut self.draft;
+            let selected = d.font_family.clone().unwrap_or_else(|| auto.clone());
+            egui::ComboBox::from_id_salt("font-family")
+                .selected_text(selected)
+                .width(240.0)
+                .height(320.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.font_family, None, auto.clone());
+                    if self.families_rx.is_some() {
+                        ui.spinner();
+                    }
+                    for name in &self.families {
+                        ui.selectable_value(&mut d.font_family, Some(name.clone()), name);
+                    }
+                });
+        });
+        row(ui, &t("settings-font-file"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.font_file).desired_width(240.0));
+        });
+        ui.small(t("settings-font-file-note"));
+    }
+}
+
+fn corner_key(c: Corner) -> &'static str {
+    match c {
+        Corner::TopLeft => "settings-corner-top-left",
+        Corner::TopRight => "settings-corner-top-right",
+        Corner::BottomLeft => "settings-corner-bottom-left",
+        Corner::BottomRight => "settings-corner-bottom-right",
+    }
+}
+
+/// 見出しをそろえた1行。
+fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        let height = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            vec2(LABEL_WIDTH, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(LABEL_WIDTH);
+                ui.label(label);
+            },
+        );
+        add(ui);
+    });
+}
+
+/// 0（使わない）のときは、範囲の最小を薄く見せる（DragValue が範囲に合わせて 0 を書き換えないよう、
+/// 写しを見せる）。
+fn limited_percent(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+) {
+    if enabled {
+        ui.add(percent(value, range));
+    } else {
+        let mut shown = (*value).max(*range.start());
+        ui.add_enabled(false, percent(&mut shown, range));
+    }
+}
+
+fn percent(value: &mut u32, range: std::ops::RangeInclusive<u32>) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(range)
+        .speed(1.0)
+        .suffix(" %")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_copies_only_dialog_items() {
+        let ctx = egui::Context::default();
+        let mut dialog = SettingsDialog::new(&Settings::default(), &ctx);
+        dialog.draft.checker_size = 16.0;
+        dialog.draft.window_width = 1.0;
+        dialog.font_file = "  ".into();
+        let mut target = Settings {
+            window_width: 900.0,
+            ..Settings::default()
+        };
+        assert!(!dialog.apply_to(&mut target));
+        assert_eq!(target.checker_size, 16.0);
+        assert_eq!(target.window_width, 900.0);
+        assert_eq!(target.font_file, None);
+        dialog.font_file = "/fonts/a.ttf".into();
+        assert!(dialog.apply_to(&mut target));
+        assert_eq!(target.font_file, Some(PathBuf::from("/fonts/a.ttf")));
+    }
+}

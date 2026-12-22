@@ -1,9 +1,11 @@
 // リリース版のWindowsではコンソールの窓を出さない。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod anim_history;
 mod anim_stream;
 mod app;
 mod app_info;
+mod assoc;
 mod color;
 mod decode;
 mod file_list;
@@ -17,7 +19,10 @@ mod integrity;
 mod loader;
 mod resample;
 mod scaler;
+mod scrollbar;
 mod settings;
+mod settings_dialog;
+mod toolbar;
 mod view;
 mod webp_anim;
 mod window_pos;
@@ -53,12 +58,11 @@ fn main() -> eframe::Result {
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
-    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする（全画面で始めるときは除く）。
+    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。
     // 開く画像が無くても、ウィンドウだけは先に出す。
     #[cfg(windows)]
-    let first_paint = (gpu::uses_default_backend()
-        && !(settings.restore_window_state && settings.window_fullscreen))
-        .then(|| first_paint::FirstPaint::start(&settings));
+    let first_paint =
+        gpu::uses_default_backend().then(|| first_paint::FirstPaint::start(&settings));
     #[cfg(not(windows))]
     let first_paint = None;
     #[cfg(windows)]
@@ -85,15 +89,34 @@ fn main() -> eframe::Result {
         scale: settings.window_scale,
     };
     let has_pos = settings.window_x.is_some() && settings.window_y.is_some();
-    let position = if has_pos && !settings.center_window {
-        window_pos::restore(Some(saved))
+    let (position, inner_size) = if settings.start_custom {
+        // 指定した位置と大きさ（シート No.132）。画面の外なら中に収める。
+        let inner =
+            egui::vec2(settings.start_width, settings.start_height).max(egui::vec2(200.0, 150.0));
+        let frame = (saved.outer - egui::vec2(settings.window_width, settings.window_height))
+            .max(egui::Vec2::ZERO);
+        let custom = window_pos::Saved {
+            pos: egui::pos2(settings.start_x, settings.start_y),
+            outer: inner + frame,
+            scale: settings.window_scale,
+        };
+        (window_pos::restore(Some(custom)), inner)
+    } else if has_pos && !settings.center_window {
+        (
+            window_pos::restore(Some(saved)),
+            egui::vec2(settings.window_width, settings.window_height),
+        )
     } else {
-        window_pos::center(saved)
+        (
+            window_pos::center(saved),
+            egui::vec2(settings.window_width, settings.window_height),
+        )
     };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app_info::APP_NAME)
         .with_app_id(app_info::APP_ID)
-        .with_inner_size([settings.window_width, settings.window_height])
+        .with_icon(window_icon())
+        .with_inner_size(inner_size)
         .with_min_inner_size([200.0, 150.0])
         .with_drag_and_drop(true)
         .with_decorations(settings.show_caption);
@@ -143,6 +166,28 @@ fn main() -> eframe::Result {
     result
 }
 
+/// ウィンドウとタスクバーのアイコン（icon.ico に入っている一番大きい絵）。
+fn window_icon() -> egui::IconData {
+    let ico = include_bytes!("../assets/icon.ico");
+    icon_from_ico(ico).unwrap_or_default()
+}
+
+/// .ico の最後の絵（256×256 の PNG）を取り出す。
+fn icon_from_ico(ico: &[u8]) -> Option<egui::IconData> {
+    let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
+    let entry = 6 + 16 * count.checked_sub(1)?;
+    let offset = u32::from_le_bytes(ico.get(entry + 12..entry + 16)?.try_into().ok()?);
+    let png = ico.get(offset as usize..)?;
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    Some(egui::IconData {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
+    })
+}
+
 /// エラーを書き出すファイル（実行ファイルと同じフォルダ）。
 /// ファイルマネージャーから起動して何も表示されないときに、原因を確かめられるようにする。
 fn error_log_path() -> Option<PathBuf> {
@@ -178,4 +223,16 @@ fn install_error_log() {
         write_error_log(&format!("panic: {info}"));
         default_hook(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_icon_is_readable() {
+        let icon = window_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }

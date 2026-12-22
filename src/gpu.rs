@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use eframe::egui_wgpu::WgpuSetupCreateNew;
-use eframe::wgpu::{Adapter, DeviceType, Surface};
+use eframe::wgpu::{Adapter, DeviceType, MemoryHints, Surface};
 
 /// 描画方式を環境変数で指定されていないか。Windows では DirectX 12 だけを使う。
 /// 動かない環境のために、環境変数 WGPU_BACKEND で変えられるようにしておく。
@@ -23,6 +23,14 @@ pub fn configure(setup: &mut WgpuSetupCreateNew) {
     if std::env::var_os("WGPU_POWER_PREF").is_none() {
         setup.native_adapter_selector = Some(Arc::new(select));
     }
+    // 既定では、画像を GPU に送るための 64MB 以上のメモリを、送り終えても持ち続ける。
+    // 必要な分だけ取り、すぐに返すようにする。
+    let describe = setup.device_descriptor.clone();
+    setup.device_descriptor = Arc::new(move |adapter| {
+        let mut desc = describe(adapter);
+        desc.memory_hints = MemoryHints::MemoryUsage;
+        desc
+    });
 }
 
 /// ウィンドウに描ける GPU から、一番速そうなものを選ぶ（wgpu の HighPerformance と同じ順）。
