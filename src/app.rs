@@ -442,7 +442,7 @@ impl SabiApp {
         self.loader.request(Request {
             path,
             options: self.load_options(ctx),
-            prescale: self.prescale_fn(ctx),
+            prescale: None,
         });
         // 先読みの依頼も、新しい位置のものに置き換える。
         self.prefetch_neighbors(ctx);
@@ -517,7 +517,7 @@ impl SabiApp {
             .map(|path| Request {
                 path,
                 options,
-                prescale: prescale.clone(),
+                prescale: Some(prescale.clone()),
             })
             .collect();
         self.loader.prefetch(reqs);
