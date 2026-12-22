@@ -153,10 +153,10 @@ impl MethodSlot {
 const FULL_SCALE_MAX_PIXELS: u64 = 12_000_000;
 /// 見えている範囲だけを作るとき、まわりに余分に作る幅（画素）。スクロールしても作り直しを減らす。
 const SCALE_MARGIN: u32 = 512;
-/// 進む向きに先読みする枚数の上限。
-const PREFETCH_AHEAD: usize = 3;
+/// 前と後ろに、それぞれ先読みする枚数の上限。
+const PREFETCH_RANGE: usize = 3;
 /// 先読みに使うメモリの目安（バイト）。大きい画像では、これに収まるよう先読みの枚数を減らす。
-const PREFETCH_BYTES: u64 = 512 * 1024 * 1024;
+const PREFETCH_BYTES: u64 = 768 * 1024 * 1024;
 /// 続けて送ったとき、途中の画像とみなす範囲（枚数）。
 const ON_THE_WAY_RANGE: usize = 50;
 
@@ -495,7 +495,8 @@ impl SabiApp {
         self.prefetch_neighbors(ctx);
     }
 
-    /// 前後のファイルを先読みする。動いている向きの側を先に、多めに読む。
+    /// 前後のファイルを先読みする。動いている向きの側を先に読む。
+    /// すぐ向きを変えても待たせないよう、反対側も同じ枚数だけ用意し、読んだものは範囲を出るまで残す。
     fn prefetch_neighbors(&mut self, ctx: &egui::Context) {
         let Some(i) = self.list.index else { return };
         // 次の画像も同じくらいの大きさとみなして、先読みの枚数を決める。
@@ -503,11 +504,18 @@ impl SabiApp {
             .image
             .as_ref()
             .map_or(0, |img| img.width as u64 * img.height as u64 * 4);
-        let neighbors: Vec<PathBuf> = neighbor_offsets(self.direction, prefetch_ahead(bytes))
+        let neighbors: Vec<PathBuf> = neighbor_offsets(self.direction, prefetch_range(bytes))
             .filter_map(|d| i.checked_add_signed(d))
             .filter_map(|j| self.list.files.get(j).cloned())
             .collect();
-        self.cache.retain(|p, _| neighbors.contains(p));
+        let old: Vec<_> = self
+            .cache
+            .extract_if(|p, _| !neighbors.contains(p))
+            .collect();
+        if !old.is_empty() {
+            // 大きなメモリの解放は時間がかかるので、画面のスレッドでは行わない。
+            std::thread::spawn(move || drop(old));
+        }
         let options = self.load_options(ctx);
         let prescale = self.prescale_fn(ctx);
         let shown = self.image.as_ref().map(|img| &img.path);
@@ -740,7 +748,7 @@ impl SabiApp {
     /// 今の位置の前後（先読みの範囲）にあるか。
     fn is_near(&self, path: &Path) -> bool {
         self.list.index.is_some_and(|i| {
-            neighbor_offsets(self.direction, PREFETCH_AHEAD)
+            neighbor_offsets(self.direction, PREFETCH_RANGE)
                 .filter_map(|d| i.checked_add_signed(d))
                 .any(|j| self.list.files.get(j).is_some_and(|p| p == path))
         })
@@ -1910,23 +1918,23 @@ impl eframe::App for SabiApp {
     }
 }
 
-/// 進む向きに先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
+/// 前と後ろに、それぞれ先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
 /// `bytes` は1枚あたりの大きさ（まだ分からなければ 0）。
-fn prefetch_ahead(bytes: u64) -> usize {
+fn prefetch_range(bytes: u64) -> usize {
     if bytes == 0 {
         return 1;
     }
-    // 1枚は反対側の分。
-    ((PREFETCH_BYTES / bytes) as usize)
-        .saturating_sub(1)
-        .clamp(1, PREFETCH_AHEAD)
+    ((PREFETCH_BYTES / bytes / 2) as usize).clamp(1, PREFETCH_RANGE)
 }
 
-/// 先読みする位置（今の位置からの差）。進む向きを近い順に、最後に反対側の1枚。
-fn neighbor_offsets(direction: isize, ahead: usize) -> impl Iterator<Item = isize> {
-    (1..=ahead as isize)
+/// 先読みする位置（今の位置からの差）。進む向きを優先し、反対側はその少しあとに挟む
+/// （+1, +2, -1, +3, -2, -3）。
+fn neighbor_offsets(direction: isize, range: usize) -> impl Iterator<Item = isize> {
+    let range = range as isize;
+    (1..=range + 1)
+        .flat_map(move |d| [(d <= range).then_some(d), (d > 1).then_some(1 - d)])
+        .flatten()
         .map(move |d| d * direction)
-        .chain([-direction])
 }
 
 /// `at` が `from` と `target` の間（両端を除く）にあるか。
@@ -1961,13 +1969,15 @@ mod tests {
 
     #[test]
     fn prefetch_count_follows_image_size() {
-        assert_eq!(prefetch_ahead(0), 1);
-        assert_eq!(prefetch_ahead(1920 * 1280 * 4), PREFETCH_AHEAD);
-        assert_eq!(prefetch_ahead(6000 * 4000 * 4), PREFETCH_AHEAD);
-        assert_eq!(prefetch_ahead(8000 * 6000 * 4), 1);
-        assert_eq!(prefetch_ahead(20000 * 20000 * 4), 1);
-        let v: Vec<_> = neighbor_offsets(-1, 3).collect();
-        assert_eq!(v, [-1, -2, -3, 1]);
+        assert_eq!(prefetch_range(0), 1);
+        assert_eq!(prefetch_range(1920 * 1280 * 4), PREFETCH_RANGE);
+        assert_eq!(prefetch_range(6000 * 4000 * 4), PREFETCH_RANGE);
+        assert_eq!(prefetch_range(8000 * 6000 * 4), 2);
+        assert_eq!(prefetch_range(20000 * 20000 * 4), 1);
+        let v: Vec<_> = neighbor_offsets(1, 3).collect();
+        assert_eq!(v, [1, 2, -1, 3, -2, -3]);
+        let v: Vec<_> = neighbor_offsets(-1, 1).collect();
+        assert_eq!(v, [-1, 1]);
     }
 
     #[test]

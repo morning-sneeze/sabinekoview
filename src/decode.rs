@@ -134,6 +134,24 @@ fn is_apng(bytes: &[u8]) -> bool {
     PngDecoder::new(Cursor::new(bytes)).is_ok_and(|d| d.is_apng().unwrap_or(false))
 }
 
+/// JPEG を直接 RGBA で読む（RGB で読んでから直すより速い）。読めなければ None（普通の読み方に任せる）。
+fn decode_jpeg_rgba(bytes: &[u8]) -> Option<RgbaImage> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    // image クレートと同じ条件。
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_strict_mode(false)
+        .set_max_width(usize::MAX)
+        .set_max_height(usize::MAX);
+    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    d.decode_headers().ok()?;
+    if d.input_colorspace()? != ColorSpace::YCbCr {
+        return None;
+    }
+    let (w, h) = d.dimensions()?;
+    RgbaImage::from_raw(w as u32, h as u32, d.decode().ok()?)
+}
+
 /// 静止画を読み、Exifの向きに従って回転する。
 fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -160,9 +178,15 @@ fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
             DynamicImage::ImageRgba8(color::cmyk_to_rgba(w, h, &data, profile.as_ref()))
         }
         None => {
-            let mut rgba = DynamicImage::from_decoder(decoder)
-                .map_err(|e| e.to_string())?
-                .into_rgba8();
+            let direct = (format == Some(ImageFormat::Jpeg))
+                .then(|| decode_jpeg_rgba(bytes))
+                .flatten();
+            let mut rgba = match direct {
+                Some(img) => img,
+                None => DynamicImage::from_decoder(decoder)
+                    .map_err(|e| e.to_string())?
+                    .into_rgba8(),
+            };
             if let Some(p) = &profile {
                 color::rgba_to_srgb(&mut rgba, p);
             }
@@ -209,6 +233,21 @@ mod tests {
         write_and_decode(Jpeg, "jpg");
         write_and_decode(WebP, "webp");
         write_and_decode(Png, "jpg");
+    }
+
+    #[test]
+    fn direct_jpeg_matches_the_normal_path() {
+        let img = image::RgbImage::from_fn(61, 47, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 5) as u8, (x * y) as u8])
+        });
+        let mut buf = Cursor::new(Vec::new());
+        img.write_to(&mut buf, ImageFormat::Jpeg).unwrap();
+        let bytes = buf.into_inner();
+        let direct = decode_jpeg_rgba(&bytes).unwrap();
+        let normal = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        assert!(direct == normal);
+        let photo = include_bytes!("../tests/data/cmyk.jpg");
+        assert!(decode_jpeg_rgba(photo).is_none(), "CMYK は別の読み方をする");
     }
 
     #[test]
