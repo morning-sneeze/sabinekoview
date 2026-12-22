@@ -128,6 +128,8 @@ pub struct LoadedImage {
     /// 表示するフレームのテクスチャ（いつも1枚）。アニメーションでは再生につれて中身を入れ替える。
     pub frames: Vec<FrameTextures>,
     /// 元の画素（拡大縮小エンジンで使う）。アニメーションでは最初のフレーム。
+    /// 大きい画像を先読みしたものは、メモリを減らすため画面用の縮小だけを持ち、これは None になる
+    /// （表示したあとで `Loader::request_source` で読み直す）。
     pub source: Option<Arc<RgbaImage>>,
     /// アニメーションなら、2枚目以降を再生しながら読むスレッド。
     pub stream: Option<AnimStream>,
@@ -150,6 +152,11 @@ pub struct LoadedImage {
 }
 
 impl LoadedImage {
+    /// 元の画素を持ち続けると、メモリを多く使う大きさか。
+    pub fn is_large(&self) -> bool {
+        is_large(self.width, self.height)
+    }
+
     pub fn is_animated(&self) -> bool {
         self.stream.as_ref().is_some_and(|s| s.total() != Some(1))
     }
@@ -200,6 +207,8 @@ pub struct Request {
     /// 画面用の拡大縮小まで済ませる（先読みのとき）。表示を待っている画像では None にして、
     /// 粗い縮小でもすぐに見せ、高画質の縮小はそのあとで作る。
     pub prescale: Option<PrescaleFn>,
+    /// 大きい画像でも元の画素を残す。false なら、画面用の縮小ができたら手放す。
+    pub keep_source: bool,
 }
 
 pub struct Response {
@@ -209,14 +218,38 @@ pub struct Response {
     pub result: Result<LoadedImage, String>,
 }
 
+/// 表示中の画像の、元の画素の読み直しの結果。
+pub struct SourceResponse {
+    pub path: PathBuf,
+    pub options: LoadOptions,
+    pub result: Result<Arc<RgbaImage>, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Task {
+    Show,
+    Prefetch,
+    /// 元の画素だけを読む。
+    Source,
+}
+
+/// 元の画素だけの読み直しの依頼。
+struct SourceRequest {
+    path: PathBuf,
+    options: LoadOptions,
+    /// 拡大などで今すぐ要る。false なら、先読みが済んでから読む。
+    urgent: bool,
+}
+
 /// 読み込みの依頼。表示する画像は最後のものだけ、先読みは最後に頼まれた組だけを残す。
 #[derive(Default)]
 struct Queue {
     current: Option<Request>,
     prefetch: VecDeque<Request>,
+    source: Option<SourceRequest>,
     /// 今読んでいるか、読み終えて受け取りを待っているファイル。同じものを二重に読まない。
     in_flight: Vec<(PathBuf, LoadOptions)>,
-    /// 先読みに使っているスレッドの数。
+    /// 先読みと、急がない読み直しに使っているスレッドの数。
     prefetching: usize,
     closed: bool,
 }
@@ -229,22 +262,39 @@ impl Queue {
     }
 
     /// 次に読むもの。先読みは `max_prefetch` 本までにして、表示する画像のためのスレッドを空けておく。
-    fn next(&mut self, max_prefetch: usize) -> Option<(Request, bool)> {
+    fn next(&mut self, max_prefetch: usize) -> Option<(Request, Task)> {
         // 先読みで読んでいる最中なら、その結果を表示に使うので読まない。
         let current = self.current.take().filter(|r| !self.is_in_flight(r));
-        let (req, is_prefetch) = match current {
-            Some(r) => (r, false),
-            None if self.prefetching < max_prefetch => loop {
-                let r = self.prefetch.pop_front()?;
-                if !self.is_in_flight(&r) {
-                    break (r, true);
-                }
-            },
-            None => return None,
+        if let Some(r) = current {
+            self.in_flight.push((r.path.clone(), r.options));
+            return Some((r, Task::Show));
+        }
+        if self.source.as_ref().is_some_and(|s| s.urgent) {
+            return self.next_source();
+        }
+        if self.prefetching >= max_prefetch {
+            return None;
+        }
+        while let Some(r) = self.prefetch.pop_front() {
+            if !self.is_in_flight(&r) {
+                self.in_flight.push((r.path.clone(), r.options));
+                self.prefetching += 1;
+                return Some((r, Task::Prefetch));
+            }
+        }
+        self.next_source()
+    }
+
+    fn next_source(&mut self) -> Option<(Request, Task)> {
+        let s = self.source.take()?;
+        self.prefetching += 1;
+        let req = Request {
+            path: s.path,
+            options: s.options,
+            prescale: None,
+            keep_source: true,
         };
-        self.in_flight.push((req.path.clone(), req.options));
-        self.prefetching += usize::from(is_prefetch);
-        Some((req, is_prefetch))
+        Some((req, Task::Source))
     }
 
     /// 先読みの依頼を置き換える。もう読んでいるものは、その結果が届くので除く。
@@ -280,6 +330,7 @@ impl Shared {
 pub struct Loader {
     shared: Arc<Shared>,
     rx: Receiver<Response>,
+    source_rx: Receiver<SourceResponse>,
 }
 
 impl Loader {
@@ -289,6 +340,7 @@ impl Loader {
             ..Shared::default()
         });
         let (res_tx, rx) = channel::<Response>();
+        let (source_tx, source_rx) = channel::<SourceResponse>();
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         // 1本は表示する画像のために空けておき、残りで先読みする。先読みする枚数は変わらないので、
         // 増やしても使うメモリはほとんど変わらない。
@@ -299,11 +351,12 @@ impl Loader {
         };
         for i in 0..threads {
             let (shared, ctx, res_tx) = (shared.clone(), ctx.clone(), res_tx.clone());
+            let source_tx = source_tx.clone();
             std::thread::Builder::new()
                 .name(format!("image-loader-{i}"))
                 .spawn(move || {
                     loop {
-                        let (req, is_prefetch) = {
+                        let (req, task) = {
                             let mut q = shared.lock();
                             loop {
                                 if q.closed {
@@ -315,11 +368,23 @@ impl Loader {
                                 q = shared.wake.wait(q).unwrap_or_else(PoisonError::into_inner);
                             }
                         };
-                        // 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            load(&ctx, &req, &shared.preload)
-                        }))
-                        .unwrap_or_else(|_| Err("decoder panicked".into()));
+                        if task == Task::Source {
+                            let result = catch_panic(|| load_source(&req));
+                            shared.lock().prefetching -= 1;
+                            shared.wake.notify_one();
+                            let resp = SourceResponse {
+                                path: req.path,
+                                options: req.options,
+                                result,
+                            };
+                            if source_tx.send(resp).is_err() {
+                                return;
+                            }
+                            ctx.request_repaint();
+                            continue;
+                        }
+                        let is_prefetch = task == Task::Prefetch;
+                        let result = catch_panic(|| load(&ctx, &req, &shared.preload));
                         shared.lock().prefetching -= usize::from(is_prefetch);
                         shared.wake.notify_one();
                         let resp = Response {
@@ -336,7 +401,11 @@ impl Loader {
                 })
                 .expect("failed to spawn loader thread");
         }
-        Self { shared, rx }
+        Self {
+            shared,
+            rx,
+            source_rx,
+        }
     }
 
     fn lock_preload(&self) -> MutexGuard<'_, Option<Preload>> {
@@ -377,6 +446,34 @@ impl Loader {
         self.shared.wake.notify_all();
     }
 
+    /// 元の画素の読み直しの結果を1つ受け取る。
+    pub fn try_recv_source(&self) -> Option<SourceResponse> {
+        self.source_rx.try_recv().ok()
+    }
+
+    /// 画素を手放した画像の、元の画素だけを読み直す。依頼は最後の1つだけを残す。
+    pub fn request_source(&self, path: PathBuf, options: LoadOptions, urgent: bool) {
+        self.shared.lock().source = Some(SourceRequest {
+            path,
+            options,
+            urgent,
+        });
+        self.shared.wake.notify_all();
+    }
+
+    /// まだ始めていない読み直しを急がせる。
+    pub fn hurry_source(&self) {
+        if let Some(s) = &mut self.shared.lock().source {
+            s.urgent = true;
+        }
+        self.shared.wake.notify_all();
+    }
+
+    /// まだ始めていない読み直しをやめる。
+    pub fn cancel_source(&self) {
+        self.shared.lock().source = None;
+    }
+
     pub fn prefetch(&self, reqs: Vec<Request>) {
         self.shared.lock().set_prefetch(reqs);
         self.shared.wake.notify_all();
@@ -397,6 +494,28 @@ const MAX_UPLOAD_PIXELS: u64 = 4_000_000;
 /// 静止画の原寸をGPUに送るか。
 pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
     width.max(height) <= max_side && width as u64 * height as u64 <= MAX_UPLOAD_PIXELS
+}
+
+/// 元の画素を持ち続けると、メモリを多く使う大きさか。小さい画像は手放しても得が少ないので、
+/// すぐに拡大できるよう、いつも残す。
+fn is_large(width: u32, height: u32) -> bool {
+    width as u64 * height as u64 > MAX_UPLOAD_PIXELS
+}
+
+/// 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
+fn catch_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err("decoder panicked".into()))
+}
+
+/// 元の画素だけを読む。
+fn load_source(req: &Request) -> Result<Arc<RgbaImage>, String> {
+    let decoded = decode::decode(&req.path, req.options.animate)?;
+    let turns = req
+        .options
+        .rotate
+        .quarter_turns(decoded.width(), decoded.height());
+    Ok(Arc::new(rotate(decoded.first.image, turns)))
 }
 
 /// デコードして向きを直し、縮めた段を作る。
@@ -487,6 +606,9 @@ fn load(
         }),
         _ => None,
     };
+    // 画面用の縮小ができていれば、大きい元の画素は手放す。
+    let source =
+        source.filter(|_| req.keep_source || prescaled.is_none() || !is_large(width, height));
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = prepared.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
@@ -652,6 +774,7 @@ mod tests {
                 rotate: RotateOption::None,
             },
             prescale: None,
+            keep_source: false,
         }
     }
 
@@ -661,13 +784,13 @@ mod tests {
             prefetch: ["a", "b", "c"].map(request).into(),
             ..Queue::default()
         };
-        let (a, prefetch) = q.next(2).unwrap();
-        assert!(prefetch && a.path == *"a");
+        let (a, task) = q.next(2).unwrap();
+        assert!(task == Task::Prefetch && a.path == *"a");
         assert!(q.next(2).is_some());
         assert!(q.next(2).is_none(), "先読みは2本まで");
         q.current = Some(request("x"));
-        let (x, prefetch) = q.next(2).unwrap();
-        assert!(!prefetch && x.path == *"x");
+        let (x, task) = q.next(2).unwrap();
+        assert!(task == Task::Show && x.path == *"x");
         q.received(&a.path, &a.options);
         q.prefetching -= 1;
         assert_eq!(q.next(2).unwrap().0.path, PathBuf::from("c"));
@@ -695,6 +818,31 @@ mod tests {
         other.options.rotate = RotateOption::Half;
         q.current = Some(other);
         assert!(q.next(2).is_some());
+    }
+
+    #[test]
+    fn queue_reads_the_source_after_prefetch_unless_urgent() {
+        let source = |urgent| {
+            let r = request("shown");
+            Some(SourceRequest {
+                path: r.path,
+                options: r.options,
+                urgent,
+            })
+        };
+        let mut q = Queue {
+            prefetch: ["a", "b"].map(request).into(),
+            source: source(false),
+            ..Queue::default()
+        };
+        assert_eq!(q.next(2).unwrap().1, Task::Prefetch);
+        assert_eq!(q.next(2).unwrap().1, Task::Prefetch);
+        assert!(q.next(2).is_none(), "急がない読み直しは、空いてから");
+        q.source.as_mut().unwrap().urgent = true;
+        assert_eq!(q.next(2).unwrap().1, Task::Source, "急ぐなら空けた1本で");
+        q.prefetching = 0;
+        q.source = source(false);
+        assert_eq!(q.next(2).unwrap().1, Task::Source);
     }
 
     #[test]
