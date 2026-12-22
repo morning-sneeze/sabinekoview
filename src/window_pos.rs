@@ -4,7 +4,7 @@
 //! モニター構成が変わって画面の外になる場合は、画面の中に収める。
 //! Windows では、OS からモニターの作業領域（タスクバーを除いた広さ）を取って補正する。
 
-use egui::{Pos2, Rect, Vec2, pos2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 /// 保存してあった位置と大きさ（論理ピクセル）と、そのときの拡大率。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +31,10 @@ pub fn restore(saved: Option<Saved>) -> Option<Pos2> {
     let saved = saved?;
     let (work, scale) = platform::work_area(saved)?;
     let size = saved.outer * scale;
+    // Windows の外枠には、左右と下に見えない縁（約8）が含まれる。画面の端に付けたウィンドウを
+    // 縁の分だけずらしてしまわないよう、その分のはみ出しは許す。
+    let edge = if cfg!(windows) { 8.0 * scale } else { 0.0 };
+    let work = Rect::from_min_max(work.min - vec2(edge, 0.0), work.max + vec2(edge, edge));
     let p = fit_into(Rect::from_min_size(saved.pos * scale, size), work);
     Some(Pos2::new(p.x / scale, p.y / scale))
 }

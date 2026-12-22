@@ -1,4 +1,4 @@
-# SabiView
+# SabiNekoView
 
 MassiGra 0.45 の操作の仕様を受け継ぐ画像ビューアーです。Rust で書いています。
 対象は Windows 10/11 と Linux（X11・Wayland）の 64bit です。
@@ -20,11 +20,11 @@ MassiGra 0.45 の操作の仕様を受け継ぐ画像ビューアーです。Rus
 - 同じフォルダー内の前後・最初・最後のファイルへ移る（名前の自然順）
 - 全画面表示
 - 表示言語は日本語と英語（OSの設定に従うか、メニューで選ぶ）
-- 設定は実行ファイルと同じフォルダーの `sabiview.toml` に保存する（ポータブル運用）
+- 設定は実行ファイルと同じフォルダーの `sabinekoview.toml` に保存する（ポータブル運用）。前の名前の `sabiview.toml` しか無いときは、それを読んで引き継ぐ
 
 ## 開き方
 
-- 実行ファイルに画像ファイル（またはフォルダー）を渡す：`sabiview 画像.png`
+- 実行ファイルに画像ファイル（またはフォルダー）を渡す：`sabinekoview 画像.png`
 - ウィンドウに画像ファイルをドロップする
 
 （「開く」ダイアログは段階3で入れます）
@@ -57,8 +57,8 @@ Linux で動かすには、実行時に Vulkan（または OpenGL ES）のドラ
 （ビルド時には要りません。どれも実行時に読み込むだけで、同梱はしません）。
 Ubuntu / Linux Mint では、ふつうは最初から入っています（`libvulkan1`、`mesa-vulkan-drivers`、`libxkbcommon-x11-0` など）。
 
-CI で作った Linux 版は `sabiview-linux-x86_64.tar.gz` です。展開すると実行権限の付いた `sabiview` ができます。
-起動に失敗したときは、実行ファイルと同じフォルダーの `sabiview-error.log` に理由が書かれます。
+CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開すると実行権限の付いた `sabinekoview` ができます。
+起動に失敗したときは、実行ファイルと同じフォルダーの `sabinekoview-error.log` に理由が書かれます。
 
 ## 方針
 

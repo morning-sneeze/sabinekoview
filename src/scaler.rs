@@ -26,6 +26,20 @@ pub struct Scaled {
     pub texture: TextureHandle,
 }
 
+/// 拡大縮小して、テクスチャにする。
+pub fn run(ctx: &egui::Context, source: &RgbaImage, key: ScaleKey) -> Scaled {
+    upload(ctx, &resample::resize(source, &key.params), key)
+}
+
+/// 拡大縮小した画素をテクスチャにする。
+pub fn upload(ctx: &egui::Context, out: &RgbaImage, key: ScaleKey) -> Scaled {
+    let size = [out.width() as usize, out.height() as usize];
+    let color = ColorImage::from_rgba_unmultiplied(size, out.as_raw());
+    // 画面の画素と1対1で描くので、補間はしない。
+    let texture = ctx.load_texture("scaled", color, TextureOptions::NEAREST);
+    Scaled { key, texture }
+}
+
 pub struct Scaler {
     tx: Sender<Job>,
     pub rx: Receiver<Scaled>,
@@ -42,18 +56,7 @@ impl Scaler {
                     while let Ok(newer) = job_rx.try_recv() {
                         job = newer;
                     }
-                    let out = resample::resize(&job.source, &job.key.params);
-                    let size = [out.width() as usize, out.height() as usize];
-                    let color = ColorImage::from_rgba_unmultiplied(size, out.as_raw());
-                    // 画面の画素と1対1で描くので、補間はしない。
-                    let texture = ctx.load_texture("scaled", color, TextureOptions::NEAREST);
-                    if res_tx
-                        .send(Scaled {
-                            key: job.key,
-                            texture,
-                        })
-                        .is_err()
-                    {
+                    if res_tx.send(run(&ctx, &job.source, job.key)).is_err() {
                         break;
                     }
                     ctx.request_repaint();

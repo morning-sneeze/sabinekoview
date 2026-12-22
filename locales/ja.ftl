@@ -1,4 +1,4 @@
-# SabiView 日本語
+# SabiNekoView 日本語
 # { $app } にはアプリ名が入る。
 
 menu-file = ファイル

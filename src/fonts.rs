@@ -1,5 +1,8 @@
 //! 画面の文字に使うフォント。フォントは同梱せず（eguiの既定フォントも使わない）、OSに入っているものを読む。
 //! 欧文の基本フォントの後ろに、日本語→中国語→韓国語→その他の順で代わりのフォントをつなぐ。
+//!
+//! すべてを読むと時間がかかる（Windows の初回の起動で数秒）ので、2段に分ける。最初の描画には欧文と日本語の
+//! 1つだけを使い（`quick_font_definitions`）、残りは裏で読んで後から足す（`build_font_definitions`）。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +29,22 @@ const LATIN_MONO: &[&str] = &[
     "Noto Sans Mono",
     "DejaVu Sans Mono",
     "Liberation Mono",
+];
+
+/// `FALLBACK_FAMILIES` の先頭から数えた、日本語のフォントの数。
+const JAPANESE_FAMILIES: usize = 11;
+
+/// 最初の描画に使うフォントのファイル（Windows の Fonts フォルダーの中の名前）。
+/// フォルダー全体を調べずに済むよう、決まった名前のものだけを開く。
+#[cfg(windows)]
+const QUICK_FILES: &[&str] = &[
+    "segoeui.ttf",
+    "CascadiaMono.ttf",
+    "consola.ttf",
+    "YuGothM.ttc",
+    "YuGothR.ttc",
+    "meiryo.ttc",
+    "msgothic.ttc",
 ];
 
 /// 代わりのフォント（見つかったものをすべて、この順でつなぐ）。WindowsとLinuxの代表的なものを並べる。
@@ -122,6 +141,44 @@ impl Loader {
 
 /// 設定で指定されたフォントファイル（あれば）を先頭に、OSのフォントを後ろにつないだ定義を作る。
 pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, FontReport) {
+    let mut db = Database::new();
+    db.load_system_fonts();
+    definitions(db, user_font, false)
+}
+
+/// 最初の描画のための定義。欧文と、日本語のフォント1つだけを読む。
+/// 見た目が変わらないよう、選ぶ順番は `build_font_definitions` と同じ。
+pub fn quick_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, FontReport) {
+    let mut db = Database::new();
+    load_quick_fonts(&mut db);
+    let quick = definitions(db, user_font, true);
+    // 決まった名前のフォントが1つも無ければ、全部を調べる。
+    if quick.0.font_data.is_empty() {
+        return build_font_definitions(user_font);
+    }
+    quick
+}
+
+#[cfg(windows)]
+fn load_quick_fonts(db: &mut Database) {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let dir = Path::new(&root).join("Fonts");
+    for name in QUICK_FILES {
+        let _ = db.load_font_file(dir.join(name));
+    }
+}
+
+/// Windows 以外では、フォントの場所が決まっていないので全部を調べる（見出しだけを読むので速い）。
+#[cfg(not(windows))]
+fn load_quick_fonts(db: &mut Database) {
+    db.load_system_fonts();
+}
+
+fn definitions(
+    db: Database,
+    user_font: Option<&Path>,
+    quick: bool,
+) -> (FontDefinitions, FontReport) {
     let mut defs = FontDefinitions::empty();
     let mut report = FontReport::default();
     let mut proportional: Vec<String> = Vec::new();
@@ -140,8 +197,6 @@ pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, Fon
         }
     }
 
-    let mut db = Database::new();
-    db.load_system_fonts();
     let mut loader = Loader {
         db,
         cache: HashMap::new(),
@@ -166,10 +221,18 @@ pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, Fon
     {
         monospace.push(n);
     }
-    let fallbacks: Vec<String> = FALLBACK_FAMILIES
-        .iter()
-        .filter_map(|f| add(f, &mut defs, &mut report))
-        .collect();
+    let fallbacks: Vec<String> = if quick {
+        FALLBACK_FAMILIES[..JAPANESE_FAMILIES]
+            .iter()
+            .find_map(|f| add(f, &mut defs, &mut report))
+            .into_iter()
+            .collect()
+    } else {
+        FALLBACK_FAMILIES
+            .iter()
+            .filter_map(|f| add(f, &mut defs, &mut report))
+            .collect()
+    };
     for n in fallbacks {
         if !proportional.contains(&n) {
             proportional.push(n.clone());
@@ -192,4 +255,25 @@ pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, Fon
     defs.families.insert(FontFamily::Proportional, proportional);
     defs.families.insert(FontFamily::Monospace, monospace);
     (defs, report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_fonts_are_a_prefix_of_all_fonts() {
+        assert_eq!(FALLBACK_FAMILIES[JAPANESE_FAMILIES - 1], "TakaoPGothic");
+        let (quick, _) = quick_font_definitions(None);
+        let (all, _) = build_font_definitions(None);
+        // 後から足しても、最初に使ったフォントの順番は変わらない（文字の見た目が変わらない）。
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            assert!(
+                all.families[&family].starts_with(&quick.families[&family]),
+                "{family:?}: {:?} / {:?}",
+                quick.families[&family],
+                all.families[&family]
+            );
+        }
+    }
 }

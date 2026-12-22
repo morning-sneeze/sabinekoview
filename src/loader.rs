@@ -1,18 +1,107 @@
 //! 画像の読み込み（別スレッド）と、表示用の縮小画像の段の作成。
-//! 表示中のファイルを最優先で読み、手が空いたら前後のファイルを先読みする。
+//! 表示するファイルを最優先で読み、並行して前後のファイルを先読みする。
+//! 画面の大きさに合わせた高画質の縮小もここで済ませ、送った瞬間に仕上がった画像を出せるようにする。
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::RgbaImage;
 
-use crate::anim_stream::AnimStream;
-use crate::decode::{self, Decoded};
+use crate::anim_stream::{AnimSource, AnimStream};
+use crate::decode;
+use crate::resample::Params;
+use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
+
+/// デコードして向きを直し、縮めた段まで作ったもの。あとはテクスチャにするだけ。
+struct Prepared {
+    /// levels[0] が原寸。
+    levels: Vec<Arc<RgbaImage>>,
+    quarter_turns: u8,
+    opaque: bool,
+    format: String,
+    truncated: bool,
+    delay: Duration,
+    animation: Option<AnimSource>,
+    bits_per_pixel: u16,
+    /// ここまでにかかった時間。
+    time: Duration,
+}
+
+/// 読み終えた画像の画素。GPU の準備ができる前に、仮の表示をするのに使う。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Picture {
+    pub path: PathBuf,
+    /// levels[0] が原寸（回転オプションで回したあと）、次からは半分ずつ。
+    pub levels: Vec<Arc<RgbaImage>>,
+    pub animated: bool,
+}
+
+/// 起動してすぐ（ウィンドウを作るのと並行して）始めた読み込み。最初に表示する画像に使う。
+pub struct Preload {
+    path: PathBuf,
+    animate: bool,
+    rotate: RotateOption,
+    /// 読み終えた（`thread` を待っても止まらない）。
+    ready: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<Result<Prepared, String>>,
+}
+
+impl Preload {
+    /// 読み終えたら、その画素を `picture` にも送る。
+    pub fn start(
+        path: PathBuf,
+        animate: bool,
+        rotate: RotateOption,
+        picture: Option<Sender<Picture>>,
+    ) -> Option<Self> {
+        let p = path.clone();
+        let ready = Arc::new(AtomicBool::new(false));
+        let done = ready.clone();
+        let thread = std::thread::Builder::new()
+            .name("preload".into())
+            .spawn(move || {
+                let result = prepare(&p, animate, rotate);
+                // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
+                done.store(true, Ordering::Release);
+                if let (Some(tx), Ok(prepared)) = (picture, &result) {
+                    let _ = tx.send(Picture {
+                        path: p,
+                        levels: prepared.levels.clone(),
+                        animated: prepared.animation.is_some(),
+                    });
+                }
+                result
+            })
+            .ok()?;
+        Some(Self {
+            path,
+            animate,
+            rotate,
+            ready,
+            thread,
+        })
+    }
+
+    fn is_for(&self, req: &Request) -> bool {
+        self.path == req.path
+            && self.animate == req.options.animate
+            && self.rotate == req.options.rotate
+    }
+
+    /// 同じ画像の依頼なら、読み終えるのを待って結果を返す。
+    fn take_for(slot: &Mutex<Option<Self>>, req: &Request) -> Option<Result<Prepared, String>> {
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let preload = slot.take_if(|p| p.is_for(req))?;
+        drop(slot);
+        preload.thread.join().ok()
+    }
+}
 
 /// 1枚のフレームのテクスチャ。表示用の段（原寸、1/2、1/4 …）を持つ。
 pub struct FrameTextures {
@@ -43,8 +132,10 @@ pub struct LoadedImage {
     pub shown_frame: usize,
     /// テクスチャを作ったときの条件（アニメーションで中身を入れ替えるときに使う）。
     pub texture_options: TextureOptions,
-    /// 原寸がGPUの上限を超える場合は base_level > 0。
+    /// 大きい画像の原寸はGPUに送らないので base_level > 0（原寸に近い表示は拡大縮小エンジンが作る）。
     pub base_level: usize,
+    /// 読み込みのときに済ませた、画面用の拡大縮小の結果。表示するときに取り出す。
+    pub prescaled: Option<Scaled>,
     pub file_size: u64,
     /// ファイルの更新日時。
     pub modified: Option<SystemTime>,
@@ -96,116 +187,264 @@ impl LoadOptions {
     }
 }
 
-#[derive(Debug, Clone)]
+/// 画像の大きさ（回したあと）から、画面用の拡大縮小の条件を決める。
+pub type PrescaleFn = Arc<dyn Fn(u32, u32) -> Option<Params> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Request {
-    pub id: u64,
     pub path: PathBuf,
     pub options: LoadOptions,
+    /// 画面用の拡大縮小まで済ませる（先読みのとき）。表示を待っている画像では None にして、
+    /// 粗い縮小でもすぐに見せ、高画質の縮小はそのあとで作る。
+    pub prescale: Option<PrescaleFn>,
 }
 
 pub struct Response {
-    pub id: u64,
     pub path: PathBuf,
     pub prefetch: bool,
     pub options: LoadOptions,
     pub result: Result<LoadedImage, String>,
 }
 
-enum Message {
-    /// 表示する画像。たまった依頼は最後のものだけ処理する（キーを押し続けたとき用）。
-    Current(Request),
-    /// 先読み。前の先読みの依頼は置き換える。
-    Prefetch(Vec<Request>),
+/// 読み込みの依頼。表示する画像は最後のものだけ、先読みは最後に頼まれた組だけを残す。
+#[derive(Default)]
+struct Queue {
+    current: Option<Request>,
+    prefetch: VecDeque<Request>,
+    /// 今読んでいるか、読み終えて受け取りを待っているファイル。同じものを二重に読まない。
+    in_flight: Vec<(PathBuf, LoadOptions)>,
+    /// 先読みに使っているスレッドの数。
+    prefetching: usize,
+    closed: bool,
+}
+
+impl Queue {
+    fn is_in_flight(&self, r: &Request) -> bool {
+        self.in_flight
+            .iter()
+            .any(|(p, o)| *p == r.path && o.same_result(&r.options))
+    }
+
+    /// 次に読むもの。先読みは `max_prefetch` 本までにして、表示する画像のためのスレッドを空けておく。
+    fn next(&mut self, max_prefetch: usize) -> Option<(Request, bool)> {
+        // 先読みで読んでいる最中なら、その結果を表示に使うので読まない。
+        let current = self.current.take().filter(|r| !self.is_in_flight(r));
+        let (req, is_prefetch) = match current {
+            Some(r) => (r, false),
+            None if self.prefetching < max_prefetch => loop {
+                let r = self.prefetch.pop_front()?;
+                if !self.is_in_flight(&r) {
+                    break (r, true);
+                }
+            },
+            None => return None,
+        };
+        self.in_flight.push((req.path.clone(), req.options));
+        self.prefetching += usize::from(is_prefetch);
+        Some((req, is_prefetch))
+    }
+
+    /// 先読みの依頼を置き換える。もう読んでいるものは、その結果が届くので除く。
+    fn set_prefetch(&mut self, reqs: Vec<Request>) {
+        self.prefetch = reqs.into_iter().filter(|r| !self.is_in_flight(r)).collect();
+    }
+
+    /// 画面の側が結果を受け取った。
+    fn received(&mut self, path: &Path, options: &LoadOptions) {
+        if let Some(i) = self
+            .in_flight
+            .iter()
+            .position(|(p, o)| p == path && o.same_result(options))
+        {
+            self.in_flight.swap_remove(i);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    preload: Mutex<Option<Preload>>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub struct Loader {
-    tx: Sender<Message>,
-    pub rx: Receiver<Response>,
+    shared: Arc<Shared>,
+    rx: Receiver<Response>,
 }
 
 impl Loader {
-    pub fn new(ctx: egui::Context) -> Self {
-        let (tx, msg_rx) = channel::<Message>();
+    pub fn new(ctx: egui::Context, preload: Option<Preload>) -> Self {
+        let shared = Arc::new(Shared {
+            preload: Mutex::new(preload),
+            ..Shared::default()
+        });
         let (res_tx, rx) = channel::<Response>();
-        std::thread::Builder::new()
-            .name("image-loader".into())
-            .spawn(move || {
-                let mut current: Option<Request> = None;
-                let mut prefetch: VecDeque<Request> = VecDeque::new();
-                loop {
-                    // 何もすることがなければ、次の依頼を待つ。
-                    if current.is_none() && prefetch.is_empty() {
-                        match msg_rx.recv() {
-                            Ok(m) => take(m, &mut current, &mut prefetch),
-                            Err(_) => break,
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        // 1本は表示する画像のために空けておき、残りで先読みする。先読みする枚数は変わらないので、
+        // 増やしても使うメモリはほとんど変わらない。
+        let threads = match cores {
+            0..=3 => 2,
+            4..=7 => 3,
+            _ => 4,
+        };
+        for i in 0..threads {
+            let (shared, ctx, res_tx) = (shared.clone(), ctx.clone(), res_tx.clone());
+            std::thread::Builder::new()
+                .name(format!("image-loader-{i}"))
+                .spawn(move || {
+                    loop {
+                        let (req, is_prefetch) = {
+                            let mut q = shared.lock();
+                            loop {
+                                if q.closed {
+                                    return;
+                                }
+                                if let Some(job) = q.next(threads - 1) {
+                                    break job;
+                                }
+                                q = shared.wake.wait(q).unwrap_or_else(PoisonError::into_inner);
+                            }
+                        };
+                        // 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            load(&ctx, &req, &shared.preload)
+                        }))
+                        .unwrap_or_else(|_| Err("decoder panicked".into()));
+                        shared.lock().prefetching -= usize::from(is_prefetch);
+                        shared.wake.notify_one();
+                        let resp = Response {
+                            path: req.path,
+                            prefetch: is_prefetch,
+                            options: req.options,
+                            result,
+                        };
+                        if res_tx.send(resp).is_err() {
+                            return;
                         }
+                        ctx.request_repaint();
                     }
-                    while let Ok(m) = msg_rx.try_recv() {
-                        take(m, &mut current, &mut prefetch);
-                    }
-                    let (req, is_prefetch) = match current.take() {
-                        Some(r) => (r, false),
-                        None => match prefetch.pop_front() {
-                            Some(r) => (r, true),
-                            None => continue,
-                        },
-                    };
-                    let result = load(&ctx, &req);
-                    let resp = Response {
-                        id: req.id,
-                        path: req.path,
-                        prefetch: is_prefetch,
-                        options: req.options,
-                        result,
-                    };
-                    if res_tx.send(resp).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            })
-            .expect("failed to spawn loader thread");
-        Self { tx, rx }
+                })
+                .expect("failed to spawn loader thread");
+        }
+        Self { shared, rx }
+    }
+
+    fn lock_preload(&self) -> MutexGuard<'_, Option<Preload>> {
+        let slot = &self.shared.preload;
+        slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 起動してすぐ読み始めた画像を、もう読み終えているか。
+    pub fn is_preloaded(&self) -> bool {
+        let slot = self.lock_preload();
+        slot.as_ref()
+            .is_some_and(|p| p.ready.load(Ordering::Acquire))
+    }
+
+    /// 起動してすぐ読み始めた画像の依頼で、もう読み終えていれば、その場で仕上げて返す。
+    pub fn take_preloaded(
+        &self,
+        ctx: &egui::Context,
+        req: &Request,
+    ) -> Option<Result<LoadedImage, String>> {
+        let ready = {
+            let slot = self.lock_preload();
+            slot.as_ref()
+                .is_some_and(|p| p.is_for(req) && p.ready.load(Ordering::Acquire))
+        };
+        ready.then(|| load(ctx, req, &self.shared.preload))
+    }
+
+    /// 読み終えた結果を1つ受け取る。
+    pub fn try_recv(&self) -> Option<Response> {
+        let resp = self.rx.try_recv().ok()?;
+        self.shared.lock().received(&resp.path, &resp.options);
+        Some(resp)
     }
 
     pub fn request(&self, req: Request) {
-        let _ = self.tx.send(Message::Current(req));
+        self.shared.lock().current = Some(req);
+        self.shared.wake.notify_all();
     }
 
     pub fn prefetch(&self, reqs: Vec<Request>) {
-        let _ = self.tx.send(Message::Prefetch(reqs));
+        self.shared.lock().set_prefetch(reqs);
+        self.shared.wake.notify_all();
     }
 }
 
-fn take(m: Message, current: &mut Option<Request>, prefetch: &mut VecDeque<Request>) {
-    match m {
-        Message::Current(r) => *current = Some(r),
-        Message::Prefetch(rs) => *prefetch = rs.into(),
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.shared.lock().closed = true;
+        self.shared.wake.notify_all();
     }
 }
 
-fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
+/// 静止画の原寸をGPUに送る上限（画素数）。これより大きい画像は、縮めた段だけを送る。
+/// 原寸の転送は画面のスレッドで行われるので、大きいと操作が止まる。
+const MAX_UPLOAD_PIXELS: u64 = 4_000_000;
+
+/// 静止画の原寸をGPUに送るか。
+pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
+    width.max(height) <= max_side && width as u64 * height as u64 <= MAX_UPLOAD_PIXELS
+}
+
+/// デコードして向きを直し、縮めた段を作る。
+fn prepare(path: &Path, animate: bool, rotate_option: RotateOption) -> Result<Prepared, String> {
     let start = Instant::now();
+    let decoded = decode::decode(path, animate)?;
+    let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
+    // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
+    let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
+    let levels = build_levels(rotate(decoded.first.image, turns), opaque);
+    Ok(Prepared {
+        levels: levels.into_iter().map(Arc::new).collect(),
+        quarter_turns: turns,
+        opaque,
+        format: decoded.format,
+        truncated: decoded.truncated,
+        delay: decoded.first.delay,
+        animation: decoded.animation,
+        bits_per_pixel: decoded.bits_per_pixel,
+        time: start.elapsed(),
+    })
+}
+
+fn load(
+    ctx: &egui::Context,
+    req: &Request,
+    preload: &Mutex<Option<Preload>>,
+) -> Result<LoadedImage, String> {
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
-    let decoded: Decoded = decode::decode(&req.path, req.options.animate)?;
-    let turns = req
-        .options
-        .rotate
-        .quarter_turns(decoded.width(), decoded.height());
-    let (width, height) = if turns % 2 == 1 {
-        (decoded.height(), decoded.width())
-    } else {
-        (decoded.width(), decoded.height())
-    };
+    let prepared = Preload::take_for(preload, req)
+        .unwrap_or_else(|| prepare(&req.path, req.options.animate, req.options.rotate))?;
+    let start = Instant::now();
+    let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
+    let levels = prepared.levels;
+    let (width, height) = levels[0].dimensions();
     let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
-    let has_alpha = decoded.first.image.pixels().any(|p| p[3] < 255);
-    let levels = build_levels(rotate(decoded.first.image, turns));
+    // アニメーションは拡大縮小エンジンを通さないので、原寸も送る。
+    let animated = prepared.animation.is_some();
     let base_level = levels
         .iter()
-        .position(|l| l.width() as usize <= max && l.height() as usize <= max)
+        .position(|l| {
+            let (w, h) = l.dimensions();
+            if animated {
+                w.max(h) as usize <= max
+            } else {
+                uploads_original(w, h, max as u32)
+            }
+        })
         .unwrap_or(levels.len() - 1);
     let textures = levels
         .iter()
@@ -218,11 +457,22 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         })
         .collect();
     // 拡大縮小エンジンのために、元の画素も残す。
-    let source = levels.into_iter().next().map(Arc::new);
+    let source = levels.into_iter().next();
+    let prescaled = match (&source, &req.prescale) {
+        (Some(source), Some(prescale)) if !animated => prescale(width, height).map(|params| {
+            let key = ScaleKey {
+                path: req.path.clone(),
+                params,
+            };
+            scaler::run(ctx, source, key)
+        }),
+        _ => None,
+    };
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
-    let stream = decoded.animation.map(|source| {
+    let stream = prepared.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
-            build_levels(rotate(img, turns))
+            let opaque = is_opaque(&img);
+            build_levels(rotate(img, turns), opaque)
                 .into_iter()
                 .skip(base_level)
                 .map(|l| {
@@ -237,22 +487,23 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         width,
         height,
         quarter_turns: turns,
-        format: decoded.format,
-        truncated: decoded.truncated,
+        format: prepared.format,
+        truncated: prepared.truncated,
         frames: vec![FrameTextures {
             textures,
-            delay: decoded.first.delay,
+            delay: prepared.delay,
         }],
         source,
         stream,
         shown_frame: 0,
         texture_options: req.options.texture_options,
         base_level,
+        prescaled,
         file_size,
         modified,
-        bits_per_pixel: decoded.bits_per_pixel,
-        has_alpha,
-        load_time: start.elapsed(),
+        bits_per_pixel: prepared.bits_per_pixel,
+        has_alpha: !opaque,
+        load_time: prepared.time + start.elapsed(),
     })
 }
 
@@ -272,7 +523,7 @@ const MIN_LEVEL_SIDE: u32 = 64;
 
 /// 原寸から 1/2 ずつ縮めた段を作る（GPUのミップマップの代わり。大きく縮小しても荒れにくくする）。
 /// 本格的な拡大縮小エンジン（Lanczos3 など）は別に入れる。
-pub fn build_levels(base: RgbaImage) -> Vec<RgbaImage> {
+pub fn build_levels(base: RgbaImage, opaque: bool) -> Vec<RgbaImage> {
     let mut levels = vec![base];
     loop {
         let last = levels.last().expect("non-empty");
@@ -282,26 +533,56 @@ pub fn build_levels(base: RgbaImage) -> Vec<RgbaImage> {
         {
             break;
         }
-        let next = halve(last);
+        let next = halve(last, opaque);
         levels.push(next);
     }
     levels
 }
 
+/// 透明な画素が1つも無いか。まとめて調べると速いので、1万画素ほどずつ見る。
+fn is_opaque(img: &RgbaImage) -> bool {
+    let alpha = u32::from_ne_bytes([0, 0, 0, 255]);
+    img.as_raw().chunks(1 << 15).all(|block| {
+        let and = block
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .fold(u32::MAX, |a, p| a & u32::from_ne_bytes(*p));
+        and & alpha == alpha
+    })
+}
+
+/// `halve` の、透明な画素が無く、幅が偶数のとき用の速い版。結果は同じ。
+fn halve_opaque_row(r0: &[u8], r1: &[u8], out: &mut [u8]) {
+    let pairs = r0.as_chunks::<8>().0.iter().zip(r1.as_chunks::<8>().0);
+    for (o, (a, b)) in out.as_chunks_mut::<4>().0.iter_mut().zip(pairs) {
+        for c in 0..4 {
+            let s = a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16;
+            o[c] = ((s + 2) / 4) as u8;
+        }
+    }
+}
+
 /// 2×2の平均で半分にする。アルファで重みを付けて、透明部分の色がにじまないようにする。
+/// `opaque` は、透明な画素が1つも無いと分かっているときに true にする（速くなる）。
 /// （アニメーションでは毎フレーム呼ぶので、行ごとに切り出して速く回す。4つとも不透明なら単純な平均。）
-pub fn halve(src: &RgbaImage) -> RgbaImage {
+pub fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
     let (w, h) = src.dimensions();
     let nw = w.div_ceil(2);
     let nh = h.div_ceil(2);
     let stride = w as usize * 4;
     let raw = src.as_raw();
     let mut out = vec![0u8; nw as usize * nh as usize * 4];
+    let fast = w % 2 == 0 && opaque;
     for (y, out_row) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
         let y0 = (2 * y).min(h as usize - 1);
         let y1 = (2 * y + 1).min(h as usize - 1);
         let r0 = &raw[y0 * stride..][..stride];
         let r1 = &raw[y1 * stride..][..stride];
+        if fast {
+            halve_opaque_row(r0, r1, out_row);
+            continue;
+        }
         for (x, o) in out_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x0 = (2 * x).min(w as usize - 1) * 4;
             let x1 = (2 * x + 1).min(w as usize - 1) * 4;
@@ -336,13 +617,68 @@ mod tests {
     use super::*;
     use image::Rgba;
 
+    fn request(name: &str) -> Request {
+        Request {
+            path: name.into(),
+            options: LoadOptions {
+                max_texture_side: 8192,
+                texture_options: TextureOptions::LINEAR,
+                animate: true,
+                rotate: RotateOption::None,
+            },
+            prescale: None,
+        }
+    }
+
+    #[test]
+    fn queue_keeps_a_thread_for_the_shown_image() {
+        let mut q = Queue {
+            prefetch: ["a", "b", "c"].map(request).into(),
+            ..Queue::default()
+        };
+        let (a, prefetch) = q.next(2).unwrap();
+        assert!(prefetch && a.path == *"a");
+        assert!(q.next(2).is_some());
+        assert!(q.next(2).is_none(), "先読みは2本まで");
+        q.current = Some(request("x"));
+        let (x, prefetch) = q.next(2).unwrap();
+        assert!(!prefetch && x.path == *"x");
+        q.received(&a.path, &a.options);
+        q.prefetching -= 1;
+        assert_eq!(q.next(2).unwrap().0.path, PathBuf::from("c"));
+    }
+
+    #[test]
+    fn queue_does_not_read_the_same_file_twice() {
+        let mut q = Queue {
+            prefetch: ["a", "a"].map(request).into(),
+            ..Queue::default()
+        };
+        let (a, _) = q.next(2).unwrap();
+        q.current = Some(request("a"));
+        assert!(q.next(2).is_none(), "先読み中の結果を使う");
+        // 読み終えても、受け取るまでは読み直さない。
+        q.prefetching = 0;
+        q.set_prefetch(vec![request("a")]);
+        assert!(q.next(2).is_none());
+        q.received(&a.path, &a.options);
+        assert!(q.next(2).is_none(), "読んでいる間に頼まれた分は残さない");
+        q.prefetch = [request("a")].into();
+        assert!(q.next(2).is_some());
+        // 条件が違えば読み直す。
+        let mut other = request("a");
+        other.options.rotate = RotateOption::Half;
+        q.current = Some(other);
+        assert!(q.next(2).is_some());
+    }
+
     #[test]
     fn halve_sizes_and_values() {
         let mut img = RgbaImage::new(3, 2);
         for (x, y, p) in img.enumerate_pixels_mut() {
             *p = Rgba([(x * 100) as u8, (y * 100) as u8, 0, 255]);
         }
-        let h = halve(&img);
+        let h = halve(&img, false);
         assert_eq!(h.dimensions(), (2, 1));
         assert_eq!(h.get_pixel(0, 0).0, [50, 50, 0, 255]);
         // 奇数幅の端は同じ列を2回使う。
@@ -356,19 +692,37 @@ mod tests {
         img.put_pixel(1, 0, Rgba([0, 255, 0, 0]));
         img.put_pixel(0, 1, Rgba([0, 255, 0, 0]));
         img.put_pixel(1, 1, Rgba([0, 255, 0, 0]));
-        let p = halve(&img).get_pixel(0, 0).0;
+        let p = halve(&img, false).get_pixel(0, 0).0;
         assert_eq!(&p[..3], &[255, 0, 0]);
         assert_eq!(p[3], 64);
     }
 
     #[test]
+    fn fast_halve_gives_the_same_result() {
+        let mut img = RgbaImage::from_fn(10, 7, |x, y| {
+            Rgba([
+                (x * 23 + y * 7) as u8,
+                (x * y * 5) as u8,
+                (y * 31) as u8,
+                255,
+            ])
+        });
+        assert!(is_opaque(&img));
+        let fast = halve(&img, true);
+        let slow = halve(&img, false);
+        assert!(fast == slow);
+        img.get_pixel_mut(9, 6)[3] = 254;
+        assert!(!is_opaque(&img));
+    }
+
+    #[test]
     fn levels_stop_at_min_side() {
-        let levels = build_levels(RgbaImage::new(1000, 300));
+        let levels = build_levels(RgbaImage::new(1000, 300), false);
         let sizes: Vec<_> = levels.iter().map(|l| l.dimensions()).collect();
         assert_eq!(
             sizes,
             [(1000, 300), (500, 150), (250, 75), (125, 38), (63, 19)]
         );
-        assert_eq!(build_levels(RgbaImage::new(10, 10)).len(), 1);
+        assert_eq!(build_levels(RgbaImage::new(10, 10), false).len(), 1);
     }
 }

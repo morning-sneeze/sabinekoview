@@ -7,7 +7,11 @@ mod app_info;
 mod color;
 mod decode;
 mod file_list;
+// Linux では使わないが、計算の部分のテストはどちらでも行う。
+#[cfg_attr(not(windows), allow(dead_code))]
+mod first_paint;
 mod fonts;
+mod gpu;
 mod i18n;
 mod integrity;
 mod loader;
@@ -24,20 +28,18 @@ use settings::Settings;
 
 fn main() -> eframe::Result {
     install_error_log();
+    // GPU の準備は一番時間がかかるので、最初に始める。
+    #[cfg(windows)]
+    let warm_up = gpu::uses_default_backend().then(gpu::warm_up);
 
     // 設定は実行ファイルと同じフォルダ（ポータブル運用）。
     let settings_path = settings::settings_path();
     let mut warnings = Vec::new();
     let settings = match &settings_path {
         Some(path) => {
-            let (s, err) = Settings::load_from(path);
+            let (s, err) = Settings::load_from(&settings::load_path(path));
             if let Some(e) = err {
                 warnings.push(format!("broken:{e}"));
-            }
-            if let Some(dir) = path.parent()
-                && !settings::is_dir_writable(dir)
-            {
-                warnings.push(format!("readonly:{}", dir.display()));
             }
             s
         }
@@ -49,6 +51,25 @@ fn main() -> eframe::Result {
         .skip(1)
         .map(PathBuf::from)
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
+
+    // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
+    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする（全画面で始めるときは除く）。
+    // 開く画像が無くても、ウィンドウだけは先に出す。
+    #[cfg(windows)]
+    let first_paint = (gpu::uses_default_backend()
+        && !(settings.restore_window_state && settings.window_fullscreen))
+        .then(|| first_paint::FirstPaint::start(&settings));
+    #[cfg(not(windows))]
+    let first_paint = None;
+    #[cfg(windows)]
+    let show_early = first_paint.as_ref().map(|f| f.show_early());
+    let settings_dir = settings_path.as_deref().and_then(|p| p.parent());
+    let startup = app::Startup::begin(
+        &settings,
+        settings_dir,
+        initial_path.as_deref(),
+        first_paint,
+    );
 
     // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ、
     // 作業領域（タスクバーを除いた広さ）の中央に置く。前回の位置があれば、そのモニターを使う。
@@ -86,22 +107,33 @@ fn main() -> eframe::Result {
         // 全画面は最初のフレームで app 側から頼む（app.rs の fullscreen_on_start）。
         viewport = viewport.with_maximized(settings.window_maximized);
     }
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         centered: position.is_none(),
         ..Default::default()
     };
 
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        gpu::configure(setup);
+        #[cfg(windows)]
+        if let Some(show) = show_early {
+            setup.display_handle = Some(Box::new(show));
+        }
+    }
+
     let result = eframe::run_native(
         app_info::APP_ID,
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            drop(warm_up);
             Ok(Box::new(app::SabiApp::new(
                 cc,
                 settings,
                 settings_path,
                 warnings,
                 initial_path,
+                startup,
             )))
         }),
     );

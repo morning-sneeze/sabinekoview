@@ -294,6 +294,10 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || rw == 0 || rh == 0 {
         return RgbaImage::new(r.width, r.height);
     }
+    // 等倍なら、その範囲をそのまま写す。
+    if (sw, sh) == (dw, dh) {
+        return image::imageops::crop_imm(src, r.x, r.y, r.width, r.height).to_image();
+    }
     let mx = params.method.effective(dw as f64 / sw as f64);
     let my = params.method.effective(dh as f64 / sh as f64);
     let cols = contributions(sw, dw, r.x as usize, rw, mx);
@@ -306,8 +310,13 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
         .map(|c| c.start + c.weights.len())
         .max()
         .unwrap_or(0);
-    let lut = srgb_to_linear_table();
     let linear = params.linear_light;
+    let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
+    let table = if linear {
+        srgb_to_linear_table()
+    } else {
+        &plain
+    };
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
@@ -321,27 +330,28 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
         for (ci, chunk) in mid.chunks_mut(chunk_rows * rw * 4).enumerate() {
             let cols = &cols;
             s.spawn(move || {
+                // 1行ぶんを乗算済みアルファの f32 に直してから、重みを掛けて足す。
+                let mut line = vec![[0f32; 4]; sw];
                 for (k, out_row) in chunk.chunks_mut(rw * 4).enumerate() {
                     let y = row_lo + ci * chunk_rows + k;
                     let src_row = &src.as_raw()[y * sw * 4..(y + 1) * sw * 4];
-                    for (x, c) in cols.iter().enumerate() {
+                    for (v, p) in line.iter_mut().zip(src_row.as_chunks::<4>().0) {
+                        let a = p[3] as f32 / 255.0;
+                        *v = [
+                            table[p[0] as usize] * a,
+                            table[p[1] as usize] * a,
+                            table[p[2] as usize] * a,
+                            a,
+                        ];
+                    }
+                    for (o, c) in out_row.as_chunks_mut::<4>().0.iter_mut().zip(cols) {
                         let mut acc = [0f32; 4];
-                        for (t, &w) in c.weights.iter().enumerate() {
-                            let p = &src_row[(c.start + t) * 4..(c.start + t) * 4 + 4];
-                            let a = p[3] as f32 / 255.0;
-                            let to = |v: u8| {
-                                if linear {
-                                    lut[v as usize]
-                                } else {
-                                    v as f32 / 255.0
-                                }
-                            };
-                            acc[0] += w * to(p[0]) * a;
-                            acc[1] += w * to(p[1]) * a;
-                            acc[2] += w * to(p[2]) * a;
-                            acc[3] += w * a;
+                        for (&w, p) in c.weights.iter().zip(&line[c.start..]) {
+                            for ch in 0..4 {
+                                acc[ch] += w * p[ch];
+                            }
                         }
-                        out_row[x * 4..x * 4 + 4].copy_from_slice(&acc);
+                        *o = acc;
                     }
                 }
             });
@@ -356,20 +366,26 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
             let rows = &rows;
             let mid = &mid;
             s.spawn(move || {
+                let mut acc = vec![0f32; rw * 4];
                 for (k, out_row) in chunk.chunks_mut(rw * 4).enumerate() {
                     let c = &rows[ci * chunk_rows + k];
-                    for x in 0..rw {
-                        let mut acc = [0f32; 4];
-                        for (t, &w) in c.weights.iter().enumerate() {
-                            let m = &mid[((c.start + t - row_lo) * rw + x) * 4..][..4];
-                            for ch in 0..4 {
-                                acc[ch] += w * m[ch];
-                            }
+                    // 行ごとに足していく（メモリを順に読むので速い）。
+                    acc.fill(0.0);
+                    for (t, &w) in c.weights.iter().enumerate() {
+                        let m = &mid[(c.start + t - row_lo) * rw * 4..][..rw * 4];
+                        for (a, &v) in acc.iter_mut().zip(m) {
+                            *a += w * v;
                         }
+                    }
+                    for (px, acc) in out_row
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(acc.as_chunks::<4>().0)
+                    {
                         let a = acc[3].clamp(0.0, 1.0);
-                        let px = &mut out_row[x * 4..x * 4 + 4];
                         if a <= 1e-6 {
-                            px.copy_from_slice(&[0, 0, 0, 0]);
+                            *px = [0, 0, 0, 0];
                             continue;
                         }
                         for ch in 0..3 {

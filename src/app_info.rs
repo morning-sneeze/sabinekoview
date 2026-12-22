@@ -2,10 +2,10 @@
 //! 名前を変えるときはこのファイルと Cargo.toml の `name`（実行ファイル名）だけを直せばよい。
 
 /// 画面に出すアプリ名。
-pub const APP_NAME: &str = "SabiView";
+pub const APP_NAME: &str = "SabiNekoView";
 
 /// 内部の識別子（設定ファイル名や、OSに渡すアプリIDに使う）。小文字・空白なし。
-pub const APP_ID: &str = "sabiview";
+pub const APP_ID: &str = "sabinekoview";
 
 /// バージョン（Cargo.toml から取る）。
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -14,6 +14,10 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn settings_file_name() -> String {
     format!("{APP_ID}.toml")
 }
+
+/// 前の名前のときの設定ファイル。新しい名前のファイルが無ければ、これを読んで引き継ぐ
+/// （保存は新しい名前で行う）。
+pub const OLD_SETTINGS_FILE_NAMES: &[&str] = &["sabiview.toml"];
 
 #[cfg(test)]
 mod tests {
