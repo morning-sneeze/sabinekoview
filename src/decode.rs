@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 
 use crate::anim_stream::{AnimKind, AnimSource};
@@ -152,6 +153,145 @@ fn decode_jpeg_rgba(bytes: &[u8]) -> Option<RgbaImage> {
     RgbaImage::from_raw(w as u32, h as u32, d.decode().ok()?)
 }
 
+/// PNG を1行ずつ読みながら RGBA にする（元の形式のまま全体を読んでから直すより、メモリが少なくて済む）。
+struct PngRows<'a> {
+    reader: png::Reader<Cursor<&'a [u8]>>,
+    width: u32,
+    height: u32,
+    color: png::ColorType,
+    depth: png::BitDepth,
+    /// 16 ビットの行を 8 ビットに直したもの。
+    narrow: Vec<u8>,
+}
+
+impl<'a> PngRows<'a> {
+    /// 飛び飛びに入っているもの（インターレース）、アニメーション、読めないものは None
+    /// （普通の読み方に任せる）。
+    fn open(bytes: &'a [u8]) -> Option<Self> {
+        let mut d = png::Decoder::new(Cursor::new(bytes));
+        d.set_limits(png::Limits { bytes: usize::MAX });
+        d.set_ignore_text_chunk(true);
+        // パレットや 1〜4 ビットは 8 ビットに広げる（image クレートと同じ）。
+        d.set_transformations(png::Transformations::EXPAND);
+        let reader = d.read_info().ok()?;
+        let info = reader.info();
+        if info.interlaced || info.animation_control.is_some() {
+            return None;
+        }
+        let (width, height) = info.size();
+        let (color, depth) = reader.output_color_type();
+        Some(Self {
+            reader,
+            width,
+            height,
+            color,
+            depth,
+            narrow: Vec::new(),
+        })
+    }
+
+    /// 次の `rows` 行を読んで `out` に足す（終わりに届いたら、そこまで）。壊れていれば None。
+    fn read(&mut self, rows: u32, out: &mut Vec<u8>) -> Option<()> {
+        use png::{BitDepth, ColorType};
+        for _ in 0..rows {
+            let Some(row) = self.reader.next_row().ok()? else {
+                break;
+            };
+            let row = match self.depth {
+                BitDepth::Sixteen => {
+                    self.narrow.clear();
+                    let values = row.data().as_chunks::<2>().0.iter();
+                    self.narrow.extend(values.map(|b| {
+                        let v = u32::from(u16::from_be_bytes(*b));
+                        ((v + 128) / 257) as u8
+                    }));
+                    &self.narrow
+                }
+                _ => row.data(),
+            };
+            let row = row.get(..self.width as usize * self.color.samples())?;
+            match self.color {
+                ColorType::Rgba => out.extend_from_slice(row),
+                ColorType::Rgb => {
+                    let pixels = row.as_chunks::<3>().0.iter();
+                    out.extend(pixels.flat_map(|&[r, g, b]| [r, g, b, 255]));
+                }
+                ColorType::GrayscaleAlpha => {
+                    let pixels = row.as_chunks::<2>().0.iter();
+                    out.extend(pixels.flat_map(|&[v, a]| [v, v, v, a]));
+                }
+                ColorType::Grayscale => out.extend(row.iter().flat_map(|&v| [v, v, v, 255])),
+                ColorType::Indexed => return None,
+            }
+        }
+        Some(())
+    }
+}
+
+fn decode_png_rgba(bytes: &[u8]) -> Option<RgbaImage> {
+    let mut rows = PngRows::open(bytes)?;
+    let (w, h) = (rows.width, rows.height);
+    let mut out = Vec::new();
+    out.try_reserve_exact((w as usize).checked_mul(h as usize)?.checked_mul(4)?)
+        .ok()?;
+    rows.read(h, &mut out)?;
+    RgbaImage::from_raw(w, h, out)
+}
+
+/// PNG の静止画を、上から帯に分けて読む。全体を展開しないので、とても大きい画像でもメモリが少ない。
+/// 結果は `decode` で読んだものと同じ。
+pub struct PngBands<'a> {
+    rows: PngRows<'a>,
+    to_srgb: Option<color::ToSrgb>,
+    /// 次に読む行。
+    next: u32,
+    pub width: u32,
+    pub height: u32,
+    pub bits_per_pixel: u16,
+}
+
+impl<'a> PngBands<'a> {
+    /// PNG でないもの、回す必要があるもの、帯で読めないものは None。
+    pub fn open(bytes: &'a [u8]) -> Option<Self> {
+        if image::guess_format(bytes).ok()? != ImageFormat::Png
+            || integrity::looks_truncated(bytes, ImageFormat::Png)
+        {
+            return None;
+        }
+        let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
+        let orientation = decoder.orientation().ok();
+        if orientation.is_some_and(|o| o != Orientation::NoTransforms) {
+            return None;
+        }
+        let icc = decoder.icc_profile().ok().flatten();
+        let profile = color::png_color_info(bytes, icc).profile();
+        let rows = PngRows::open(bytes)?;
+        Some(Self {
+            to_srgb: profile.as_ref().and_then(color::ToSrgb::new),
+            next: 0,
+            width: rows.width,
+            height: rows.height,
+            bits_per_pixel: original_bpp(bytes, Some(ImageFormat::Png)),
+            rows,
+        })
+    }
+
+    /// 次の `rows` 行（最後は残りだけ）。終わりなら `Some(None)`、壊れていれば None。
+    pub fn next(&mut self, rows: u32) -> Option<Option<RgbaImage>> {
+        let rows = rows.min(self.height - self.next);
+        if rows == 0 {
+            return Some(None);
+        }
+        let mut out = Vec::with_capacity(self.width as usize * rows as usize * 4);
+        self.rows.read(rows, &mut out)?;
+        if let Some(t) = &mut self.to_srgb {
+            t.apply(&mut out);
+        }
+        self.next += rows;
+        RgbaImage::from_raw(self.width, rows, out).map(Some)
+    }
+}
+
 /// 静止画を読み、Exifの向きに従って回転する。
 fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -178,9 +318,11 @@ fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
             DynamicImage::ImageRgba8(color::cmyk_to_rgba(w, h, &data, profile.as_ref()))
         }
         None => {
-            let direct = (format == Some(ImageFormat::Jpeg))
-                .then(|| decode_jpeg_rgba(bytes))
-                .flatten();
+            let direct = match format {
+                Some(ImageFormat::Jpeg) => decode_jpeg_rgba(bytes),
+                Some(ImageFormat::Png) => decode_png_rgba(bytes),
+                _ => None,
+            };
             let mut rgba = match direct {
                 Some(img) => img,
                 None => DynamicImage::from_decoder(decoder)
@@ -248,6 +390,59 @@ mod tests {
         assert!(direct == normal);
         let photo = include_bytes!("../tests/data/cmyk.jpg");
         assert!(decode_jpeg_rgba(photo).is_none(), "CMYK は別の読み方をする");
+    }
+
+    #[test]
+    fn direct_png_matches_the_normal_path() {
+        let v = |x: u32, y: u32, k: u32| (x * 1237 + y * 773 + k * 9001) as u16;
+        let rgba16 = image::ImageBuffer::from_fn(61, 1100, |x, y| {
+            Rgba([v(x, y, 0), v(x, y, 1), v(x, y, 2), v(x, y, 3)])
+        });
+        let src = DynamicImage::ImageRgba16(rgba16);
+        let all = [
+            DynamicImage::ImageRgb16(src.to_rgb16()),
+            DynamicImage::ImageLuma16(src.to_luma16()),
+            DynamicImage::ImageLumaA16(src.to_luma_alpha16()),
+            DynamicImage::ImageRgba8(src.to_rgba8()),
+            DynamicImage::ImageRgb8(src.to_rgb8()),
+            DynamicImage::ImageLuma8(src.to_luma8()),
+            DynamicImage::ImageLumaA8(src.to_luma_alpha8()),
+            src,
+        ];
+        for img in all {
+            let mut buf = Cursor::new(Vec::new());
+            img.write_to(&mut buf, ImageFormat::Png).unwrap();
+            let bytes = buf.into_inner();
+            let direct = decode_png_rgba(&bytes).unwrap();
+            let normal = image::load_from_memory(&bytes).unwrap().into_rgba8();
+            assert!(direct == normal, "{:?}", img.color());
+            let cut = &bytes[..bytes.len() / 2];
+            assert!(decode_png_rgba(cut).is_none(), "途中で切れたもの");
+        }
+    }
+
+    #[test]
+    fn direct_png_reads_palettes_and_low_bit_depths() {
+        for depth in [png::BitDepth::One, png::BitDepth::Two, png::BitDepth::Four] {
+            for color in [png::ColorType::Grayscale, png::ColorType::Indexed] {
+                let mut bytes = Vec::new();
+                let mut e = png::Encoder::new(&mut bytes, 13, 5);
+                e.set_color(color);
+                e.set_depth(depth);
+                if color == png::ColorType::Indexed {
+                    e.set_palette((0..48).map(|i| i * 5).collect::<Vec<u8>>());
+                    e.set_trns(vec![0, 100, 255]);
+                }
+                let mut w = e.write_header().unwrap();
+                let len = (13 * depth as usize).div_ceil(8) * 5;
+                let data: Vec<u8> = (0..len).map(|i| (i * 57) as u8).collect();
+                w.write_image_data(&data).unwrap();
+                w.finish().unwrap();
+                let direct = decode_png_rgba(&bytes).unwrap();
+                let normal = image::load_from_memory(&bytes).unwrap().into_rgba8();
+                assert!(direct == normal, "{color:?} {depth:?}");
+            }
+        }
     }
 
     #[test]

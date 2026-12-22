@@ -45,6 +45,8 @@ const TASKBAR_ALLOWANCE: f32 = 48.0;
 const CURSOR_HIDE_SECONDS: f32 = 1.5;
 /// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
+/// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
+const COVERED_FRAMES: u32 = 3;
 /// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
 const DIALOG_MARGIN: i8 = 12;
 const DIALOG_SPACING: f32 = 8.0;
@@ -217,6 +219,9 @@ const SCALE_MARGIN: u32 = 512;
 const PREFETCH_RANGE: usize = 3;
 /// 先読みに使うメモリの目安（バイト）。大きい画像では、これに収まるよう先読みの枚数を減らす。
 const PREFETCH_BYTES: u64 = 768 * 1024 * 1024;
+/// ウィンドウの大きさや倍率が変わってから、先読みを読み直すまでの時間（秒）。
+/// 枠をドラッグしている間に何度も読み直さないよう、落ち着くのを待つ。
+const PREFETCH_SETTLE_SECONDS: f64 = 0.2;
 /// 続けて送ったとき、途中の画像とみなす範囲（枚数）。
 const ON_THE_WAY_RANGE: usize = 50;
 
@@ -406,6 +411,10 @@ pub struct SabiApp {
     scale_requested: Option<ScaleKey>,
     /// 先読みした画像の縮小を、今の表示領域に合わせて作り直している最中のもの。
     rescale_requested: Option<ScaleKey>,
+    /// 元の画素を手放した画像を表示したので、読み直しを頼んだファイル。
+    source_requested: Option<PathBuf>,
+    /// 表示領域や倍率の目印（決まった大きさの画像の縮小の条件）と、それが変わった時刻。
+    prescale_mark: (Option<Params>, f64),
 
     list: FileList,
     image: Option<LoadedImage>,
@@ -430,6 +439,8 @@ pub struct SabiApp {
     fullscreen_settle_until: f64,
     /// 前回全画面で終わったので、最初のフレームで全画面にする。
     fullscreen_on_start: bool,
+    /// 全画面で始めるときの覆い（first_paint.rs）を外すまでに、全画面で描いた回数。外したら None。
+    covered_frames: Option<u32>,
     about_open: bool,
     settings_dialog: Option<SettingsDialog>,
     title: String,
@@ -485,8 +496,7 @@ impl SabiApp {
 
         // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
-        let settings_fullscreen_on_start =
-            settings.restore_window_state && settings.window_fullscreen;
+        let settings_fullscreen_on_start = settings.starts_fullscreen();
         let mut app = Self {
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
@@ -511,6 +521,8 @@ impl SabiApp {
             scaled: None,
             scale_requested: None,
             rescale_requested: None,
+            source_requested: None,
+            prescale_mark: (None, 0.0),
             list: FileList::default(),
             image: None,
             view: ViewState::default(),
@@ -524,6 +536,7 @@ impl SabiApp {
             fullscreen: false,
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
+            covered_frames: (cfg!(windows) && settings_fullscreen_on_start).then_some(0),
             about_open: false,
             settings_dialog: None,
             title: String::new(),
@@ -635,7 +648,11 @@ impl SabiApp {
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
-        if let Some(img) = self.cache.remove(&path) {
+        let cached = self.cache.remove(&path).filter(|img| {
+            // 表示領域が変わって縮小が合わなくなり、元の画素も無いものは、粗く見えるので使わずに読む。
+            img.source.is_some() || is_prescaled_for(img, &self.prescale_fn(ctx))
+        });
+        if let Some(img) = cached {
             self.pending_path = None;
             self.show_image(ctx, img);
             return;
@@ -643,7 +660,9 @@ impl SabiApp {
         let req = Request {
             path,
             options: self.load_options(ctx),
-            prescale: None,
+            // 粗い画像から替わる様子を見せないよう、画面用の縮小まで済ませてから出す。
+            prescale: Some(self.prescale_fn(ctx)),
+            keep_source: true,
         };
         if let Some(result) = self.loader.take_preloaded(ctx, &req) {
             // 起動してすぐ読み始めた画像は、最初の描画に間に合わせる。
@@ -719,6 +738,8 @@ impl SabiApp {
         // 読み込みのときに画面用の縮小まで済んでいれば、それを使う。
         self.scaled = prescaled;
         self.scale_requested = None;
+        self.source_requested = None;
+        self.loader.cancel_source();
         if reloaded {
             // 設定を変えて読み直しただけなら、倍率と位置はそのまま。
         } else if self.settings.zoom_lock {
@@ -756,6 +777,7 @@ impl SabiApp {
         }
         let options = self.load_options(ctx);
         let prescale = self.prescale_fn(ctx);
+        let keep_source = self.keeps_sources();
         let shown = self.image.as_ref().map(|img| &img.path);
         let reqs = neighbors
             .into_iter()
@@ -764,6 +786,7 @@ impl SabiApp {
                 path,
                 options,
                 prescale: Some(prescale.clone()),
+                keep_source,
             })
             .collect();
         self.loader.prefetch(reqs);
@@ -826,12 +849,77 @@ impl SabiApp {
                 && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key))
     }
 
+    /// 先読みした画像の、元の画素も残すか。画像に合わせてウィンドウの大きさを変えるモードでは、
+    /// 送るたびに表示領域が変わって縮小を作り直すので、残しておく。
+    fn keeps_sources(&self) -> bool {
+        self.settings.display_mode.resizes_window() && !self.fullscreen
+    }
+
+    /// 元の画素を手放した画像を表示したら、拡大などに備えて裏で読み直す。
+    fn load_source(&mut self, ctx: &egui::Context) {
+        let options = self.load_options(ctx);
+        while let Some(resp) = self.loader.try_recv_source() {
+            let Some(img) = &mut self.image else { continue };
+            // 読めなければ、縮めた段のまま表示する（頼み直さない）。
+            if let Ok(source) = resp.result
+                && resp.options.same_result(&options)
+                && img.path == resp.path
+                && source.dimensions() == (img.width, img.height)
+            {
+                img.source = Some(source);
+                ctx.request_repaint();
+            }
+        }
+        if let Some(img) = &self.image
+            && img.source.is_none()
+            && self.pending_path.is_none()
+            && self.source_requested.as_ref() != Some(&img.path)
+        {
+            self.source_requested = Some(img.path.clone());
+            self.loader.request_source(img.path.clone(), options, false);
+        }
+    }
+
     /// ウィンドウの大きさや設定が変わったら、先読みした画像の縮小も、手が空いたときに作り直す。
     fn refresh_prescaled(&mut self, ctx: &egui::Context) {
         if self.is_waiting() || self.rescale_requested.is_some() || self.cache.is_empty() {
             return;
         }
         let prescale = self.prescale_fn(ctx);
+        // 縮小が今の表示に合っていれば、大きい元の画素は手放す（前に表示した画像など）。
+        if !self.keeps_sources() {
+            let unneeded: Vec<_> = self
+                .cache
+                .values_mut()
+                .filter(|img| {
+                    img.source.is_some()
+                        && img.stream.is_none()
+                        && img.is_large()
+                        && is_prescaled_for(img, &prescale)
+                })
+                .filter_map(|img| img.source.take())
+                .collect();
+            if !unneeded.is_empty() {
+                std::thread::spawn(move || drop(unneeded));
+            }
+        }
+        // 縮小が合わなくなり、元の画素も無いものは、変化が落ち着いてから読み直す。
+        let now = ctx.input(|i| i.time);
+        let mark = prescale(6000, 4000);
+        if self.prescale_mark.0 != mark {
+            self.prescale_mark = (mark, now);
+        }
+        let is_stale =
+            |img: &LoadedImage| img.source.is_none() && !is_prescaled_for(img, &prescale);
+        if self.cache.values().any(is_stale) {
+            let wait = self.prescale_mark.1 + PREFETCH_SETTLE_SECONDS - now;
+            if wait > 0.0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(wait));
+            } else {
+                self.cache.retain(|_, img| !is_stale(img));
+                self.prefetch_neighbors(ctx);
+            }
+        }
         let job = self.cache.iter().find_map(|(path, img)| {
             if img.stream.is_some() {
                 return None;
@@ -866,9 +954,6 @@ impl SabiApp {
         if img.stream.is_some() {
             return false;
         }
-        let Some(source) = img.source.clone() else {
-            return false;
-        };
         let rules = self.scale_rules(ctx);
         let ppp = rules.ppp;
         let manual = self.view.manual_zoom.is_some();
@@ -910,6 +995,11 @@ impl SabiApp {
             }
         }
 
+        let Some(source) = img.source.clone() else {
+            // 元の画素を裏で読み直している。今すぐ要るので急がせる。
+            self.loader.hurry_source();
+            return false;
+        };
         let key = ScaleKey {
             path: img.path.clone(),
             params,
@@ -2369,6 +2459,35 @@ impl SabiApp {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
     }
 
+    /// 全画面で始めるときの覆いを、本番の画面が全画面で何回か描かれたら外す。
+    /// まだ全画面の大きさになっていなければ true。
+    fn wait_for_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+        let Some(frames) = &mut self.covered_frames else {
+            return false;
+        };
+        let (inner, monitor, time) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.monitor_size, i.time)
+        });
+        let filled = inner
+            .zip(monitor)
+            .is_some_and(|(r, m)| (r.size() - m).abs().max_elem() < 1.0);
+        if filled {
+            *frames += 1;
+        }
+        // 描いたものが画面に出るまでに少しかかるので、余裕を見る。全画面にならなければ諦める。
+        let done =
+            *frames > COVERED_FRAMES || !self.fullscreen || time > self.fullscreen_settle_until;
+        if done {
+            self.covered_frames = None;
+            #[cfg(windows)]
+            crate::first_paint::remove_cover();
+        } else {
+            ctx.request_repaint();
+        }
+        !done && !filled
+    }
+
     /// 設定やウィンドウの状態が変わったら、落ち着いてから保存する。
     /// 閉じるときにだけ保存すると、すぐに開き直したときに間に合わないことがある。
     fn save_when_settled(&mut self, ctx: &egui::Context) {
@@ -2659,7 +2778,13 @@ impl eframe::App for SabiApp {
 
         // 起動時のファイルをもう読み終えていれば、最初の描画から画像を出す。
         // 仮の表示を先に止める（仮の表示が出ていれば、必ずもう読み終えている）。
-        let sharp = self.first_paint.take().and_then(FirstPaint::finish);
+        // 全画面で始めるときは、本当に全画面になるまで仮の表示（覆い）を続ける。
+        let covered = self.wait_for_fullscreen(&ctx);
+        let sharp = if covered {
+            None
+        } else {
+            self.first_paint.take().and_then(FirstPaint::finish)
+        };
         let first_draw = !self.image_area.is_positive();
         if self.loader.is_preloaded()
             && let Some(p) = self.initial_path.take()
@@ -2713,6 +2838,7 @@ impl eframe::App for SabiApp {
             self.apply(&ctx, a);
         }
         self.fit_window_to_image(&ctx);
+        self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
         self.load_all_fonts(&ctx);
         self.update_title(&ctx);
@@ -2746,6 +2872,12 @@ pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
         // 全画面では常に中央に置く。
         center: s.center_image || fullscreen,
     }
+}
+
+/// 読み込みのときに済ませた縮小が、今の表示にそのまま使えるか（縮小が要らないときも true）。
+fn is_prescaled_for(img: &LoadedImage, prescale: &PrescaleFn) -> bool {
+    prescale(img.width, img.height)
+        .is_none_or(|want| img.prescaled.as_ref().is_some_and(|s| s.key.params == want))
 }
 
 /// 前と後ろに、それぞれ先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
