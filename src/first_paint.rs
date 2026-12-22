@@ -42,6 +42,9 @@ struct Client {
     ppp: f32,
 }
 
+/// 仮の表示をするスレッドに、出したウィンドウを知らせる。
+type WindowSender = Sender<(Target, Client)>;
+
 /// 画像を置く場所。
 struct Layout {
     /// 画像を表示する領域と、画像を描く位置（論理ピクセル）。
@@ -186,7 +189,7 @@ fn run(
 pub struct FirstPaint {
     state: Arc<Mutex<State>>,
     picture: Sender<Picture>,
-    window: Sender<(Target, Client)>,
+    window: WindowSender,
     settings: Settings,
 }
 
@@ -314,11 +317,12 @@ mod windows_impl {
         found
     }
 
-    /// eframe が、ウィンドウを作ったあと GPU の準備を始めるときに呼ぶ部品。
+    /// eframe が、ウィンドウを作ったあと GPU の準備を始めるときに複製する部品。
     /// そのときにウィンドウを出す（ウィンドウを出すのは、作ったスレッドで行う必要がある）。
+    /// 複製は何度かされるので、ウィンドウが見つかった最初の1回だけ働く。
     pub struct ShowEarly {
-        window: Sender<(Target, Client)>,
-        settings: Settings,
+        window: Arc<Mutex<Option<WindowSender>>>,
+        settings: Arc<Settings>,
     }
 
     impl std::fmt::Debug for ShowEarly {
@@ -349,6 +353,7 @@ mod windows_impl {
         }
 
         fn clone_display_handle(&self) -> Box<dyn EguiDisplayHandle> {
+            self.show();
             Box::new(Self {
                 window: self.window.clone(),
                 settings: self.settings.clone(),
@@ -358,7 +363,12 @@ mod windows_impl {
 
     impl ShowEarly {
         fn show(&self) {
+            let mut slot = self.window.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.is_none() {
+                return; // もう出した。
+            }
             let Some(hwnd) = find_window() else { return };
+            let Some(window) = slot.take() else { return };
             let mut rect = RECT::default();
             // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
             let client = unsafe {
@@ -385,15 +395,15 @@ mod windows_impl {
             if let Some(l) = layout(&self.settings, client, (1, 1)) {
                 target.paint(client, &compose(client, None, l.area));
             }
-            let _ = self.window.send((target, client));
+            let _ = window.send((target, client));
         }
     }
 
     impl FirstPaint {
         pub fn show_early(&self) -> ShowEarly {
             ShowEarly {
-                window: self.window.clone(),
-                settings: self.settings.clone(),
+                window: Arc::new(Mutex::new(Some(self.window.clone()))),
+                settings: Arc::new(self.settings.clone()),
             }
         }
     }
