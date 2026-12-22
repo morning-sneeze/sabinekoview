@@ -68,6 +68,10 @@ fn main() -> eframe::Result {
     let first_paint = None;
     #[cfg(windows)]
     let show_early = first_paint.as_ref().map(|f| f.show_early());
+    #[cfg(windows)]
+    let shows_early = show_early.is_some();
+    #[cfg(not(windows))]
+    let shows_early = false;
     let settings_dir = settings_path.as_deref().and_then(|p| p.parent());
     let startup = app::Startup::begin(
         &settings,
@@ -129,7 +133,9 @@ fn main() -> eframe::Result {
     }
     if settings.restore_window_state {
         // 全画面は最初のフレームで app 側から頼む（app.rs の fullscreen_on_start）。
-        viewport = viewport.with_maximized(settings.window_maximized);
+        // 先に出すときは、出すのと同時に最大化する（first_paint.rs）。ここでも頼むと、eframe が
+        // 隠したままのウィンドウを一度最大化して隠し直すので、最大化を2回することになる。
+        viewport = viewport.with_maximized(settings.window_maximized && !shows_early);
     }
     let mut options = eframe::NativeOptions {
         viewport,
