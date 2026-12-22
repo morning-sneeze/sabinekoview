@@ -11,6 +11,7 @@ use egui::{
     ViewportCommand, pos2, vec2,
 };
 
+use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
 use crate::assoc;
@@ -124,6 +125,11 @@ enum Action {
     ToggleLinearLight,
     SetMethod(MethodSlot, Method),
     ToggleAnimKeepTime,
+    /// アニメーションの一時停止・再開。
+    ToggleAnimPause,
+    /// 一時停止して、次のフレーム・前のフレームを出す。
+    AnimNextFrame,
+    AnimPrevFrame,
     SetLanguage(LanguageSetting),
     ShowAbout,
     ShowAssoc,
@@ -360,6 +366,16 @@ pub struct SabiApp {
     /// アニメーションの表示中のフレームと、次のフレームに進む時刻（egui の時計で秒）。
     anim_frame: usize,
     anim_next: f64,
+    /// 一時停止中。
+    anim_paused: bool,
+    /// 一時停止中に「次のフレーム」を頼まれ、まだ読めていない。
+    anim_step_pending: bool,
+    /// 前のフレームへ戻るために最初から読み直していて、このフレームまで進める。
+    anim_seek: Option<usize>,
+    /// 覚えていたフレームを出したあとで、読むスレッドの時刻を合わせ直す。
+    anim_resync: bool,
+    /// 表示したフレームの覚え（前へ戻るため）。
+    anim_history: History,
 
     /// 拡大縮小エンジン。
     scaler: Scaler,
@@ -470,6 +486,11 @@ impl SabiApp {
             direction: 1,
             anim_frame: 0,
             anim_next: 0.0,
+            anim_paused: false,
+            anim_step_pending: false,
+            anim_seek: None,
+            anim_resync: false,
+            anim_history: History::new(HISTORY_BYTES),
             scaler: Scaler::new(ctx.clone()),
             scaled: None,
             scale_requested: None,
@@ -637,6 +658,12 @@ impl SabiApp {
         });
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
+        // 一時停止と、表示したフレームの覚えは画像ごと。
+        self.anim_paused = false;
+        self.anim_step_pending = false;
+        self.anim_seek = None;
+        self.anim_resync = false;
+        self.anim_history.clear();
         if let Some(stream) = &img.stream {
             // 最初のフレーム（戻ってきたときは、最後に出したフレーム）を出した今から数える。
             stream.resume(Instant::now());
@@ -917,6 +944,69 @@ impl SabiApp {
         let Some(stream) = &mut img.stream else {
             return;
         };
+        // 前のフレームへ戻るため、最初から読み直している：目当てのフレームまで読み進める。
+        if let Some(target) = self.anim_seek {
+            loop {
+                match stream.try_next() {
+                    Ok(f) => {
+                        let found = f.index == target;
+                        let shown = ShownFrame {
+                            index: f.index,
+                            images: f.images,
+                            delay: f.delay,
+                        };
+                        self.anim_history.push(shown.clone());
+                        if found {
+                            self.anim_seek = None;
+                            Self::put_frame(img, &mut self.anim_frame, shown);
+                            return;
+                        }
+                    }
+                    Err(false) => return,
+                    Err(true) => {
+                        self.anim_seek = None;
+                        return;
+                    }
+                }
+            }
+        }
+        if self.anim_paused {
+            // 一時停止中は、頼まれたときだけ1枚進める。
+            if self.anim_step_pending
+                && let Ok(f) = stream.try_next()
+            {
+                self.anim_step_pending = false;
+                let shown = ShownFrame {
+                    index: f.index,
+                    images: f.images,
+                    delay: f.delay,
+                };
+                self.anim_history.push(shown.clone());
+                Self::put_frame(img, &mut self.anim_frame, shown);
+            }
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        // 前へ戻ったあとの再生は、覚えているフレームから続ける。
+        if self.anim_history.has_ahead() {
+            if now - self.anim_next > 1.0 {
+                self.anim_next = now;
+            }
+            if now < self.anim_next {
+                ctx.request_repaint_after(Duration::from_secs_f64(self.anim_next - now));
+                return;
+            }
+            if let Some(f) = self.anim_history.forward().cloned() {
+                self.anim_next += f.delay.as_secs_f64();
+                ctx.request_repaint_after(f.delay);
+                self.anim_resync = true;
+                Self::put_frame(img, &mut self.anim_frame, f);
+            }
+            return;
+        }
+        if std::mem::take(&mut self.anim_resync) {
+            stream.resume(Instant::now());
+        }
         stream.set_keep_time(keep_time);
         let frame = if keep_time {
             // 時間を優先：出す時刻を過ぎたフレームは飛ばし、今出すべき1枚だけを出す。
@@ -934,7 +1024,6 @@ impl SabiApp {
             }
         } else {
             // 全フレームを表示：読むのが間に合わないときは、そのフレームを待ってから進める。
-            let now = ctx.input(|i| i.time);
             // 大きく遅れたら（ウィンドウが隠れていたなど）今から数え直す。
             if now - self.anim_next > 1.0 {
                 self.anim_next = now;
@@ -962,20 +1051,65 @@ impl SabiApp {
                 }
             }
         };
+        let shown = ShownFrame {
+            index: frame.index,
+            images: frame.images,
+            delay: frame.delay,
+        };
+        self.anim_history.push(shown.clone());
+        Self::put_frame(img, &mut self.anim_frame, shown);
+        if keep_time {
+            // 全フレームを表示に切り替えたときは、ここから数える。
+            self.anim_next = ctx.input(|i| i.time) + img.frames[0].delay.as_secs_f64();
+            if let Some(t) = img.stream.as_ref().and_then(|s| s.pending_due()) {
+                ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
+            }
+        }
+    }
+
+    /// フレームをテクスチャに入れて表示する。
+    fn put_frame(img: &mut LoadedImage, anim_frame: &mut usize, frame: ShownFrame) {
         let textures = &mut img.frames[0].textures;
         for (tex, image) in textures.iter_mut().zip(frame.images) {
             tex.set(image, img.texture_options);
         }
         img.frames[0].delay = frame.delay;
         img.shown_frame = frame.index;
-        self.anim_frame = frame.index;
-        if keep_time {
-            // 全フレームを表示に切り替えたときは、ここから数える。
-            self.anim_next = ctx.input(|i| i.time) + frame.delay.as_secs_f64();
-            if let Some(t) = img.stream.as_ref().and_then(|s| s.pending_due()) {
-                ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
-            }
+        *anim_frame = frame.index;
+    }
+
+    /// 一時停止して、1枚進める・戻す。
+    fn step_animation(&mut self, ctx: &egui::Context, forward: bool) {
+        let Some(img) = &mut self.image else { return };
+        let Some(stream) = &img.stream else { return };
+        if !img.is_animated() {
+            return;
         }
+        self.anim_paused = true;
+        if self.anim_seek.is_some() {
+            return; // 読み直している途中。
+        }
+        if forward {
+            if let Some(f) = self.anim_history.forward().cloned() {
+                Self::put_frame(img, &mut self.anim_frame, f);
+            } else {
+                self.anim_step_pending = true;
+            }
+        } else if let Some(f) = self.anim_history.back().cloned() {
+            Self::put_frame(img, &mut self.anim_frame, f);
+        } else {
+            // 覚えていないところまで戻る：最初から読み直して、そのフレームまで進める（重い）。
+            let target = match (self.anim_frame, img.frame_count()) {
+                (0, Some(n)) => n - 1,
+                (0, None) => return,
+                (i, _) => i - 1,
+            };
+            img.stream = Some(stream.restart());
+            self.anim_history.clear();
+            self.anim_step_pending = false;
+            self.anim_seek = Some(target);
+        }
+        ctx.request_repaint();
     }
 
     /// 倍率と置き方を決める条件。
@@ -1237,6 +1371,19 @@ impl SabiApp {
                 self.settings.linear_light_display = !self.settings.linear_light_display
             }
             Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
+            Action::ToggleAnimPause => {
+                if self.image.as_ref().is_some_and(|i| i.is_animated()) {
+                    self.anim_paused = !self.anim_paused;
+                    self.anim_step_pending = false;
+                    if !self.anim_paused {
+                        // 止めていた間の分は進めず、今から数え直す。
+                        self.anim_next = ctx.input(|i| i.time);
+                        self.anim_resync = true;
+                    }
+                }
+            }
+            Action::AnimNextFrame => self.step_animation(ctx, true),
+            Action::AnimPrevFrame => self.step_animation(ctx, false),
             Action::ToggleAnimKeepTime => {
                 self.settings.anim_keep_time = !self.settings.anim_keep_time
             }
@@ -1292,6 +1439,9 @@ impl SabiApp {
             (none, Key::Minus, Action::ZoomOut),
             (shift, Key::Z, Action::ShowZoomDialog),
             (shift, Key::L, Action::ToggleZoomLock),
+            (none, Key::Slash, Action::ToggleAnimPause),
+            (none, Key::Period, Action::AnimNextFrame),
+            (none, Key::Comma, Action::AnimPrevFrame),
             (none, Key::G, Action::OriginalSize),
             (none, Key::F, Action::FitToWindow),
             (none, Key::Enter, Action::ToggleFullscreen),
@@ -1446,22 +1596,56 @@ impl SabiApp {
                         actions.push(Action::ToggleLinearLight);
                     }
                 });
-                if ui
-                    .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
-                    .clicked()
-                {
-                    actions.push(Action::ToggleAnimate);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.anim_keep_time.clone(),
-                        t("menu-view-anim-keep-time"),
-                    )
-                    .on_hover_text(t("menu-view-anim-keep-time-tip"))
-                    .clicked()
-                {
-                    actions.push(Action::ToggleAnimKeepTime);
-                }
+                ui.menu_button(t("menu-view-animation"), |ui| {
+                    let anim = self.image.as_ref().is_some_and(|i| i.is_animated());
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Checkbox::new(
+                                &mut self.anim_paused.clone(),
+                                t("menu-anim-pause"),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimPause);
+                    }
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Button::new(t("menu-anim-next-frame")).shortcut_text("."),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::AnimNextFrame);
+                    }
+                    if ui
+                        .add_enabled(
+                            anim,
+                            egui::Button::new(t("menu-anim-prev-frame")).shortcut_text(","),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::AnimPrevFrame);
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimate);
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.anim_keep_time.clone(),
+                            t("menu-view-anim-keep-time"),
+                        )
+                        .on_hover_text(t("menu-view-anim-keep-time-tip"))
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleAnimKeepTime);
+                    }
+                });
                 if ui
                     .checkbox(
                         &mut self.settings.show_menu_bar.clone(),
@@ -1612,6 +1796,9 @@ impl SabiApp {
                         ],
                     ))
                     .on_hover_text(self.anim_stats_text());
+                    if self.anim_paused {
+                        ui.label(self.i18n.tr("status-anim-paused"));
+                    }
                     ui.separator();
                 }
                 if let Some(i) = self.list.index {

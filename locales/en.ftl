@@ -58,6 +58,11 @@ menu-view-anim-keep-time = Skip frames to keep time when behind
 menu-view-anim-keep-time-tip = Off: when decoding falls behind, wait for each frame (show every frame).
     On: skip frames that would be late and keep playback in time.
 status-frame = Frame { $frame } / { $count }
+menu-view-animation = Animation
+menu-anim-pause = Pause (/)
+menu-anim-next-frame = Next frame
+menu-anim-prev-frame = Previous frame
+status-anim-paused = Paused
 status-zoom = { $percent }%
 about-text = { $app } { $version }
 

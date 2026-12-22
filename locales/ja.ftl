@@ -58,6 +58,11 @@ menu-view-anim-keep-time = 遅れるときはフレームを飛ばして時間�
 menu-view-anim-keep-time-tip = オフ：読むのが間に合わないときは、そのフレームを待ちます（全フレームを表示）。
     オン：間に合わないフレームは飛ばし、再生の時間を合わせます。
 status-frame = フレーム { $frame } / { $count }
+menu-view-animation = アニメーション
+menu-anim-pause = 一時停止（/）
+menu-anim-next-frame = 次のフレーム
+menu-anim-prev-frame = 前のフレーム
+status-anim-paused = 一時停止
 status-zoom = { $percent }%
 about-text = { $app } { $version }
 

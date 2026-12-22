@@ -1,6 +1,7 @@
 // リリース版のWindowsではコンソールの窓を出さない。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod anim_history;
 mod anim_stream;
 mod app;
 mod app_info;
