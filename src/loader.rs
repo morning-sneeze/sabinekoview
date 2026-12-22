@@ -138,7 +138,9 @@ pub type PrescaleFn = Arc<dyn Fn(u32, u32) -> Option<Params> + Send + Sync>;
 pub struct Request {
     pub path: PathBuf,
     pub options: LoadOptions,
-    pub prescale: PrescaleFn,
+    /// 画面用の拡大縮小まで済ませる（先読みのとき）。表示を待っている画像では None にして、
+    /// 粗い縮小でもすぐに見せ、高画質の縮小はそのあとで作る。
+    pub prescale: Option<PrescaleFn>,
 }
 
 pub struct Response {
@@ -343,8 +345,8 @@ fn load(
         .collect();
     // 拡大縮小エンジンのために、元の画素も残す。
     let source = levels.into_iter().next().map(Arc::new);
-    let prescaled = match &source {
-        Some(source) if !animated => (req.prescale)(width, height).map(|params| {
+    let prescaled = match (&source, &req.prescale) {
+        (Some(source), Some(prescale)) if !animated => prescale(width, height).map(|params| {
             let key = ScaleKey {
                 path: req.path.clone(),
                 params,
@@ -480,7 +482,7 @@ mod tests {
                 animate: true,
                 rotate: RotateOption::None,
             },
-            prescale: Arc::new(|_, _| None),
+            prescale: None,
         }
     }
 
