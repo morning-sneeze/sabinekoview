@@ -1,10 +1,11 @@
 //! 画像の読み込み（別スレッド）と、表示用の縮小画像の段の作成。
-//! 表示中のファイルを最優先で読み、手が空いたら前後のファイルを先読みする。
+//! 表示するファイルを最優先で読み、並行して前後のファイルを先読みする。
+//! 画面の大きさに合わせた高画質の縮小もここで済ませ、送った瞬間に仕上がった画像を出せるようにする。
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
@@ -12,6 +13,8 @@ use image::RgbaImage;
 
 use crate::anim_stream::AnimStream;
 use crate::decode::{self, Decoded};
+use crate::resample::Params;
+use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
 
 /// 1枚のフレームのテクスチャ。表示用の段（原寸、1/2、1/4 …）を持つ。
@@ -43,8 +46,10 @@ pub struct LoadedImage {
     pub shown_frame: usize,
     /// テクスチャを作ったときの条件（アニメーションで中身を入れ替えるときに使う）。
     pub texture_options: TextureOptions,
-    /// 原寸がGPUの上限を超える場合は base_level > 0。
+    /// 大きい画像の原寸はGPUに送らないので base_level > 0（原寸に近い表示は拡大縮小エンジンが作る）。
     pub base_level: usize,
+    /// 読み込みのときに済ませた、画面用の拡大縮小の結果。表示するときに取り出す。
+    pub prescaled: Option<Scaled>,
     pub file_size: u64,
     /// ファイルの更新日時。
     pub modified: Option<SystemTime>,
@@ -96,92 +101,163 @@ impl LoadOptions {
     }
 }
 
-#[derive(Debug, Clone)]
+/// 画像の大きさ（回したあと）から、画面用の拡大縮小の条件を決める。
+pub type PrescaleFn = Arc<dyn Fn(u32, u32) -> Option<Params> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Request {
-    pub id: u64,
     pub path: PathBuf,
     pub options: LoadOptions,
+    pub prescale: PrescaleFn,
 }
 
 pub struct Response {
-    pub id: u64,
     pub path: PathBuf,
     pub prefetch: bool,
     pub options: LoadOptions,
     pub result: Result<LoadedImage, String>,
 }
 
-enum Message {
-    /// 表示する画像。たまった依頼は最後のものだけ処理する（キーを押し続けたとき用）。
-    Current(Request),
-    /// 先読み。前の先読みの依頼は置き換える。
-    Prefetch(Vec<Request>),
+/// 読み込みの依頼。表示する画像は最後のものだけ、先読みは最後に頼まれた組だけを残す。
+#[derive(Default)]
+struct Queue {
+    current: Option<Request>,
+    prefetch: VecDeque<Request>,
+    /// 今読んでいるファイル。同じものを二重に読まない。
+    in_flight: Vec<(PathBuf, LoadOptions)>,
+    /// 先読みに使っているスレッドの数。
+    prefetching: usize,
+    closed: bool,
+}
+
+impl Queue {
+    fn is_in_flight(&self, r: &Request) -> bool {
+        self.in_flight
+            .iter()
+            .any(|(p, o)| *p == r.path && o.same_result(&r.options))
+    }
+
+    /// 次に読むもの。先読みは `max_prefetch` 本までにして、表示する画像のためのスレッドを空けておく。
+    fn next(&mut self, max_prefetch: usize) -> Option<(Request, bool)> {
+        // 先読みで読んでいる最中なら、その結果を表示に使うので読まない。
+        let current = self.current.take().filter(|r| !self.is_in_flight(r));
+        let (req, is_prefetch) = match current {
+            Some(r) => (r, false),
+            None if self.prefetching < max_prefetch => loop {
+                let r = self.prefetch.pop_front()?;
+                if !self.is_in_flight(&r) {
+                    break (r, true);
+                }
+            },
+            None => return None,
+        };
+        self.in_flight.push((req.path.clone(), req.options));
+        self.prefetching += usize::from(is_prefetch);
+        Some((req, is_prefetch))
+    }
+
+    fn finish(&mut self, req: &Request, is_prefetch: bool) {
+        if let Some(i) = self
+            .in_flight
+            .iter()
+            .position(|(p, o)| *p == req.path && o.same_result(&req.options))
+        {
+            self.in_flight.swap_remove(i);
+        }
+        self.prefetching -= usize::from(is_prefetch);
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub struct Loader {
-    tx: Sender<Message>,
+    shared: Arc<Shared>,
     pub rx: Receiver<Response>,
 }
 
 impl Loader {
     pub fn new(ctx: egui::Context) -> Self {
-        let (tx, msg_rx) = channel::<Message>();
+        let shared = Arc::<Shared>::default();
         let (res_tx, rx) = channel::<Response>();
-        std::thread::Builder::new()
-            .name("image-loader".into())
-            .spawn(move || {
-                let mut current: Option<Request> = None;
-                let mut prefetch: VecDeque<Request> = VecDeque::new();
-                loop {
-                    // 何もすることがなければ、次の依頼を待つ。
-                    if current.is_none() && prefetch.is_empty() {
-                        match msg_rx.recv() {
-                            Ok(m) => take(m, &mut current, &mut prefetch),
-                            Err(_) => break,
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let threads = if cores >= 4 { 3 } else { 2 };
+        for i in 0..threads {
+            let (shared, ctx, res_tx) = (shared.clone(), ctx.clone(), res_tx.clone());
+            std::thread::Builder::new()
+                .name(format!("image-loader-{i}"))
+                .spawn(move || {
+                    loop {
+                        let (req, is_prefetch) = {
+                            let mut q = shared.lock();
+                            loop {
+                                if q.closed {
+                                    return;
+                                }
+                                if let Some(job) = q.next(threads - 1) {
+                                    break job;
+                                }
+                                q = shared.wake.wait(q).unwrap_or_else(PoisonError::into_inner);
+                            }
+                        };
+                        // 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            load(&ctx, &req)
+                        }))
+                        .unwrap_or_else(|_| Err("decoder panicked".into()));
+                        shared.lock().finish(&req, is_prefetch);
+                        shared.wake.notify_one();
+                        let resp = Response {
+                            path: req.path,
+                            prefetch: is_prefetch,
+                            options: req.options,
+                            result,
+                        };
+                        if res_tx.send(resp).is_err() {
+                            return;
                         }
+                        ctx.request_repaint();
                     }
-                    while let Ok(m) = msg_rx.try_recv() {
-                        take(m, &mut current, &mut prefetch);
-                    }
-                    let (req, is_prefetch) = match current.take() {
-                        Some(r) => (r, false),
-                        None => match prefetch.pop_front() {
-                            Some(r) => (r, true),
-                            None => continue,
-                        },
-                    };
-                    let result = load(&ctx, &req);
-                    let resp = Response {
-                        id: req.id,
-                        path: req.path,
-                        prefetch: is_prefetch,
-                        options: req.options,
-                        result,
-                    };
-                    if res_tx.send(resp).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            })
-            .expect("failed to spawn loader thread");
-        Self { tx, rx }
+                })
+                .expect("failed to spawn loader thread");
+        }
+        Self { shared, rx }
     }
 
     pub fn request(&self, req: Request) {
-        let _ = self.tx.send(Message::Current(req));
+        self.shared.lock().current = Some(req);
+        self.shared.wake.notify_all();
     }
 
     pub fn prefetch(&self, reqs: Vec<Request>) {
-        let _ = self.tx.send(Message::Prefetch(reqs));
+        self.shared.lock().prefetch = reqs.into();
+        self.shared.wake.notify_all();
     }
 }
 
-fn take(m: Message, current: &mut Option<Request>, prefetch: &mut VecDeque<Request>) {
-    match m {
-        Message::Current(r) => *current = Some(r),
-        Message::Prefetch(rs) => *prefetch = rs.into(),
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.shared.lock().closed = true;
+        self.shared.wake.notify_all();
     }
+}
+
+/// 静止画の原寸をGPUに送る上限（画素数）。これより大きい画像は、縮めた段だけを送る。
+/// 原寸の転送は画面のスレッドで行われるので、大きいと操作が止まる。
+const MAX_UPLOAD_PIXELS: u64 = 4_000_000;
+
+/// 静止画の原寸をGPUに送るか。
+pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
+    width.max(height) <= max_side && width as u64 * height as u64 <= MAX_UPLOAD_PIXELS
 }
 
 fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
@@ -203,9 +279,18 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
     let max = req.options.max_texture_side;
     let has_alpha = decoded.first.image.pixels().any(|p| p[3] < 255);
     let levels = build_levels(rotate(decoded.first.image, turns));
+    // アニメーションは拡大縮小エンジンを通さないので、原寸も送る。
+    let animated = decoded.animation.is_some();
     let base_level = levels
         .iter()
-        .position(|l| l.width() as usize <= max && l.height() as usize <= max)
+        .position(|l| {
+            let (w, h) = l.dimensions();
+            if animated {
+                w.max(h) as usize <= max
+            } else {
+                uploads_original(w, h, max as u32)
+            }
+        })
         .unwrap_or(levels.len() - 1);
     let textures = levels
         .iter()
@@ -219,6 +304,16 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         .collect();
     // 拡大縮小エンジンのために、元の画素も残す。
     let source = levels.into_iter().next().map(Arc::new);
+    let prescaled = match &source {
+        Some(source) if !animated => (req.prescale)(width, height).map(|params| {
+            let key = ScaleKey {
+                path: req.path.clone(),
+                params,
+            };
+            scaler::run(ctx, source, key)
+        }),
+        _ => None,
+    };
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = decoded.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
@@ -248,6 +343,7 @@ fn load(ctx: &egui::Context, req: &Request) -> Result<LoadedImage, String> {
         shown_frame: 0,
         texture_options: req.options.texture_options,
         base_level,
+        prescaled,
         file_size,
         modified,
         bits_per_pixel: decoded.bits_per_pixel,
@@ -335,6 +431,52 @@ pub fn halve(src: &RgbaImage) -> RgbaImage {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    fn request(name: &str) -> Request {
+        Request {
+            path: name.into(),
+            options: LoadOptions {
+                max_texture_side: 8192,
+                texture_options: TextureOptions::LINEAR,
+                animate: true,
+                rotate: RotateOption::None,
+            },
+            prescale: Arc::new(|_, _| None),
+        }
+    }
+
+    #[test]
+    fn queue_keeps_a_thread_for_the_shown_image() {
+        let mut q = Queue {
+            prefetch: ["a", "b", "c"].map(request).into(),
+            ..Queue::default()
+        };
+        let (a, prefetch) = q.next(2).unwrap();
+        assert!(prefetch && a.path == *"a");
+        assert!(q.next(2).is_some());
+        assert!(q.next(2).is_none(), "先読みは2本まで");
+        q.current = Some(request("x"));
+        let (x, prefetch) = q.next(2).unwrap();
+        assert!(!prefetch && x.path == *"x");
+        q.finish(&a, true);
+        assert_eq!(q.next(2).unwrap().0.path, PathBuf::from("c"));
+    }
+
+    #[test]
+    fn queue_does_not_read_the_same_file_twice() {
+        let mut q = Queue {
+            prefetch: ["a", "a"].map(request).into(),
+            ..Queue::default()
+        };
+        assert!(q.next(2).is_some());
+        q.current = Some(request("a"));
+        assert!(q.next(2).is_none(), "先読み中の結果を使う");
+        // 条件が違えば読み直す。
+        let mut other = request("a");
+        other.options.rotate = RotateOption::Half;
+        q.current = Some(other);
+        assert!(q.next(2).is_some());
+    }
 
     #[test]
     fn halve_sizes_and_values() {

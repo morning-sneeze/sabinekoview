@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -14,7 +15,7 @@ use crate::app_info;
 use crate::file_list::FileList;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
-use crate::loader::{LoadOptions, LoadedImage, Loader, Request};
+use crate::loader::{self, LoadOptions, LoadedImage, Loader, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{self, LanguageSetting, Settings};
@@ -148,9 +149,99 @@ impl MethodSlot {
 }
 
 /// 拡大縮小エンジンで出力を丸ごと作る大きさの上限（画素数）。超えたら見えている範囲だけを作る。
-const FULL_SCALE_MAX_PIXELS: u64 = 24_000_000;
+/// できた画像の転送は画面のスレッドで行われるので、大きすぎると操作が止まる。
+const FULL_SCALE_MAX_PIXELS: u64 = 12_000_000;
 /// 見えている範囲だけを作るとき、まわりに余分に作る幅（画素）。スクロールしても作り直しを減らす。
 const SCALE_MARGIN: u32 = 512;
+/// 進む向きに先読みする枚数の上限。
+const PREFETCH_AHEAD: usize = 3;
+/// 先読みに使うメモリの目安（バイト）。大きい画像では、これに収まるよう先読みの枚数を減らす。
+const PREFETCH_BYTES: u64 = 512 * 1024 * 1024;
+/// 続けて送ったとき、途中の画像とみなす範囲（枚数）。
+const ON_THE_WAY_RANGE: usize = 50;
+
+/// 拡大縮小の条件を決めるのに使う設定。先読みのスレッドにも渡す。
+#[derive(Debug, Clone, Copy)]
+struct ScaleRules {
+    shrink: Method,
+    enlarge: Method,
+    interpolate_on_zoom_in: bool,
+    interpolate_on_zoom_out: bool,
+    simple_enlarge_from_percent: u32,
+    linear_light: bool,
+    max_side: u32,
+    ppp: f32,
+}
+
+/// 拡大縮小の計画。
+struct ScalePlan {
+    params: Params,
+    /// 見えている範囲（出力の画素で、左・上・右・下）。
+    visible: [u32; 4],
+}
+
+impl ScaleRules {
+    /// 縮小か拡大か、と倍率から、使う方式を決める。
+    fn method(&self, shrink: bool, percent: f32, manual: bool) -> Method {
+        if shrink {
+            if manual && !self.interpolate_on_zoom_out {
+                Method::Simple
+            } else {
+                self.shrink
+            }
+        } else if (self.simple_enlarge_from_percent > 0
+            && percent >= self.simple_enlarge_from_percent as f32 - 0.01)
+            || (manual && !self.interpolate_on_zoom_in)
+        {
+            Method::Simple
+        } else {
+            self.enlarge
+        }
+    }
+
+    /// 大きさ `image` の画像を `rect` に描くときの条件。見えていなければ None。
+    fn plan(&self, image: (u32, u32), rect: Rect, area: Rect, manual: bool) -> Option<ScalePlan> {
+        let ppp = self.ppp;
+        let dw = (rect.width() * ppp).round() as u32;
+        let dh = (rect.height() * ppp).round() as u32;
+        let visible = rect.intersect(area);
+        if dw == 0 || dh == 0 || !visible.is_positive() {
+            return None;
+        }
+        let vx0 = (((visible.min.x - rect.min.x) * ppp).floor().max(0.0) as u32).min(dw);
+        let vy0 = (((visible.min.y - rect.min.y) * ppp).floor().max(0.0) as u32).min(dh);
+        let vx1 = (((visible.max.x - rect.min.x) * ppp).ceil() as u32).min(dw);
+        let vy1 = (((visible.max.y - rect.min.y) * ppp).ceil() as u32).min(dh);
+        let shrink = dw < image.0 || dh < image.1;
+        let percent = dw as f32 / image.0 as f32 * 100.0;
+        let max_side = self.max_side;
+        let region =
+            if dw <= max_side && dh <= max_side && dw as u64 * dh as u64 <= FULL_SCALE_MAX_PIXELS {
+                Region::full(dw, dh)
+            } else {
+                let x0 = vx0.saturating_sub(SCALE_MARGIN);
+                let y0 = vy0.saturating_sub(SCALE_MARGIN);
+                let x1 = (vx1 + SCALE_MARGIN).min(dw).min(x0 + max_side);
+                let y1 = (vy1 + SCALE_MARGIN).min(dh).min(y0 + max_side);
+                Region {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                }
+            };
+        Some(ScalePlan {
+            params: Params {
+                dst_width: dw,
+                dst_height: dh,
+                region,
+                method: self.method(shrink, percent, manual),
+                linear_light: self.linear_light,
+            },
+            visible: [vx0, vy0, vx1, vy1],
+        })
+    }
+}
 
 pub struct SabiApp {
     settings: Settings,
@@ -159,9 +250,7 @@ pub struct SabiApp {
     os_locale: Option<String>,
 
     loader: Loader,
-    next_request_id: u64,
-    pending: Option<u64>,
-    /// 読み込み中のファイル（先読みの結果がこれなら、そのまま表示に使う）。
+    /// 表示するために読み込み中のファイル（先読みの結果がこれなら、そのまま表示に使う）。
     pending_path: Option<PathBuf>,
     /// 先読みした画像（表示中の前後のファイル）。
     cache: HashMap<PathBuf, LoadedImage>,
@@ -175,6 +264,8 @@ pub struct SabiApp {
     scaler: Scaler,
     scaled: Option<Scaled>,
     scale_requested: Option<ScaleKey>,
+    /// 先読みした画像の縮小を、今の表示領域に合わせて作り直している最中のもの。
+    rescale_requested: Option<ScaleKey>,
 
     list: FileList,
     image: Option<LoadedImage>,
@@ -259,8 +350,6 @@ impl SabiApp {
             i18n,
             os_locale,
             loader: Loader::new(ctx.clone()),
-            next_request_id: 0,
-            pending: None,
             pending_path: None,
             cache: HashMap::new(),
             direction: 1,
@@ -269,6 +358,7 @@ impl SabiApp {
             scaler: Scaler::new(ctx.clone()),
             scaled: None,
             scale_requested: None,
+            rescale_requested: None,
             list: FileList::default(),
             image: None,
             view: ViewState::default(),
@@ -338,27 +428,24 @@ impl SabiApp {
         }
     }
 
-    fn new_id(&mut self) -> u64 {
-        self.next_request_id += 1;
-        self.next_request_id
-    }
-
     /// 表示するファイルを読む。先読みしてあればすぐに出す。
     fn request_current(&mut self, ctx: &egui::Context) {
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
         if let Some(img) = self.cache.remove(&path) {
-            self.pending = None;
             self.pending_path = None;
             self.show_image(ctx, img);
             return;
         }
-        let id = self.new_id();
-        self.pending = Some(id);
         self.pending_path = Some(path.clone());
-        let options = self.load_options(ctx);
-        self.loader.request(Request { id, path, options });
+        self.loader.request(Request {
+            path,
+            options: self.load_options(ctx),
+            prescale: self.prescale_fn(ctx),
+        });
+        // 先読みの依頼も、新しい位置のものに置き換える。
+        self.prefetch_neighbors(ctx);
     }
 
     /// 読み込み条件が変わったとき：先読みを捨てて、表示中のファイルを読み直す。
@@ -368,7 +455,8 @@ impl SabiApp {
         self.request_current(ctx);
     }
 
-    fn show_image(&mut self, ctx: &egui::Context, img: LoadedImage) {
+    fn show_image(&mut self, ctx: &egui::Context, mut img: LoadedImage) {
+        let prescaled = img.prescaled.take();
         let now = ctx.input(|i| i.time);
         // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
         self.toast = img.truncated.then(|| {
@@ -383,16 +471,18 @@ impl SabiApp {
         }
         // 同じファイルの読み直し（補間などの設定を変えたとき）なら、倍率と位置はそのままにする。
         let reloaded = self.image.as_ref().is_some_and(|old| old.path == img.path);
-        if let Some(old) = self.image.replace(img)
+        if let Some(mut old) = self.image.replace(img)
             && !reloaded
         {
             // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
+            old.prescaled = self.scaled.take();
             self.cache.insert(old.path.clone(), old);
         }
         self.error = None;
         self.wheel_accum = 0.0;
         // 拡大縮小エンジンの結果は前の画像（または回す前の画像）のものなので捨てる。
-        self.scaled = None;
+        // 読み込みのときに画面用の縮小まで済んでいれば、それを使う。
+        self.scaled = prescaled;
         self.scale_requested = None;
         if reloaded {
             // 設定を変えて読み直しただけなら、倍率と位置はそのまま。
@@ -405,62 +495,122 @@ impl SabiApp {
         self.prefetch_neighbors(ctx);
     }
 
-    /// 前後のファイルを先読みする。動いている向きの側を先に読む。
+    /// 前後のファイルを先読みする。動いている向きの側を先に、多めに読む。
     fn prefetch_neighbors(&mut self, ctx: &egui::Context) {
         let Some(i) = self.list.index else { return };
-        let neighbors: Vec<PathBuf> = [i as isize + self.direction, i as isize - self.direction]
-            .into_iter()
-            .filter(|&j| j >= 0 && (j as usize) < self.list.len() && j as usize != i)
-            .map(|j| self.list.files[j as usize].clone())
+        // 次の画像も同じくらいの大きさとみなして、先読みの枚数を決める。
+        let bytes = self
+            .image
+            .as_ref()
+            .map_or(0, |img| img.width as u64 * img.height as u64 * 4);
+        let neighbors: Vec<PathBuf> = neighbor_offsets(self.direction, prefetch_ahead(bytes))
+            .filter_map(|d| i.checked_add_signed(d))
+            .filter_map(|j| self.list.files.get(j).cloned())
             .collect();
         self.cache.retain(|p, _| neighbors.contains(p));
         let options = self.load_options(ctx);
-        let shown = self.image.as_ref().map(|img| img.path.clone());
-        let todo: Vec<PathBuf> = neighbors
+        let prescale = self.prescale_fn(ctx);
+        let shown = self.image.as_ref().map(|img| &img.path);
+        let reqs = neighbors
             .into_iter()
-            .filter(|p| !self.cache.contains_key(p) && Some(p) != shown.as_ref())
-            .collect();
-        let reqs = todo
-            .into_iter()
+            .filter(|p| !self.cache.contains_key(p) && Some(p) != shown)
             .map(|path| Request {
-                id: self.new_id(),
                 path,
                 options,
+                prescale: prescale.clone(),
             })
             .collect();
         self.loader.prefetch(reqs);
+    }
+
+    fn scale_rules(&self, ctx: &egui::Context) -> ScaleRules {
+        let s = &self.settings;
+        let (shrink, enlarge) = if self.fullscreen {
+            (s.fullscreen_shrink, s.fullscreen_enlarge)
+        } else {
+            (s.window_shrink, s.window_enlarge)
+        };
+        ScaleRules {
+            shrink,
+            enlarge,
+            interpolate_on_zoom_in: s.interpolate_on_zoom_in,
+            interpolate_on_zoom_out: s.interpolate_on_zoom_out,
+            simple_enlarge_from_percent: s.simple_enlarge_from_percent,
+            linear_light: s.linear_light_display,
+            max_side: (ctx.input(|i| i.max_texture_side) as u32).min(8192),
+            ppp: ctx.pixels_per_point(),
+        }
+    }
+
+    /// 読み込みのスレッドで画面用の拡大縮小まで済ませるための、条件の決め方。
+    /// 今の表示領域と倍率で、次の画像を表示したときと同じ計算をする。
+    fn prescale_fn(&self, ctx: &egui::Context) -> PrescaleFn {
+        let rules = self.scale_rules(ctx);
+        let area = self.image_area;
+        let fit = self.fit();
+        let mut view = self.view;
+        if self.settings.zoom_lock {
+            view.reset_keep_zoom();
+        } else {
+            view.reset();
+        }
+        Arc::new(move |width, height| {
+            if !area.is_positive() {
+                return None; // まだ一度も描いていない。
+            }
+            let mut view = view;
+            let rect = view.image_rect(vec2(width as f32, height as f32), area, &fit);
+            let rect = snap_rect(rect, rules.ppp);
+            let params = rules
+                .plan((width, height), rect, area, view.manual_zoom.is_some())?
+                .params;
+            // 等倍で原寸のテクスチャがあれば、それをそのまま描く。
+            let same = (params.dst_width, params.dst_height) == (width, height);
+            (!same || !loader::uploads_original(width, height, rules.max_side)).then_some(params)
+        })
     }
 
     fn poll_scaler(&mut self) {
         while let Ok(r) = self.scaler.rx.try_recv() {
             if self.scale_requested.as_ref() == Some(&r.key) {
                 self.scaled = Some(r);
+            } else if self.rescale_requested.as_ref() == Some(&r.key) {
+                self.rescale_requested = None;
+                if let Some(img) = self.cache.get_mut(&r.key.path) {
+                    img.prescaled = Some(r);
+                }
             }
         }
     }
 
-    /// 縮小か拡大か、と倍率から、使う方式を決める。
-    fn choose_method(&self, shrink: bool, percent: f32) -> Method {
-        let s = &self.settings;
-        let manual = self.view.manual_zoom.is_some();
-        let (shrink_m, enlarge_m) = if self.fullscreen {
-            (s.fullscreen_shrink, s.fullscreen_enlarge)
-        } else {
-            (s.window_shrink, s.window_enlarge)
-        };
-        if shrink {
-            if manual && !s.interpolate_on_zoom_out {
-                Method::Simple
-            } else {
-                shrink_m
+    /// ウィンドウの大きさや設定が変わったら、先読みした画像の縮小も、手が空いたときに作り直す。
+    fn refresh_prescaled(&mut self, ctx: &egui::Context) {
+        let waiting = self.pending_path.is_some()
+            || self.rescale_requested.is_some()
+            || (self.scale_requested.is_some()
+                && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key));
+        if waiting || self.cache.is_empty() {
+            return;
+        }
+        let prescale = self.prescale_fn(ctx);
+        let job = self.cache.iter().find_map(|(path, img)| {
+            if img.stream.is_some() {
+                return None;
             }
-        } else if (s.simple_enlarge_from_percent > 0
-            && percent >= s.simple_enlarge_from_percent as f32 - 0.01)
-            || (manual && !s.interpolate_on_zoom_in)
-        {
-            Method::Simple
-        } else {
-            enlarge_m
+            let source = img.source.clone()?;
+            let params = prescale(img.width, img.height)?;
+            let done = img.prescaled.as_ref().map(|s| &s.key.params) == Some(&params);
+            (!done).then(|| Job {
+                key: ScaleKey {
+                    path: path.clone(),
+                    params,
+                },
+                source,
+            })
+        });
+        if let Some(job) = job {
+            self.rescale_requested = Some(job.key.clone());
+            self.scaler.request(job);
         }
     }
 
@@ -480,42 +630,30 @@ impl SabiApp {
         let Some(source) = img.source.clone() else {
             return false;
         };
-        let ppp = ctx.pixels_per_point();
-        let dw = (rect.width() * ppp).round() as u32;
-        let dh = (rect.height() * ppp).round() as u32;
-        if dw == 0 || dh == 0 {
-            return true;
-        }
+        let rules = self.scale_rules(ctx);
+        let ppp = rules.ppp;
+        let manual = self.view.manual_zoom.is_some();
+        let Some(plan) = rules.plan((img.width, img.height), rect, area, manual) else {
+            return true; // 見えていない。
+        };
+        let params = plan.params;
+        let [vx0, vy0, vx1, vy1] = plan.visible;
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         // 等倍なら、そのまま描く。
-        if dw == img.width && dh == img.height && img.base_level == 0 {
+        if (params.dst_width, params.dst_height) == (img.width, img.height) && img.base_level == 0 {
             painter.image(img.frames[0].textures[0].id(), rect, uv, Color32::WHITE);
             return true;
         }
-        let visible = rect.intersect(area);
-        if !visible.is_positive() {
-            return true;
-        }
-        // 見えている範囲（出力の画素で）。
-        let vx0 = (((visible.min.x - rect.min.x) * ppp).floor().max(0.0) as u32).min(dw);
-        let vy0 = (((visible.min.y - rect.min.y) * ppp).floor().max(0.0) as u32).min(dh);
-        let vx1 = (((visible.max.x - rect.min.x) * ppp).ceil() as u32).min(dw);
-        let vy1 = (((visible.max.y - rect.min.y) * ppp).ceil() as u32).min(dh);
-        let max_side = (ctx.input(|i| i.max_texture_side) as u32).min(8192);
-        let shrink = dw < img.width || dh < img.height;
-        let percent = dw as f32 / img.width as f32 * 100.0;
-        let method = self.choose_method(shrink, percent);
-        let linear_light = self.settings.linear_light_display;
 
         // 今の結果が使えるか（同じ大きさ・方式で、見えている範囲を覆っている）。
         if let Some(sc) = &self.scaled {
             let p = &sc.key.params;
             let r = p.region;
             if sc.key.path == img.path
-                && p.dst_width == dw
-                && p.dst_height == dh
-                && p.method == method
-                && p.linear_light == linear_light
+                && p.dst_width == params.dst_width
+                && p.dst_height == params.dst_height
+                && p.method == params.method
+                && p.linear_light == params.linear_light
                 && r.x <= vx0
                 && r.y <= vy0
                 && r.x + r.width >= vx1
@@ -533,33 +671,14 @@ impl SabiApp {
             }
         }
 
-        let region =
-            if dw <= max_side && dh <= max_side && dw as u64 * dh as u64 <= FULL_SCALE_MAX_PIXELS {
-                Region::full(dw, dh)
-            } else {
-                let x0 = vx0.saturating_sub(SCALE_MARGIN);
-                let y0 = vy0.saturating_sub(SCALE_MARGIN);
-                let x1 = (vx1 + SCALE_MARGIN).min(dw).min(x0 + max_side);
-                let y1 = (vy1 + SCALE_MARGIN).min(dh).min(y0 + max_side);
-                Region {
-                    x: x0,
-                    y: y0,
-                    width: x1 - x0,
-                    height: y1 - y0,
-                }
-            };
         let key = ScaleKey {
             path: img.path.clone(),
-            params: Params {
-                dst_width: dw,
-                dst_height: dh,
-                region,
-                method,
-                linear_light,
-            },
+            params,
         };
         if self.scale_requested.as_ref() != Some(&key) {
             self.scale_requested = Some(key.clone());
+            // 表示中の画像の依頼は、待っている作り直しの依頼を追い越す（飛ばされたものは頼み直す）。
+            self.rescale_requested = None;
             self.scaler.request(Job { key, source });
         }
         false
@@ -571,19 +690,13 @@ impl SabiApp {
             if !resp.options.same_result(&options) {
                 continue; // 条件が変わる前の結果は使わない。
             }
-            let wanted = if resp.prefetch {
-                self.pending_path.as_ref() == Some(&resp.path)
-            } else {
-                self.pending == Some(resp.id)
-            };
+            let wanted = self.pending_path.as_ref() == Some(&resp.path);
             match (wanted, resp.result) {
                 (true, Ok(img)) => {
-                    self.pending = None;
                     self.pending_path = None;
                     self.show_image(ctx, img);
                 }
                 (true, Err(reason)) => {
-                    self.pending = None;
                     self.pending_path = None;
                     self.image = None;
                     let file = resp.path.display().to_string();
@@ -592,13 +705,45 @@ impl SabiApp {
                             .tr_args("error-load", &[("file", &file), ("reason", &reason)]),
                     );
                 }
-                (false, Ok(img)) if resp.prefetch => {
+                // 続けて送って読み込みが追いつかないときも、通り過ぎる途中の画像を見せる。
+                (false, Ok(img)) if self.is_on_the_way(&resp.path) => self.show_image(ctx, img),
+                (false, Ok(img)) if resp.prefetch || self.is_near(&resp.path) => {
                     self.cache.insert(resp.path, img);
                 }
-                // 古い依頼の結果や、先読みの失敗は捨てる（表示するときに読み直してエラーを出す）。
+                // 離れたファイルの結果や、先読みの失敗は捨てる（表示するときに読み直してエラーを出す）。
                 _ => {}
             }
         }
+    }
+
+    /// 目的のファイルを読み込み中で、`path` が今の画像と目的の間にあるか。
+    fn is_on_the_way(&self, path: &Path) -> bool {
+        let (Some(_), Some(target), Some(shown)) =
+            (&self.pending_path, self.list.index, self.image.as_ref())
+        else {
+            return false;
+        };
+        // 目的の近くだけを探す（フォルダーのファイルが多くても重くならないように）。
+        let near = |p: &Path| {
+            let lo = target.saturating_sub(ON_THE_WAY_RANGE);
+            let hi = (target + ON_THE_WAY_RANGE + 1).min(self.list.len());
+            (lo..hi).find(|&j| self.list.files[j] == p)
+        };
+        let Some(at) = near(path) else { return false };
+        match near(&shown.path) {
+            Some(from) => is_between(from, at, target),
+            // 今の画像がもっと後ろに離れている（または別のフォルダー）。来た側のものだけを出す。
+            None => (at < target) == (self.direction > 0),
+        }
+    }
+
+    /// 今の位置の前後（先読みの範囲）にあるか。
+    fn is_near(&self, path: &Path) -> bool {
+        self.list.index.is_some_and(|i| {
+            neighbor_offsets(self.direction, PREFETCH_AHEAD)
+                .filter_map(|d| i.checked_add_signed(d))
+                .any(|j| self.list.files.get(j).is_some_and(|p| p == path))
+        })
     }
 
     /// アニメーションを進める。次のフレームは再生しながら読むスレッドから受け取る。
@@ -1016,9 +1161,13 @@ impl SabiApp {
                     }
                     continue;
                 }
-                if i.consume_key(*m, *k) {
-                    actions.push(*a);
-                }
+                let presses = i.count_and_consume_key(*m, *k);
+                // 描画が遅れてキー入力がたまっても、前後への移動は押した回数だけ進める。
+                let n = match a {
+                    Action::Next | Action::Prev => presses,
+                    _ => presses.min(1),
+                };
+                actions.extend(std::iter::repeat_n(*a, n));
             }
         });
         actions
@@ -1339,7 +1488,7 @@ impl SabiApp {
                     ui.colored_label(WARN_COLOR, self.i18n.tr("warn-truncated"));
                 }
             }
-            if self.pending.is_some() {
+            if self.pending_path.is_some() {
                 ui.separator();
                 ui.label(self.i18n.tr("loading"));
             }
@@ -1715,7 +1864,14 @@ impl eframe::App for SabiApp {
             self.track_window(&ctx);
         }
 
-        let mut actions = self.keyboard_actions(&ctx);
+        // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
+        let (moves, mut actions): (Vec<_>, Vec<_>) = self
+            .keyboard_actions(&ctx)
+            .into_iter()
+            .partition(|a| matches!(a, Action::Next | Action::Prev));
+        for a in moves {
+            self.apply(&ctx, a);
+        }
         let show_bars = !self.fullscreen;
 
         if show_bars && self.settings.show_menu_bar {
@@ -1732,6 +1888,7 @@ impl eframe::App for SabiApp {
             self.apply(&ctx, a);
         }
         self.fit_window_to_image(&ctx);
+        self.refresh_prescaled(&ctx);
         self.update_title(&ctx);
         self.hide_idle_cursor(&ctx);
     }
@@ -1751,6 +1908,30 @@ impl eframe::App for SabiApp {
             );
         }
     }
+}
+
+/// 進む向きに先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
+/// `bytes` は1枚あたりの大きさ（まだ分からなければ 0）。
+fn prefetch_ahead(bytes: u64) -> usize {
+    if bytes == 0 {
+        return 1;
+    }
+    // 1枚は反対側の分。
+    ((PREFETCH_BYTES / bytes) as usize)
+        .saturating_sub(1)
+        .clamp(1, PREFETCH_AHEAD)
+}
+
+/// 先読みする位置（今の位置からの差）。進む向きを近い順に、最後に反対側の1枚。
+fn neighbor_offsets(direction: isize, ahead: usize) -> impl Iterator<Item = isize> {
+    (1..=ahead as isize)
+        .map(move |d| d * direction)
+        .chain([-direction])
+}
+
+/// `at` が `from` と `target` の間（両端を除く）にあるか。
+fn is_between(from: usize, at: usize, target: usize) -> bool {
+    (from < at && at < target) || (target < at && at < from)
 }
 
 /// 画面の画素にそろえて、ぼやけを防ぐ。
@@ -1777,6 +1958,26 @@ fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefetch_count_follows_image_size() {
+        assert_eq!(prefetch_ahead(0), 1);
+        assert_eq!(prefetch_ahead(1920 * 1280 * 4), PREFETCH_AHEAD);
+        assert_eq!(prefetch_ahead(6000 * 4000 * 4), PREFETCH_AHEAD);
+        assert_eq!(prefetch_ahead(8000 * 6000 * 4), 1);
+        assert_eq!(prefetch_ahead(20000 * 20000 * 4), 1);
+        let v: Vec<_> = neighbor_offsets(-1, 3).collect();
+        assert_eq!(v, [-1, -2, -3, 1]);
+    }
+
+    #[test]
+    fn images_on_the_way() {
+        assert!(is_between(1, 3, 5));
+        assert!(is_between(5, 3, 1));
+        assert!(!is_between(1, 5, 5));
+        assert!(!is_between(1, 0, 5), "逆戻りはしない");
+        assert!(!is_between(1, 6, 5), "行き過ぎない");
+    }
 
     #[test]
     fn human_sizes() {

@@ -294,6 +294,10 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || rw == 0 || rh == 0 {
         return RgbaImage::new(r.width, r.height);
     }
+    // 等倍なら、その範囲をそのまま写す。
+    if (sw, sh) == (dw, dh) {
+        return image::imageops::crop_imm(src, r.x, r.y, r.width, r.height).to_image();
+    }
     let mx = params.method.effective(dw as f64 / sw as f64);
     let my = params.method.effective(dh as f64 / sh as f64);
     let cols = contributions(sw, dw, r.x as usize, rw, mx);
