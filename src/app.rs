@@ -20,7 +20,7 @@ use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
-use crate::settings::{LanguageSetting, Saver, Settings};
+use crate::settings::{self, LanguageSetting, Saver, Settings};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
@@ -289,15 +289,20 @@ pub struct Startup {
     preload: Option<Preload>,
     /// GPU の準備ができる前の、仮の表示。
     first_paint: Option<FirstPaint>,
+    /// 設定のフォルダーに書き込めないときの警告。ファイルを作って調べるので、
+    /// ウイルス対策などで時間がかかっても起動を待たせないよう、裏で調べる。
+    readonly_warning: std::thread::JoinHandle<Option<String>>,
 }
 
 impl Startup {
     /// `picture` は、最初の画像の画素の送り先（仮の表示をするとき）。
     pub fn begin(
         settings: &Settings,
+        settings_dir: Option<&Path>,
         initial_path: Option<&Path>,
         first_paint: Option<FirstPaint>,
     ) -> Self {
+        let dir = settings_dir.map(Path::to_path_buf);
         let user_font = settings.font_file.clone();
         let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
@@ -306,6 +311,10 @@ impl Startup {
                 Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
             }),
             first_paint,
+            readonly_warning: std::thread::spawn(move || {
+                dir.filter(|d| !settings::is_dir_writable(d))
+                    .map(|d| format!("readonly:{}", d.display()))
+            }),
         }
     }
 }
@@ -401,6 +410,7 @@ impl SabiApp {
         let i18n = I18n::new(Language::resolve(settings.language, os_locale.as_deref()));
 
         let mut warnings = warnings;
+        warnings.extend(startup.readonly_warning.join().ok().flatten());
         if let Some(e) = report.user_font_error {
             warnings.push(e);
         }
