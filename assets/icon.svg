@@ -1,31 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- SabiNekoView のアイコン：さび猫の顔。このファイルが元の絵。icon.ico は、これを16〜256ドットの8つの大きさに描き出したもの -->
+  <!-- SabiNekoView のアイコン：首をかしげた、黒と茶のさび猫。このファイルが元の絵。
+       icon.ico は、これを16〜256ドットの8つの大きさに描き出したもの。
+       16ドットではひげがにじむので、id="whiskers" を除いて描き出す。 -->
   <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#cfe3f5"/>
+      <stop offset="1" stop-color="#86b4dc"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="58"/></clipPath>
     <clipPath id="head">
-      <path d="M34 28 Q36 16 47 23 L98 58 Q128 50 158 58 L209 23 Q220 16 222 28 L234 122 Q242 238 128 238 Q14 238 22 122 Z"/>
+      <path d="M-88 -14 L-82 -82 Q-79 -100 -64 -90 L-30 -65 Q0 -72 30 -65 L64 -90 Q79 -100 82 -82 L88 -14 Q98 8 94 28 C86 68 46 78 0 78 C-46 78 -86 68 -94 28 Q-98 8 -88 -14 Z"/>
     </clipPath>
   </defs>
-  <g clip-path="url(#head)">
-    <rect width="256" height="256" fill="#c8622b"/>
-    <!-- さび模様 -->
-    <path d="M112 0 H256 V126 Q222 146 190 124 Q146 122 134 92 Q128 70 112 50 Z" fill="#5b3c33"/>
-    <path d="M0 150 Q40 142 58 176 Q84 196 74 256 H0 Z" fill="#5b3c33"/>
-    <path d="M0 0 H70 L92 60 Q70 92 40 84 Q18 84 0 100 Z" fill="#8f3f1d"/>
-    <path d="M256 168 Q216 164 198 192 Q176 212 184 256 H256 Z" fill="#8f3f1d"/>
-    <!-- 耳の内側 -->
-    <path d="M52 46 L84 68 Q64 78 56 96 Z" fill="#f0b48e"/>
-    <path d="M204 46 L172 68 Q192 78 200 96 Z" fill="#f0b48e"/>
-    <!-- 口のまわり -->
-    <ellipse cx="128" cy="204" rx="46" ry="32" fill="#f8e3cf"/>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="url(#sky)"/>
+    <g transform="translate(146 148) rotate(-14) scale(1.08)">
+      <!-- 顔：左が黒、右が茶 -->
+      <g clip-path="url(#head)">
+        <rect x="-120" y="-120" width="240" height="220" fill="#2b2527"/>
+        <path d="M-6 -120 Q22 -70 4 -44 Q-12 -16 4 12 Q14 40 -4 90 H120 V-120 Z" fill="#8c5736"/>
+      </g>
+      <!-- 首 -->
+      <path d="M-80 48 V170 H7 V48 Z" fill="#2b2527"/>
+      <path d="M6 48 Q5 66 -4 90 V170 H80 V48 Z" fill="#8c5736"/>
+      <!-- 目 -->
+      <circle cx="-42" cy="2" r="25" fill="#d3db62"/>
+      <circle cx="-42" cy="-5" r="16" fill="#171213"/>
+      <circle cx="-36" cy="-12" r="6" fill="#fff"/>
+      <circle cx="42" cy="2" r="25" fill="#d3db62"/>
+      <circle cx="42" cy="-5" r="16" fill="#171213"/>
+      <circle cx="48" cy="-12" r="6" fill="#fff"/>
+      <!-- 鼻 -->
+      <path d="M-8 34 H8 L0 43 Z" fill="#e9a79a" stroke="#e9a79a" stroke-width="5" stroke-linejoin="round"/>
+      <g id="whiskers" fill="none" stroke="#fff8ef" stroke-width="4" stroke-linecap="round">
+        <path d="M-30 38 Q-58 31 -86 34"/>
+        <path d="M-30 48 Q-58 46 -86 54"/>
+        <path d="M30 38 Q58 31 86 34"/>
+        <path d="M30 48 Q58 46 86 54"/>
+      </g>
+    </g>
   </g>
-  <!-- 目 -->
-  <ellipse cx="80" cy="140" rx="27" ry="28" fill="#ffd34d"/>
-  <ellipse cx="176" cy="140" rx="27" ry="28" fill="#ffd34d"/>
-  <ellipse cx="80" cy="140" rx="10" ry="23" fill="#1d1513"/>
-  <ellipse cx="176" cy="140" rx="10" ry="23" fill="#1d1513"/>
-  <circle cx="87" cy="129" r="6" fill="#fff"/>
-  <circle cx="183" cy="129" r="6" fill="#fff"/>
-  <!-- 鼻と口 -->
-  <path d="M114 178 H142 Q146 178 143 183 L132 194 Q128 198 124 194 L113 183 Q110 178 114 178 Z" fill="#3b2a26"/>
-  <path d="M128 194 V204 M128 204 Q118 218 104 210 M128 204 Q138 218 152 210" fill="none" stroke="#3b2a26" stroke-width="6" stroke-linecap="round"/>
 </svg>
