@@ -4,44 +4,98 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::RgbaImage;
 
-use crate::anim_stream::AnimStream;
-use crate::decode::{self, Decoded};
+use crate::anim_stream::{AnimSource, AnimStream};
+use crate::decode;
 use crate::resample::Params;
 use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
 
-/// 起動してすぐ（ウィンドウを作るのと並行して）始めたデコード。最初に表示する画像に使う。
+/// デコードして向きを直し、縮めた段まで作ったもの。あとはテクスチャにするだけ。
+struct Prepared {
+    /// levels[0] が原寸。
+    levels: Vec<Arc<RgbaImage>>,
+    quarter_turns: u8,
+    opaque: bool,
+    format: String,
+    truncated: bool,
+    delay: Duration,
+    animation: Option<AnimSource>,
+    bits_per_pixel: u16,
+}
+
+/// 読み終えた画像の画素。GPU の準備ができる前に、仮の表示をするのに使う。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Picture {
+    pub path: PathBuf,
+    /// levels[0] が原寸（回転オプションで回したあと）、次からは半分ずつ。
+    pub levels: Vec<Arc<RgbaImage>>,
+    pub animated: bool,
+}
+
+/// 起動してすぐ（ウィンドウを作るのと並行して）始めた読み込み。最初に表示する画像に使う。
 pub struct Preload {
     path: PathBuf,
     animate: bool,
-    thread: std::thread::JoinHandle<Result<Decoded, String>>,
+    rotate: RotateOption,
+    /// 読み終えた（`thread` を待っても止まらない）。
+    ready: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<Result<Prepared, String>>,
 }
 
 impl Preload {
-    pub fn start(path: PathBuf, animate: bool) -> Option<Self> {
+    /// 読み終えたら、その画素を `picture` にも送る。
+    pub fn start(
+        path: PathBuf,
+        animate: bool,
+        rotate: RotateOption,
+        picture: Option<Sender<Picture>>,
+    ) -> Option<Self> {
         let p = path.clone();
+        let ready = Arc::new(AtomicBool::new(false));
+        let done = ready.clone();
         let thread = std::thread::Builder::new()
             .name("preload".into())
-            .spawn(move || decode::decode(&p, animate))
+            .spawn(move || {
+                let result = prepare(&p, animate, rotate);
+                // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
+                done.store(true, Ordering::Release);
+                if let (Some(tx), Ok(prepared)) = (picture, &result) {
+                    let _ = tx.send(Picture {
+                        path: p,
+                        levels: prepared.levels.clone(),
+                        animated: prepared.animation.is_some(),
+                    });
+                }
+                result
+            })
             .ok()?;
         Some(Self {
             path,
             animate,
+            rotate,
+            ready,
             thread,
         })
     }
 
-    /// 同じ画像の依頼なら、デコードが終わるのを待って結果を返す。
-    fn take_for(slot: &Mutex<Option<Self>>, req: &Request) -> Option<Result<Decoded, String>> {
+    fn is_for(&self, req: &Request) -> bool {
+        self.path == req.path
+            && self.animate == req.options.animate
+            && self.rotate == req.options.rotate
+    }
+
+    /// 同じ画像の依頼なら、読み終えるのを待って結果を返す。
+    fn take_for(slot: &Mutex<Option<Self>>, req: &Request) -> Option<Result<Prepared, String>> {
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        let preload = slot.take_if(|p| p.path == req.path && p.animate == req.options.animate)?;
+        let preload = slot.take_if(|p| p.is_for(req))?;
         drop(slot);
         preload.thread.join().ok()
     }
@@ -274,6 +328,32 @@ impl Loader {
         Self { shared, rx }
     }
 
+    fn lock_preload(&self) -> MutexGuard<'_, Option<Preload>> {
+        let slot = &self.shared.preload;
+        slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 起動してすぐ読み始めた画像を、もう読み終えているか。
+    pub fn is_preloaded(&self) -> bool {
+        let slot = self.lock_preload();
+        slot.as_ref()
+            .is_some_and(|p| p.ready.load(Ordering::Acquire))
+    }
+
+    /// 起動してすぐ読み始めた画像の依頼で、もう読み終えていれば、その場で仕上げて返す。
+    pub fn take_preloaded(
+        &self,
+        ctx: &egui::Context,
+        req: &Request,
+    ) -> Option<Result<LoadedImage, String>> {
+        let ready = {
+            let slot = self.lock_preload();
+            slot.as_ref()
+                .is_some_and(|p| p.is_for(req) && p.ready.load(Ordering::Acquire))
+        };
+        ready.then(|| load(ctx, req, &self.shared.preload))
+    }
+
     /// 読み終えた結果を1つ受け取る。
     pub fn try_recv(&self) -> Option<Response> {
         let resp = self.rx.try_recv().ok()?;
@@ -308,6 +388,25 @@ pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
     width.max(height) <= max_side && width as u64 * height as u64 <= MAX_UPLOAD_PIXELS
 }
 
+/// デコードして向きを直し、縮めた段を作る。
+fn prepare(path: &Path, animate: bool, rotate_option: RotateOption) -> Result<Prepared, String> {
+    let decoded = decode::decode(path, animate)?;
+    let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
+    // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
+    let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
+    let levels = build_levels(rotate(decoded.first.image, turns), opaque);
+    Ok(Prepared {
+        levels: levels.into_iter().map(Arc::new).collect(),
+        quarter_turns: turns,
+        opaque,
+        format: decoded.format,
+        truncated: decoded.truncated,
+        delay: decoded.first.delay,
+        animation: decoded.animation,
+        bits_per_pixel: decoded.bits_per_pixel,
+    })
+}
+
 fn load(
     ctx: &egui::Context,
     req: &Request,
@@ -317,24 +416,15 @@ fn load(
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
-    let decoded: Decoded = Preload::take_for(preload, req)
-        .unwrap_or_else(|| decode::decode(&req.path, req.options.animate))?;
-    let turns = req
-        .options
-        .rotate
-        .quarter_turns(decoded.width(), decoded.height());
-    let (width, height) = if turns % 2 == 1 {
-        (decoded.height(), decoded.width())
-    } else {
-        (decoded.width(), decoded.height())
-    };
+    let prepared = Preload::take_for(preload, req)
+        .unwrap_or_else(|| prepare(&req.path, req.options.animate, req.options.rotate))?;
+    let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
+    let levels = prepared.levels;
+    let (width, height) = levels[0].dimensions();
     let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
-    // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
-    let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
-    let levels = build_levels(rotate(decoded.first.image, turns), opaque);
     // アニメーションは拡大縮小エンジンを通さないので、原寸も送る。
-    let animated = decoded.animation.is_some();
+    let animated = prepared.animation.is_some();
     let base_level = levels
         .iter()
         .position(|l| {
@@ -357,7 +447,7 @@ fn load(
         })
         .collect();
     // 拡大縮小エンジンのために、元の画素も残す。
-    let source = levels.into_iter().next().map(Arc::new);
+    let source = levels.into_iter().next();
     let prescaled = match (&source, &req.prescale) {
         (Some(source), Some(prescale)) if !animated => prescale(width, height).map(|params| {
             let key = ScaleKey {
@@ -369,7 +459,7 @@ fn load(
         _ => None,
     };
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
-    let stream = decoded.animation.map(|source| {
+    let stream = prepared.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {
             let opaque = is_opaque(&img);
             build_levels(rotate(img, turns), opaque)
@@ -387,11 +477,11 @@ fn load(
         width,
         height,
         quarter_turns: turns,
-        format: decoded.format,
-        truncated: decoded.truncated,
+        format: prepared.format,
+        truncated: prepared.truncated,
         frames: vec![FrameTextures {
             textures,
-            delay: decoded.first.delay,
+            delay: prepared.delay,
         }],
         source,
         stream,
@@ -401,7 +491,7 @@ fn load(
         prescaled,
         file_size,
         modified,
-        bits_per_pixel: decoded.bits_per_pixel,
+        bits_per_pixel: prepared.bits_per_pixel,
         has_alpha: !opaque,
         load_time: start.elapsed(),
     })

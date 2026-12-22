@@ -1,0 +1,471 @@
+//! 起動したとき、GPU の準備を待たずに画像を見せる「仮の表示」（Windows）。
+//!
+//! GPU の準備には、速い PC でも 0.4 秒ほどかかる。その間 eframe はウィンドウを隠しているので、
+//! 準備を始める直前にウィンドウを出し、読み終えた画像を OS の機能（GDI）で描いておく。
+//! 置く場所と縮小のしかたは本番の画面と同じ計算で決めるので、本番に替わっても絵は動かない。
+//! うまくいかないときは何も描かず、本番の画面が出るのを待つだけになる。
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{Color32, Rect, pos2, vec2};
+use image::RgbaImage;
+
+use crate::app::{self, ScaleRules};
+use crate::loader::{self, Picture};
+use crate::resample::{self, Method, Params};
+use crate::scaler::ScaleKey;
+use crate::settings::Settings;
+use crate::view::ViewState;
+
+/// GPU のテクスチャの上限（eframe が頼む値と同じ）。
+const MAX_TEXTURE_SIDE: u32 = 8192;
+
+/// 高画質に縮小した画素。本番の画面でもそのまま使う。
+pub struct Sharp {
+    pub key: ScaleKey,
+    pub image: RgbaImage,
+}
+
+#[derive(Default)]
+struct State {
+    /// 本番の画面を描き始めるので、もう描いてはいけない。
+    finished: bool,
+    sharp: Option<Sharp>,
+}
+
+/// ウィンドウの中身の大きさ（画素）と拡大率。
+#[derive(Debug, Clone, Copy)]
+struct Client {
+    width: u32,
+    height: u32,
+    ppp: f32,
+}
+
+/// 画像を置く場所。
+struct Layout {
+    /// 画像を表示する領域と、画像を描く位置（論理ピクセル）。
+    area: Rect,
+    rect: Rect,
+    params: Params,
+}
+
+/// 本番の画面（app.rs）と同じ計算で、最初の画像を置く場所を決める。
+fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layout> {
+    let ppp = client.ppp;
+    let size = vec2(client.width as f32, client.height as f32) / ppp;
+    let top = if settings.show_menu_bar {
+        settings.menu_bar_height
+    } else {
+        0.0
+    };
+    let bottom = if settings.show_status_bar {
+        settings.status_bar_height
+    } else {
+        0.0
+    };
+    let area = Rect::from_min_max(pos2(0.0, top), pos2(size.x, size.y - bottom));
+    if !area.is_positive() {
+        return None;
+    }
+    let fit = app::fit_of(settings, false);
+    let mut view = ViewState::default();
+    let rect = view.image_rect(vec2(image.0 as f32, image.1 as f32), area, &fit);
+    let rect = app::snap_rect(rect, ppp);
+    let rules = ScaleRules::new(settings, false, MAX_TEXTURE_SIDE, ppp);
+    let params = rules.plan(image, rect, area, false)?.params;
+    Some(Layout { area, rect, params })
+}
+
+/// ウィンドウの中身を1枚の絵（0x00RRGGBB）にする。`image` は `layout.params.region` の範囲の画素。
+fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -> Vec<u32> {
+    let (w, h) = (client.width as usize, client.height as usize);
+    let px = |v: f32| (v * client.ppp).round() as i64;
+    let bar = egui::Visuals::dark().panel_fill;
+    let color = |c: Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+    let mut out = vec![color(bar); w * h];
+    let top = px(area.min.y).clamp(0, h as i64) as usize;
+    let bottom = px(area.max.y).clamp(top as i64, h as i64) as usize;
+    out[top * w..bottom * w].fill(color(app::BACKGROUND));
+    let Some((layout, image)) = content else {
+        return out;
+    };
+
+    let cell = (app::CHECKER_CELL * client.ppp).max(1.0);
+    let (rx, ry) = (px(layout.rect.min.x), px(layout.rect.min.y));
+    let region = layout.params.region;
+    let x0 = rx + region.x as i64;
+    let y0 = ry + region.y as i64;
+    for (iy, row) in image.rows().enumerate() {
+        let y = y0 + iy as i64;
+        if y < top as i64 || y >= bottom as i64 {
+            continue;
+        }
+        let line = &mut out[y as usize * w..][..w];
+        for (ix, p) in row.enumerate() {
+            let x = x0 + ix as i64;
+            let Some(o) = usize::try_from(x).ok().and_then(|x| line.get_mut(x)) else {
+                continue;
+            };
+            let [r, g, b, a] = p.0;
+            *o = if a == 255 {
+                u32::from_be_bytes([0, r, g, b])
+            } else {
+                // 透明な部分には市松模様が見える。
+                let cx = ((x - rx) as f32 / cell) as i64;
+                let cy = ((y - ry) as f32 / cell) as i64;
+                let back = if (cx + cy) % 2 == 0 { 0x66 } else { 0x99 };
+                let mix = |c: u8| ((c as u32 * a as u32 + back * (255 - a as u32)) / 255) as u8;
+                u32::from_be_bytes([0, mix(r), mix(g), mix(b)])
+            };
+        }
+    }
+    out
+}
+
+/// すぐに見せるための粗い縮小。求める大きさより小さくならない段から作る。
+fn coarse(picture: &Picture, params: &Params) -> RgbaImage {
+    let level = picture
+        .levels
+        .iter()
+        .rev()
+        .find(|l| l.width() >= params.dst_width && l.height() >= params.dst_height)
+        .unwrap_or(&picture.levels[0]);
+    let params = Params {
+        method: Method::Linear,
+        linear_light: false,
+        ..*params
+    };
+    resample::resize(level, &params)
+}
+
+/// 仮の表示をするスレッド。
+fn run(
+    settings: &Settings,
+    window: &Receiver<(Target, Client)>,
+    picture: &Receiver<Picture>,
+    state: &Mutex<State>,
+) -> Option<()> {
+    let (target, client) = window.recv().ok()?;
+    let picture = picture.recv().ok()?;
+    let original = picture.levels[0].dimensions();
+    let layout = layout(settings, client, original)?;
+    // 描くのは印を確かめるのと同じロックの中で行い、本番の画面の上には決して描かない。
+    let paint = |image: &RgbaImage| {
+        let pixels = compose(client, Some((&layout, image)), layout.area);
+        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.finished {
+            target.paint(client, &pixels);
+        }
+        !state.finished
+    };
+    if !paint(&coarse(&picture, &layout.params)) {
+        return None;
+    }
+    let params = layout.params;
+    let same = (params.dst_width, params.dst_height) == original;
+    // 本番の画面で高画質の縮小を使わない場合は、ここまで。
+    if picture.animated
+        || (same && loader::uploads_original(original.0, original.1, MAX_TEXTURE_SIDE))
+    {
+        return None;
+    }
+    let image = resample::resize(&picture.levels[0], &params);
+    paint(&image);
+    let key = ScaleKey {
+        path: picture.path,
+        params,
+    };
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if !state.finished {
+        state.sharp = Some(Sharp { key, image });
+    }
+    Some(())
+}
+
+pub struct FirstPaint {
+    state: Arc<Mutex<State>>,
+    picture: Sender<Picture>,
+    window: Sender<(Target, Client)>,
+    settings: Settings,
+}
+
+impl FirstPaint {
+    pub fn start(settings: &Settings) -> Self {
+        let state = Arc::new(Mutex::new(State::default()));
+        let (window, window_rx) = channel();
+        let (picture, picture_rx) = channel();
+        let (thread_state, thread_settings) = (state.clone(), settings.clone());
+        // スレッドを作れなければ、仮の表示をしないだけ。
+        let _ = std::thread::Builder::new()
+            .name("first-paint".into())
+            .spawn(move || run(&thread_settings, &window_rx, &picture_rx, &thread_state));
+        Self {
+            state,
+            picture,
+            window,
+            settings: settings.clone(),
+        }
+    }
+
+    pub fn picture_sender(&self) -> Sender<Picture> {
+        self.picture.clone()
+    }
+
+    /// 本番の画面を描き始める前に呼ぶ。このあとは何も描かない。
+    pub fn finish(self) -> Option<Sharp> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.finished = true;
+        state.sharp.take()
+    }
+}
+
+#[cfg(not(windows))]
+struct Target;
+#[cfg(not(windows))]
+impl Target {
+    fn paint(&self, _client: Client, _pixels: &[u32]) {}
+}
+
+#[cfg(windows)]
+use windows_impl::Target;
+
+#[cfg(windows)]
+mod windows_impl {
+    use super::*;
+    use eframe::egui_wgpu::EguiDisplayHandle;
+    use eframe::wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
+    use eframe::wgpu::wgt::WgpuHasDisplayHandle;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, ReleaseDC,
+        SetDIBitsToDevice,
+    };
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GetClientRect, GetWindowTextW, SW_SHOW, ShowWindow,
+    };
+    use windows::core::BOOL;
+
+    /// 描く先のウィンドウ。
+    #[derive(Clone, Copy)]
+    pub struct Target(HWND);
+    // SAFETY: HWND は番号で、GDI で描くのはどのスレッドからでもできる。
+    // 描くのは本番の画面が始まる前だけなので、ウィンドウはまだある（無ければ GetDC が失敗する）。
+    unsafe impl Send for Target {}
+
+    impl Target {
+        pub fn paint(&self, client: Client, pixels: &[u32]) {
+            let (w, h) = (client.width, client.height);
+            if w == 0 || h == 0 || pixels.len() != w as usize * h as usize {
+                return;
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(h as i32), // 上の行から並べる
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            // SAFETY: 画素の数は上で確かめた。DC は使い終えたら返す。
+            unsafe {
+                let dc = GetDC(Some(self.0));
+                if dc.is_invalid() {
+                    return;
+                }
+                let bits = pixels.as_ptr().cast();
+                SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, bits, &info, DIB_RGB_COLORS);
+                let _ = GdiFlush();
+                ReleaseDC(Some(self.0), dc);
+            }
+        }
+    }
+
+    /// 今のスレッドが作った、このアプリのウィンドウ。
+    fn find_window() -> Option<HWND> {
+        unsafe extern "system" fn check(hwnd: HWND, found: LPARAM) -> BOOL {
+            let mut text = [0u16; 64];
+            // SAFETY: found は、下の呼び出しが終わるまで有効な変数を指している。
+            unsafe {
+                let n = GetWindowTextW(hwnd, &mut text) as usize;
+                if String::from_utf16_lossy(&text[..n]) == crate::app_info::APP_NAME {
+                    *(found.0 as *mut Option<HWND>) = Some(hwnd);
+                    return false.into();
+                }
+            }
+            true.into()
+        }
+        let mut found: Option<HWND> = None;
+        // SAFETY: check は、この呼び出しの間だけ found に書く。
+        unsafe {
+            let _ = EnumThreadWindows(
+                GetCurrentThreadId(),
+                Some(check),
+                LPARAM(&raw mut found as isize),
+            );
+        }
+        found
+    }
+
+    /// eframe が、ウィンドウを作ったあと GPU の準備を始めるときに呼ぶ部品。
+    /// そのときにウィンドウを出す（ウィンドウを出すのは、作ったスレッドで行う必要がある）。
+    pub struct ShowEarly {
+        window: Sender<(Target, Client)>,
+        settings: Settings,
+    }
+
+    impl std::fmt::Debug for ShowEarly {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("ShowEarly")
+        }
+    }
+
+    impl HasDisplayHandle for ShowEarly {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::windows())
+        }
+    }
+
+    /// wgpu に渡す、Windows の画面（中身は無い）。
+    #[derive(Debug)]
+    struct Display;
+    impl HasDisplayHandle for Display {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::windows())
+        }
+    }
+
+    impl EguiDisplayHandle for ShowEarly {
+        fn clone_for_wgpu(&self) -> Box<dyn WgpuHasDisplayHandle> {
+            self.show();
+            Box::new(Display)
+        }
+
+        fn clone_display_handle(&self) -> Box<dyn EguiDisplayHandle> {
+            Box::new(Self {
+                window: self.window.clone(),
+                settings: self.settings.clone(),
+            })
+        }
+    }
+
+    impl ShowEarly {
+        fn show(&self) {
+            let Some(hwnd) = find_window() else { return };
+            let mut rect = RECT::default();
+            // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
+            let client = unsafe {
+                // タイトルバーも最初からダークにする。
+                let dark = BOOL::from(true);
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&raw const dark).cast(),
+                    size_of::<BOOL>() as u32,
+                );
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                if GetClientRect(hwnd, &mut rect).is_err() {
+                    return;
+                }
+                Client {
+                    width: rect.right.max(0) as u32,
+                    height: rect.bottom.max(0) as u32,
+                    ppp: GetDpiForWindow(hwnd).max(96) as f32 / 96.0,
+                }
+            };
+            // 画像を読み終えるまでは、背景だけを見せる。
+            let target = Target(hwnd);
+            if let Some(l) = layout(&self.settings, client, (1, 1)) {
+                target.paint(client, &compose(client, None, l.area));
+            }
+            let _ = self.window.send((target, client));
+        }
+    }
+
+    impl FirstPaint {
+        pub fn show_early(&self) -> ShowEarly {
+            ShowEarly {
+                window: self.window.clone(),
+                settings: self.settings.clone(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    const fn gray(v: u8) -> u32 {
+        u32::from_be_bytes([0, v, v, v])
+    }
+
+    const CLIENT: Client = Client {
+        width: 1000,
+        height: 700,
+        ppp: 1.0,
+    };
+
+    fn settings() -> Settings {
+        Settings {
+            menu_bar_height: 20.0,
+            status_bar_height: 30.0,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn large_photo_fits_between_the_bars() {
+        let l = layout(&settings(), CLIENT, (6000, 4000)).unwrap();
+        assert_eq!(
+            l.area,
+            Rect::from_min_max(pos2(0.0, 20.0), pos2(1000.0, 670.0))
+        );
+        // 高さ 650 に合わせる（幅は 975）。
+        assert_eq!((l.params.dst_width, l.params.dst_height), (975, 650));
+        assert_eq!(l.rect.min.y, 20.0);
+    }
+
+    #[test]
+    fn composed_picture_is_placed_in_the_area() {
+        let l = layout(&settings(), CLIENT, (100, 100)).unwrap();
+        let mut image = RgbaImage::from_pixel(100, 100, Rgba([10, 20, 30, 255]));
+        image.put_pixel(0, 0, Rgba([255, 255, 255, 0]));
+        let out = compose(CLIENT, Some((&l, &image)), l.area);
+        let at = |x: usize, y: usize| out[y * 1000 + x];
+        let bar = egui::Visuals::dark().panel_fill.r();
+        assert_eq!(at(500, 5), gray(bar));
+        assert_eq!(at(500, 690), gray(bar));
+        assert_eq!(at(5, 345), gray(app::BACKGROUND.r()));
+        assert_eq!(at(500, 345), 0x000a141e);
+        // 透明な画素は市松模様になる。
+        assert_eq!(at(450, 295), gray(0x66));
+        assert_eq!(at(449, 295), gray(app::BACKGROUND.r()));
+    }
+
+    #[test]
+    fn coarse_picture_has_the_requested_size() {
+        let levels = loader::build_levels(RgbaImage::new(600, 400), true);
+        let picture = Picture {
+            path: "a".into(),
+            levels: levels.into_iter().map(Arc::new).collect(),
+            animated: false,
+        };
+        let client = Client {
+            width: 200,
+            height: 150,
+            ppp: 1.0,
+        };
+        let l = layout(&settings(), client, (600, 400)).unwrap();
+        let c = coarse(&picture, &l.params);
+        assert_eq!(c.dimensions(), (l.params.dst_width, l.params.dst_height));
+    }
+}

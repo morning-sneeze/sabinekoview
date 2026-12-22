@@ -28,7 +28,11 @@ pub struct Scaled {
 
 /// 拡大縮小して、テクスチャにする。
 pub fn run(ctx: &egui::Context, source: &RgbaImage, key: ScaleKey) -> Scaled {
-    let out = resample::resize(source, &key.params);
+    upload(ctx, &resample::resize(source, &key.params), key)
+}
+
+/// 拡大縮小した画素をテクスチャにする。
+pub fn upload(ctx: &egui::Context, out: &RgbaImage, key: ScaleKey) -> Scaled {
     let size = [out.width() as usize, out.height() as usize];
     let color = ColorImage::from_rgba_unmultiplied(size, out.as_raw());
     // 画面の画素と1対1で描くので、補間はしない。

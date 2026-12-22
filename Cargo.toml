@@ -38,7 +38,16 @@ codegen-units = 1
 
 # Windows の機能（モニターの作業領域など）は windows クレートから呼ぶ。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。
+pollster = "1"
 
 # Linux（X11）では、起動前にモニターの配置と作業領域を X サーバーに尋ねる（純Rust の x11rb。winit も使っている）。
 [target.'cfg(target_os = "linux")'.dependencies]

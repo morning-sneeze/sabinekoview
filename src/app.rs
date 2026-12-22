@@ -14,18 +14,19 @@ use egui::{
 use crate::anim_stream::Due;
 use crate::app_info;
 use crate::file_list::FileList;
+use crate::first_paint::FirstPaint;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
-use crate::scaler::{Job, ScaleKey, Scaled, Scaler};
+use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{self, LanguageSetting, Settings};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
-const BACKGROUND: Color32 = Color32::from_gray(24);
+pub const BACKGROUND: Color32 = Color32::from_gray(24);
 /// 透明部分の市松模様の1マスの大きさ（論理ピクセル）。
-const CHECKER_CELL: f32 = 8.0;
+pub const CHECKER_CELL: f32 = 8.0;
 /// 注意の文字の色。
 const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
@@ -163,7 +164,7 @@ const ON_THE_WAY_RANGE: usize = 50;
 
 /// 拡大縮小の条件を決めるのに使う設定。先読みのスレッドにも渡す。
 #[derive(Debug, Clone, Copy)]
-struct ScaleRules {
+pub struct ScaleRules {
     shrink: Method,
     enlarge: Method,
     interpolate_on_zoom_in: bool,
@@ -175,13 +176,31 @@ struct ScaleRules {
 }
 
 /// 拡大縮小の計画。
-struct ScalePlan {
-    params: Params,
+pub struct ScalePlan {
+    pub params: Params,
     /// 見えている範囲（出力の画素で、左・上・右・下）。
     visible: [u32; 4],
 }
 
 impl ScaleRules {
+    pub fn new(s: &Settings, fullscreen: bool, max_texture_side: u32, ppp: f32) -> Self {
+        let (shrink, enlarge) = if fullscreen {
+            (s.fullscreen_shrink, s.fullscreen_enlarge)
+        } else {
+            (s.window_shrink, s.window_enlarge)
+        };
+        Self {
+            shrink,
+            enlarge,
+            interpolate_on_zoom_in: s.interpolate_on_zoom_in,
+            interpolate_on_zoom_out: s.interpolate_on_zoom_out,
+            simple_enlarge_from_percent: s.simple_enlarge_from_percent,
+            linear_light: s.linear_light_display,
+            max_side: max_texture_side.min(8192),
+            ppp,
+        }
+    }
+
     /// 縮小か拡大か、と倍率から、使う方式を決める。
     fn method(&self, shrink: bool, percent: f32, manual: bool) -> Method {
         if shrink {
@@ -201,7 +220,13 @@ impl ScaleRules {
     }
 
     /// 大きさ `image` の画像を `rect` に描くときの条件。見えていなければ None。
-    fn plan(&self, image: (u32, u32), rect: Rect, area: Rect, manual: bool) -> Option<ScalePlan> {
+    pub fn plan(
+        &self,
+        image: (u32, u32),
+        rect: Rect,
+        area: Rect,
+        manual: bool,
+    ) -> Option<ScalePlan> {
         let ppp = self.ppp;
         let dw = (rect.width() * ppp).round() as u32;
         let dh = (rect.height() * ppp).round() as u32;
@@ -250,16 +275,25 @@ type FontSet = (egui::FontDefinitions, fonts::FontReport);
 pub struct Startup {
     fonts: std::thread::JoinHandle<FontSet>,
     preload: Option<Preload>,
+    /// GPU の準備ができる前の、仮の表示。
+    first_paint: Option<FirstPaint>,
 }
 
 impl Startup {
-    pub fn begin(settings: &Settings, initial_path: Option<&Path>) -> Self {
+    /// `picture` は、最初の画像の画素の送り先（仮の表示をするとき）。
+    pub fn begin(
+        settings: &Settings,
+        initial_path: Option<&Path>,
+        first_paint: Option<FirstPaint>,
+    ) -> Self {
         let user_font = settings.font_file.clone();
+        let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
             fonts: std::thread::spawn(move || fonts::quick_font_definitions(user_font.as_deref())),
-            preload: initial_path
-                .filter(|p| p.is_file())
-                .and_then(|p| Preload::start(p.to_path_buf(), settings.animate)),
+            preload: initial_path.filter(|p| p.is_file()).and_then(|p| {
+                Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
+            }),
+            first_paint,
         }
     }
 }
@@ -319,6 +353,8 @@ pub struct SabiApp {
     initial_path: Option<PathBuf>,
     /// 画像に合わせてウィンドウの大きさを変える（次の描画の終わりに行う）。
     want_window_fit: bool,
+    /// GPU の準備ができる前の仮の表示。最初の描画で受け取って終わらせる。
+    first_paint: Option<FirstPaint>,
     /// ズームのダイアログ（開いていれば入力中の倍率 %）。
     zoom_dialog: Option<f32>,
     /// ズームのダイアログを開いたばかり（入力欄に入力を向ける）。
@@ -406,6 +442,7 @@ impl SabiApp {
             toast: None,
             initial_path: None,
             want_window_fit: false,
+            first_paint: startup.first_paint,
             zoom_dialog: None,
             zoom_dialog_opened: false,
         };
@@ -494,14 +531,41 @@ impl SabiApp {
             self.show_image(ctx, img);
             return;
         }
-        self.pending_path = Some(path.clone());
-        self.loader.request(Request {
+        let req = Request {
             path,
             options: self.load_options(ctx),
             prescale: None,
-        });
+        };
+        if let Some(result) = self.loader.take_preloaded(ctx, &req) {
+            // 起動してすぐ読み始めた画像は、最初の描画に間に合わせる。
+            self.finish_current(ctx, req.path, result);
+            return;
+        }
+        self.pending_path = Some(req.path.clone());
+        self.loader.request(req);
         // 先読みの依頼も、新しい位置のものに置き換える。
         self.prefetch_neighbors(ctx);
+    }
+
+    /// 表示するファイルを読み終えたとき。
+    fn finish_current(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        result: Result<LoadedImage, String>,
+    ) {
+        self.pending_path = None;
+        match result {
+            Ok(img) => self.show_image(ctx, img),
+            Err(reason) => {
+                self.image = None;
+                let file = path.display().to_string();
+                self.error = Some(
+                    self.i18n
+                        .tr_args("error-load", &[("file", &file), ("reason", &reason)]),
+                );
+            }
+        }
     }
 
     /// 読み込み条件が変わったとき：先読みを捨てて、表示中のファイルを読み直す。
@@ -555,6 +619,9 @@ impl SabiApp {
     /// すぐ向きを変えても待たせないよう、反対側も同じ枚数だけ用意し、読んだものは範囲を出るまで残す。
     fn prefetch_neighbors(&mut self, ctx: &egui::Context) {
         let Some(i) = self.list.index else { return };
+        if !self.image_area.is_positive() {
+            return; // 表示領域の大きさが分かってから（最初の描画の終わりに）頼む。
+        }
         // 次の画像も同じくらいの大きさとみなして、先読みの枚数を決める。
         let bytes = self
             .image
@@ -588,22 +655,12 @@ impl SabiApp {
     }
 
     fn scale_rules(&self, ctx: &egui::Context) -> ScaleRules {
-        let s = &self.settings;
-        let (shrink, enlarge) = if self.fullscreen {
-            (s.fullscreen_shrink, s.fullscreen_enlarge)
-        } else {
-            (s.window_shrink, s.window_enlarge)
-        };
-        ScaleRules {
-            shrink,
-            enlarge,
-            interpolate_on_zoom_in: s.interpolate_on_zoom_in,
-            interpolate_on_zoom_out: s.interpolate_on_zoom_out,
-            simple_enlarge_from_percent: s.simple_enlarge_from_percent,
-            linear_light: s.linear_light_display,
-            max_side: (ctx.input(|i| i.max_texture_side) as u32).min(8192),
-            ppp: ctx.pixels_per_point(),
-        }
+        ScaleRules::new(
+            &self.settings,
+            self.fullscreen,
+            ctx.input(|i| i.max_texture_side) as u32,
+            ctx.pixels_per_point(),
+        )
     }
 
     /// 読み込みのスレッドで画面用の拡大縮小まで済ませるための、条件の決め方。
@@ -759,19 +816,7 @@ impl SabiApp {
             }
             let wanted = self.pending_path.as_ref() == Some(&resp.path);
             match (wanted, resp.result) {
-                (true, Ok(img)) => {
-                    self.pending_path = None;
-                    self.show_image(ctx, img);
-                }
-                (true, Err(reason)) => {
-                    self.pending_path = None;
-                    self.image = None;
-                    let file = resp.path.display().to_string();
-                    self.error = Some(
-                        self.i18n
-                            .tr_args("error-load", &[("file", &file), ("reason", &reason)]),
-                    );
-                }
+                (true, result) => self.finish_current(ctx, resp.path, result),
                 // 続けて送って読み込みが追いつかないときも、通り過ぎる途中の画像を見せる。
                 (false, Ok(img)) if self.is_on_the_way(&resp.path) => self.show_image(ctx, img),
                 (false, Ok(img)) if resp.prefetch || self.is_near(&resp.path) => {
@@ -883,15 +928,7 @@ impl SabiApp {
 
     /// 倍率と置き方を決める条件。
     fn fit(&self) -> Fit {
-        let s = &self.settings;
-        Fit {
-            mode: s.display_mode,
-            option: s.fit_option,
-            max_enlarge: (s.fit_max_enlarge_percent > 0)
-                .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
-            // 全画面では常に中央に置く。
-            center: s.center_image || self.fullscreen,
-        }
+        fit_of(&self.settings, self.fullscreen)
     }
 
     /// 表示モードが「ウィンドウを画像に合わせる」などのとき、ウィンドウの大きさを画像に合わせる。
@@ -1942,14 +1979,39 @@ impl eframe::App for SabiApp {
         }
         let show_bars = !self.fullscreen;
 
+        // 起動時のファイルをもう読み終えていれば、最初の描画から画像を出す。
+        // 仮の表示を先に止める（仮の表示が出ていれば、必ずもう読み終えている）。
+        let sharp = self.first_paint.take().and_then(FirstPaint::finish);
+        let first_draw = !self.image_area.is_positive();
+        if self.loader.is_preloaded()
+            && let Some(p) = self.initial_path.take()
+        {
+            self.open_path(&ctx, &p);
+        }
+        if let Some(sharp) = sharp
+            && self
+                .image
+                .as_ref()
+                .is_some_and(|i| i.path == sharp.key.path)
+        {
+            // 仮の表示のために作った高画質の縮小を引き継ぐ。
+            self.scaled = Some(scaler::upload(&ctx, &sharp.image, sharp.key));
+        }
+
+        let window = ui.max_rect();
         if show_bars && self.settings.show_menu_bar {
             egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui, &mut actions));
+            self.settings.menu_bar_height = ui.max_rect().min.y - window.min.y;
         }
         if show_bars && self.settings.show_status_bar {
             egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+            self.settings.status_bar_height = window.max.y - ui.max_rect().max.y;
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
-        // 起動時のファイルは、表示領域の大きさが分かってから開く（縮小まで読み込みのスレッドで済ませる）。
+        if first_draw && self.image.is_some() {
+            self.prefetch_neighbors(&ctx);
+        }
+        // まだ読み終えていなければ、ここで頼む。
         if let Some(p) = self.initial_path.take() {
             self.open_path(&ctx, &p);
         }
@@ -1983,6 +2045,18 @@ impl eframe::App for SabiApp {
     }
 }
 
+/// 設定から決まる、倍率と置き方の条件。
+pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
+    Fit {
+        mode: s.display_mode,
+        option: s.fit_option,
+        max_enlarge: (s.fit_max_enlarge_percent > 0)
+            .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
+        // 全画面では常に中央に置く。
+        center: s.center_image || fullscreen,
+    }
+}
+
 /// 前と後ろに、それぞれ先読みする枚数。大きい画像では、メモリの目安に収まるよう減らす（少なくとも1枚）。
 /// `bytes` は1枚あたりの大きさ（まだ分からなければ 0）。
 fn prefetch_range(bytes: u64) -> usize {
@@ -2008,7 +2082,7 @@ fn is_between(from: usize, at: usize, target: usize) -> bool {
 }
 
 /// 画面の画素にそろえて、ぼやけを防ぐ。
-fn snap_rect(r: Rect, ppp: f32) -> Rect {
+pub fn snap_rect(r: Rect, ppp: f32) -> Rect {
     let s = |v: f32| (v * ppp).round() / ppp;
     Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))
 }

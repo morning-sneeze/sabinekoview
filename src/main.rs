@@ -7,7 +7,11 @@ mod app_info;
 mod color;
 mod decode;
 mod file_list;
+// Linux では使わないが、計算の部分のテストはどちらでも行う。
+#[cfg_attr(not(windows), allow(dead_code))]
+mod first_paint;
 mod fonts;
+mod gpu;
 mod i18n;
 mod integrity;
 mod loader;
@@ -24,6 +28,9 @@ use settings::Settings;
 
 fn main() -> eframe::Result {
     install_error_log();
+    // GPU の準備は一番時間がかかるので、最初に始める。
+    #[cfg(windows)]
+    let warm_up = gpu::uses_default_backend().then(gpu::warm_up);
 
     // 設定は実行ファイルと同じフォルダ（ポータブル運用）。
     let settings_path = settings::settings_path();
@@ -51,7 +58,17 @@ fn main() -> eframe::Result {
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
-    let startup = app::Startup::begin(&settings, initial_path.as_deref());
+    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする（全画面で始めるときは除く）。
+    #[cfg(windows)]
+    let first_paint = (gpu::uses_default_backend()
+        && initial_path.as_ref().is_some_and(|p| p.is_file())
+        && !(settings.restore_window_state && settings.window_fullscreen))
+        .then(|| first_paint::FirstPaint::start(&settings));
+    #[cfg(not(windows))]
+    let first_paint = None;
+    #[cfg(windows)]
+    let show_early = first_paint.as_ref().map(|f| f.show_early());
+    let startup = app::Startup::begin(&settings, initial_path.as_deref(), first_paint);
 
     // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ、
     // 作業領域（タスクバーを除いた広さ）の中央に置く。前回の位置があれば、そのモニターを使う。
@@ -89,26 +106,26 @@ fn main() -> eframe::Result {
         // 全画面は最初のフレームで app 側から頼む（app.rs の fullscreen_on_start）。
         viewport = viewport.with_maximized(settings.window_maximized);
     }
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
         centered: position.is_none(),
         ..Default::default()
     };
 
-    // Windows では DirectX 12 だけを使う。既定では Vulkan と OpenGL も調べるので、その分起動が遅れる。
-    // 動かない環境のために、環境変数 WGPU_BACKEND で変えられるようにしておく。
-    #[cfg(windows)]
-    if std::env::var_os("WGPU_BACKEND").is_none()
-        && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
-    {
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        gpu::configure(setup);
+        #[cfg(windows)]
+        if let Some(show) = show_early {
+            setup.display_handle = Some(Box::new(show));
+        }
     }
 
     let result = eframe::run_native(
         app_info::APP_ID,
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            drop(warm_up);
             Ok(Box::new(app::SabiApp::new(
                 cc,
                 settings,

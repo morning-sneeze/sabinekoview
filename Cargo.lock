@@ -2197,6 +2197,7 @@ dependencies = [
  "image-webp",
  "jiff",
  "moxcms",
+ "pollster",
  "serde",
  "sys-locale",
  "tempfile",

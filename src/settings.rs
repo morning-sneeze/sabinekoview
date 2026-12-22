@@ -84,6 +84,10 @@ pub struct Settings {
     pub hide_cursor_in_fullscreen: bool,
     pub show_menu_bar: bool,
     pub show_status_bar: bool,
+    /// メニューバーとステータスバーの高さ（論理ピクセル）。描いたときに覚え、
+    /// 次の起動で、画面の準備ができる前の仮の表示の位置を決めるのに使う。
+    pub menu_bar_height: f32,
+    pub status_bar_height: f32,
 }
 
 impl Default for Settings {
@@ -126,6 +130,8 @@ impl Default for Settings {
             hide_cursor_in_fullscreen: true,
             show_menu_bar: true,
             show_status_bar: true,
+            menu_bar_height: 24.0,
+            status_bar_height: 24.0,
         }
     }
 }
