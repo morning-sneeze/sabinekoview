@@ -248,7 +248,7 @@ impl Target {
 #[cfg(windows)]
 use windows_impl::Target;
 #[cfg(windows)]
-pub use windows_impl::{allow_transitions, hide_window};
+pub use windows_impl::hide_window;
 
 #[cfg(windows)]
 mod windows_impl {
@@ -257,10 +257,7 @@ mod windows_impl {
     use eframe::wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
     use eframe::wgpu::wgt::WgpuHasDisplayHandle;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-    use windows::Win32::Graphics::Dwm::{
-        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
-        DwmSetWindowAttribute,
-    };
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, ReleaseDC,
         SetDIBitsToDevice,
@@ -394,9 +391,13 @@ mod windows_impl {
             // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
             let client = unsafe {
                 // タイトルバーも最初からダークにする。
-                set_flag(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, true);
-                // ウィンドウが広がりながら現れる動きを待たせない（`allow_transitions` で戻す）。
-                set_flag(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+                let dark = BOOL::from(true);
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&raw const dark).cast(),
+                    size_of::<BOOL>() as u32,
+                );
                 // ただの SW_SHOW は、起動した側（エクスプローラーなど）の指定で「元の大きさで表示」に
                 // 読み替えられ、最大化が解けることがある。最初の1回は指定が無視されることもあるので、
                 // 最大化されていなければもう一度頼む。
@@ -423,26 +424,6 @@ mod windows_impl {
                 target.paint(client, &compose(client, None, l.area));
             }
             let _ = window.send((target, client));
-        }
-    }
-
-    fn set_flag(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) {
-        let value = BOOL::from(on);
-        // SAFETY: 渡すのは、この呼び出しの間有効な BOOL とその大きさ。
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                (&raw const value).cast(),
-                size_of::<BOOL>() as u32,
-            );
-        }
-    }
-
-    /// 起動の間だけ止めていた、最大化や最小化などの動きを元に戻す。
-    pub fn allow_transitions() {
-        if let Some(hwnd) = find_window() {
-            set_flag(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, false);
         }
     }
 

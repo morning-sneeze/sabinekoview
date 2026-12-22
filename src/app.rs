@@ -429,8 +429,6 @@ pub struct SabiApp {
     fullscreen_settle_until: f64,
     /// 前回全画面で終わったので、最初のフレームで全画面にする。
     fullscreen_on_start: bool,
-    /// 前回が最大化なら、最初の描画で本当に最大化されているかを確かめる。
-    check_maximized: bool,
     about_open: bool,
     settings_dialog: Option<SettingsDialog>,
     title: String,
@@ -486,7 +484,6 @@ impl SabiApp {
 
         // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
-        let check_maximized = settings.restore_window_state && settings.window_maximized;
         let settings_fullscreen_on_start =
             settings.restore_window_state && settings.window_fullscreen;
         let mut app = Self {
@@ -526,7 +523,6 @@ impl SabiApp {
             fullscreen: false,
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
-            check_maximized,
             about_open: false,
             settings_dialog: None,
             title: String::new(),
@@ -2638,23 +2634,8 @@ impl eframe::App for SabiApp {
             self.open_path(&ctx, &path);
         }
 
-        // 先に出したとき（first_paint.rs）に最大化できていなければ、ここで頼む。
-        if cfg!(windows)
-            && std::mem::take(&mut self.check_maximized)
-            && !self.fullscreen_on_start
-            && ctx.input(|i| i.viewport().maximized) == Some(false)
-        {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
-        }
         if std::mem::take(&mut self.fullscreen_on_start) {
             self.set_fullscreen(&ctx, true);
-        }
-        // 最初の画面が出たあとで、止めていたウィンドウの動きを戻す。
-        #[cfg(windows)]
-        match ctx.cumulative_frame_nr() {
-            0 => ctx.request_repaint(),
-            1 => crate::first_paint::allow_transitions(),
-            _ => {}
         }
         // 全画面の状態はOS側の操作でも変わるので合わせる。切り替えの途中は読まない。
         let settling = ctx.input(|i| i.time) < self.fullscreen_settle_until;
