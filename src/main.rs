@@ -150,6 +150,8 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             #[cfg(windows)]
             drop(warm_up);
+            #[cfg(all(windows, target_env = "msvc"))]
+            first_paint::set_window_icon();
             Ok(Box::new(app::SabiApp::new(
                 cc,
                 settings,
@@ -166,10 +168,16 @@ fn main() -> eframe::Result {
     result
 }
 
+const ICON: &[u8] = include_bytes!("../assets/icon.ico");
+
 /// ウィンドウとタスクバーのアイコン（icon.ico に入っている一番大きい絵）。
+/// Windows（MSVC）では空を返し、ウィンドウができてから first_paint::set_window_icon で付ける。
+/// eframe に渡すと一番大きい絵を縮めて使うので、小さい大きさ用の絵（ひげの無い16ドットなど）が出ない。
 fn window_icon() -> egui::IconData {
-    let ico = include_bytes!("../assets/icon.ico");
-    icon_from_ico(ico).unwrap_or_default()
+    if cfg!(all(windows, target_env = "msvc")) {
+        return egui::IconData::default();
+    }
+    icon_from_ico(ICON).unwrap_or_default()
 }
 
 /// .ico の最後の絵（256×256 の PNG）を取り出す。
@@ -231,7 +239,7 @@ mod tests {
 
     #[test]
     fn window_icon_is_readable() {
-        let icon = window_icon();
+        let icon = icon_from_ico(ICON).unwrap();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }

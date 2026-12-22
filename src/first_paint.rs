@@ -260,6 +260,8 @@ impl Target {
 
 #[cfg(windows)]
 use windows_impl::Target;
+#[cfg(all(windows, target_env = "msvc"))]
+pub use windows_impl::set_window_icon;
 #[cfg(windows)]
 pub use windows_impl::{hide_window, remove_cover};
 
@@ -354,6 +356,47 @@ mod windows_impl {
             );
         }
         found
+    }
+
+    /// 実行ファイルに埋め込んだアイコン（build.rs の番号1）を、ウィンドウに付ける。
+    /// タイトルバー用とタスクバー用に、それぞれの大きさに合う絵を Windows に選ばせる。
+    #[cfg(target_env = "msvc")]
+    pub fn set_window_icon() {
+        use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
+            SendMessageW, WM_SETICON,
+        };
+        use windows::core::PCWSTR;
+
+        let Some(hwnd) = find_window() else { return };
+        // SAFETY: 自分のスレッドのウィンドウと、自分の実行ファイルのリソースだけを使う。
+        // アイコンはウィンドウが使い続けるので、終わるまで捨てない。
+        unsafe {
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
+            let dpi = GetDpiForWindow(hwnd);
+            for (kind, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+                let size = GetSystemMetricsForDpi(metric, dpi);
+                let id = PCWSTR(std::ptr::without_provenance(1));
+                if let Ok(icon) = LoadImageW(
+                    Some(module.into()),
+                    id,
+                    IMAGE_ICON,
+                    size,
+                    size,
+                    LR_DEFAULTCOLOR,
+                ) {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(kind as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                }
+            }
+        }
     }
 
     /// eframe が、ウィンドウを作ったあと GPU の準備を始めるときに複製する部品。
