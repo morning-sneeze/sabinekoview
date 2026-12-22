@@ -20,7 +20,7 @@ use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
-use crate::settings::{self, LanguageSetting, Settings};
+use crate::settings::{LanguageSetting, Saver, Settings};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
@@ -50,6 +50,8 @@ const DIALOG_BUTTON_WIDTH: f32 = 72.0;
 fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
 }
+/// 設定やウィンドウの状態が変わってから、保存するまでの時間（秒）。
+const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -311,6 +313,10 @@ impl Startup {
 pub struct SabiApp {
     settings: Settings,
     settings_path: Option<PathBuf>,
+    saver: Option<Saver>,
+    /// 最後に見た設定と、変わったのを保存する時刻（egui の時計で秒）。
+    last_settings: Settings,
+    save_at: Option<f64>,
     i18n: I18n,
     os_locale: Option<String>,
 
@@ -419,6 +425,9 @@ impl SabiApp {
         let settings_fullscreen_on_start =
             settings.restore_window_state && settings.window_fullscreen;
         let mut app = Self {
+            saver: settings_path.clone().map(Saver::new),
+            last_settings: settings.clone(),
+            save_at: None,
             settings,
             settings_path,
             i18n,
@@ -1841,11 +1850,31 @@ impl SabiApp {
     /// 全画面にする・戻す。OS 側が切り替え終わるまで少し待ってから、また位置を覚える。
     fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
         self.fullscreen = on;
+        // 切り替えてすぐ閉じても覚えているように、落ち着くのを待たずに書いておく。
+        self.settings.window_fullscreen = on;
         self.fullscreen_settle_until = ctx.input(|i| i.time) + FULLSCREEN_SETTLE_SECONDS;
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
     }
 
-    /// ウィンドウの位置・大きさ・状態を覚えておく（閉じるときに保存する）。
+    /// 設定やウィンドウの状態が変わったら、落ち着いてから保存する。
+    /// 閉じるときにだけ保存すると、すぐに開き直したときに間に合わないことがある。
+    fn save_when_settled(&mut self, ctx: &egui::Context) {
+        let Some(saver) = &mut self.saver else { return };
+        let now = ctx.input(|i| i.time);
+        if self.settings != self.last_settings {
+            self.last_settings = self.settings.clone();
+            self.save_at = Some(now + SAVE_DELAY_SECONDS);
+        }
+        let Some(at) = self.save_at else { return };
+        if now >= at {
+            self.save_at = None;
+            saver.save_in_background(self.settings.clone());
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(at - now));
+        }
+    }
+
+    /// ウィンドウの位置・大きさ・状態を覚えておく（`save_when_settled` と、閉じるときに保存する）。
     fn track_window(&mut self, ctx: &egui::Context) {
         let (inner, outer, maximized) = ctx.input(|i| {
             let v = i.viewport();
@@ -1853,10 +1882,13 @@ impl SabiApp {
         });
         let maximized = maximized.unwrap_or(false);
         let s = &mut self.settings;
+        // 全画面・最大化のときは、戻したときの状態、位置、大きさを残しておく。
         s.window_fullscreen = self.fullscreen;
+        if self.fullscreen {
+            return;
+        }
         s.window_maximized = maximized;
-        // 全画面・最大化のときは、戻したときの位置と大きさを残しておく。
-        if self.fullscreen || maximized {
+        if maximized {
             return;
         }
         if let Some(r) = inner {
@@ -2047,22 +2079,18 @@ impl eframe::App for SabiApp {
         self.refresh_prescaled(&ctx);
         self.load_all_fonts(&ctx);
         self.update_title(&ctx);
+        self.save_when_settled(&ctx);
         self.hide_idle_cursor(&ctx);
     }
 
     fn on_exit(&mut self) {
-        let Some(path) = &self.settings_path else {
-            return;
-        };
-        let Some(dir) = path.parent() else { return };
-        if settings::is_dir_writable(dir)
-            && let Err(e) = self.settings.save_to(path)
-        {
-            eprintln!(
-                "{}",
-                self.i18n
-                    .tr_args("warn-settings-save", &[("reason", &e.to_string())])
-            );
+        let Some(saver) = &mut self.saver else { return };
+        if let Err(e) = saver.save_now(&self.settings) {
+            let reason = e.to_string();
+            let message = self
+                .i18n
+                .tr_args("warn-settings-save", &[("reason", &reason)]);
+            crate::write_error_log(&message);
         }
     }
 }

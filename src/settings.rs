@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::app_info;
 use crate::resample::Method;
@@ -144,7 +145,8 @@ pub fn settings_path() -> Option<PathBuf> {
 
 /// 読み込む設定ファイル。新しい名前のファイルが無く、前の名前のファイルがあればそちらを読む。
 pub fn load_path(path: &Path) -> PathBuf {
-    if path.exists() {
+    // 調べられなかったとき（ほかのプロセスが置き換えている最中など）は、あるものとして扱う。
+    if path.try_exists().unwrap_or(true) {
         return path.to_path_buf();
     }
     let Some(dir) = path.parent() else {
@@ -159,7 +161,9 @@ pub fn load_path(path: &Path) -> PathBuf {
 
 /// フォルダに書き込めるかを、実際に小さなファイルを作って確かめる。
 pub fn is_dir_writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".{}-write-test", app_info::APP_ID));
+    // 続けて起動したときにほかのプロセスとぶつからないよう、プロセスごとに名前を変える。
+    let pid = std::process::id();
+    let probe = dir.join(format!(".{}-write-test-{pid}", app_info::APP_ID));
     match std::fs::write(&probe, b"") {
         Ok(()) => {
             let _ = std::fs::remove_file(&probe);
@@ -169,10 +173,65 @@ pub fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
+/// ほかのプロセスがファイルを使っている間は失敗することがあるので（Windows）、少し待って試し直す。
+fn retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const TRIES: u32 = 10;
+    for _ in 1..TRIES {
+        match f() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+    f()
+}
+
+/// 設定を保存する係。動いている間は裏のスレッドで保存し、終わるときは済むまで待つ。
+pub struct Saver {
+    path: PathBuf,
+    /// 最後に頼んだ保存の番号。
+    requested: u64,
+    /// 最後に書いた保存の番号。後から頼んだものを、先に頼んだもので上書きしない。
+    written: Arc<Mutex<u64>>,
+}
+
+impl Saver {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            requested: 0,
+            written: Arc::default(),
+        }
+    }
+
+    fn write(path: &Path, number: u64, written: &Mutex<u64>, s: &Settings) -> std::io::Result<()> {
+        let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+        if *written > number {
+            return Ok(());
+        }
+        *written = number;
+        s.save_to(path)
+    }
+
+    /// 裏で保存する。失敗しても、終わるときにもう一度保存するので知らせない。
+    pub fn save_in_background(&mut self, settings: Settings) {
+        self.requested += 1;
+        let (path, number, written) = (self.path.clone(), self.requested, self.written.clone());
+        std::thread::spawn(move || Self::write(&path, number, &written, &settings));
+    }
+
+    /// 保存し終わるまで待つ。
+    pub fn save_now(&mut self, settings: &Settings) -> std::io::Result<()> {
+        self.requested += 1;
+        Self::write(&self.path, self.requested, &self.written, settings)
+    }
+}
+
 impl Settings {
     /// 読み込む。ファイルが無い・壊れている場合は既定値を返す（壊れていたらその旨も返す）。
     pub fn load_from(path: &Path) -> (Self, Option<String>) {
-        match std::fs::read_to_string(path) {
+        match retry(|| std::fs::read_to_string(path)) {
             Ok(text) => match toml::from_str::<Settings>(&text) {
                 Ok(s) => (s, None),
                 Err(e) => (Settings::default(), Some(e.to_string())),
@@ -184,10 +243,17 @@ impl Settings {
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
+            return Ok(()); // 変わっていない。
+        }
         // 書きかけで壊れないよう、一時ファイルに書いてから置き換える。
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)
+        let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+        let result = retry(|| std::fs::write(&tmp, &text))
+            .and_then(|()| retry(|| std::fs::rename(&tmp, path)));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
 }
 
@@ -210,6 +276,46 @@ mod tests {
         let (loaded, err) = Settings::load_from(&path);
         assert!(err.is_none());
         assert_eq!(loaded, s);
+    }
+
+    #[test]
+    fn saver_keeps_the_latest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.toml");
+        let mut saver = Saver::new(path.clone());
+        let with_width = |w: u32| Settings {
+            window_width: w as f32,
+            ..Default::default()
+        };
+        for w in 0..20 {
+            saver.save_in_background(with_width(w));
+        }
+        saver.save_now(&with_width(100)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(Settings::load_from(&path).0, with_width(100));
+        // 一時ファイルを残さない。
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// 閉じるのと起動するのが重なっても、必ずどれかの保存の結果が読める。
+    #[test]
+    fn loading_while_saving_never_falls_back_to_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.toml");
+        let saved = |w: u32| Settings {
+            window_width: 2000.0 + w as f32,
+            ..Default::default()
+        };
+        saved(0).save_to(&path).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| (0..200).for_each(|w| saved(w).save_to(&path).unwrap()));
+            scope.spawn(|| {
+                for _ in 0..200 {
+                    let (s, err) = Settings::load_from(&load_path(&path));
+                    assert!(err.is_none() && s.window_width >= 2000.0);
+                }
+            });
+        });
     }
 
     #[test]

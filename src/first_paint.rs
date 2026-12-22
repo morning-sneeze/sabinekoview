@@ -248,7 +248,8 @@ mod windows_impl {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GetClientRect, GetWindowTextW, SW_SHOW, ShowWindow,
+        EnumThreadWindows, GetClientRect, GetWindowTextW, IsZoomed, SW_SHOW, SW_SHOWMAXIMIZED,
+        ShowWindow,
     };
     use windows::core::BOOL;
 
@@ -380,7 +381,17 @@ mod windows_impl {
                     (&raw const dark).cast(),
                     size_of::<BOOL>() as u32,
                 );
-                let _ = ShowWindow(hwnd, SW_SHOW);
+                // ただの SW_SHOW は、起動した側（エクスプローラーなど）の指定で「元の大きさで表示」に
+                // 読み替えられ、最大化が解けることがある。最初の1回は指定が無視されることもあるので、
+                // 最大化されていなければもう一度頼む。
+                if self.settings.restore_window_state && self.settings.window_maximized {
+                    let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                    if !IsZoomed(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                    }
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
                 if GetClientRect(hwnd, &mut rect).is_err() {
                     return;
                 }
