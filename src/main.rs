@@ -46,11 +46,6 @@ fn main() -> eframe::Result {
             if let Some(e) = err {
                 warnings.push(format!("broken:{e}"));
             }
-            if let Some(dir) = path.parent()
-                && !settings::is_dir_writable(dir)
-            {
-                warnings.push(format!("readonly:{}", dir.display()));
-            }
             s
         }
         None => Settings::default(),
@@ -64,16 +59,22 @@ fn main() -> eframe::Result {
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
     // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする（全画面で始めるときは除く）。
+    // 開く画像が無くても、ウィンドウだけは先に出す。
     #[cfg(windows)]
     let first_paint = (gpu::uses_default_backend()
-        && initial_path.as_ref().is_some_and(|p| p.is_file())
         && !(settings.restore_window_state && settings.window_fullscreen))
         .then(|| first_paint::FirstPaint::start(&settings));
     #[cfg(not(windows))]
     let first_paint = None;
     #[cfg(windows)]
     let show_early = first_paint.as_ref().map(|f| f.show_early());
-    let startup = app::Startup::begin(&settings, initial_path.as_deref(), first_paint);
+    let settings_dir = settings_path.as_deref().and_then(|p| p.parent());
+    let startup = app::Startup::begin(
+        &settings,
+        settings_dir,
+        initial_path.as_deref(),
+        first_paint,
+    );
 
     // 前回の位置に置く（画面の外なら中に収める）。中央に置く設定か、まだ位置が無ければ、
     // 作業領域（タスクバーを除いた広さ）の中央に置く。前回の位置があれば、そのモニターを使う。
