@@ -21,6 +21,7 @@ mod resample;
 mod scaler;
 mod scrollbar;
 mod settings;
+mod settings_dialog;
 mod toolbar;
 mod view;
 mod webp_anim;
@@ -88,16 +89,34 @@ fn main() -> eframe::Result {
         scale: settings.window_scale,
     };
     let has_pos = settings.window_x.is_some() && settings.window_y.is_some();
-    let position = if has_pos && !settings.center_window {
-        window_pos::restore(Some(saved))
+    let (position, inner_size) = if settings.start_custom {
+        // 指定した位置と大きさ（シート No.132）。画面の外なら中に収める。
+        let inner =
+            egui::vec2(settings.start_width, settings.start_height).max(egui::vec2(200.0, 150.0));
+        let frame = (saved.outer - egui::vec2(settings.window_width, settings.window_height))
+            .max(egui::Vec2::ZERO);
+        let custom = window_pos::Saved {
+            pos: egui::pos2(settings.start_x, settings.start_y),
+            outer: inner + frame,
+            scale: settings.window_scale,
+        };
+        (window_pos::restore(Some(custom)), inner)
+    } else if has_pos && !settings.center_window {
+        (
+            window_pos::restore(Some(saved)),
+            egui::vec2(settings.window_width, settings.window_height),
+        )
     } else {
-        window_pos::center(saved)
+        (
+            window_pos::center(saved),
+            egui::vec2(settings.window_width, settings.window_height),
+        )
     };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app_info::APP_NAME)
         .with_app_id(app_info::APP_ID)
         .with_icon(window_icon())
-        .with_inner_size([settings.window_width, settings.window_height])
+        .with_inner_size(inner_size)
         .with_min_inner_size([200.0, 150.0])
         .with_drag_and_drop(true)
         .with_decorations(settings.show_caption);

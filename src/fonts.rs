@@ -5,7 +5,7 @@
 //! 1つだけを使い（`quick_font_definitions`）、残りは裏で読んで後から足す（`build_font_definitions`）。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::epaint::text::Blob;
@@ -85,6 +85,27 @@ pub const FALLBACK_FAMILIES: &[&str] = &[
     "DejaVu Sans",
 ];
 
+/// 利用者が選んだフォント。ファイルがあればそれを、無ければ OS のフォントの名前で選ぶ。
+/// どちらも、決まった順の代わりのフォントの前に置く。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UserFont {
+    pub file: Option<PathBuf>,
+    pub family: Option<String>,
+}
+
+/// OS に入っているフォントの名前（重ならないよう並べたもの）。設定の画面で選ぶのに使う。
+pub fn system_families() -> Vec<String> {
+    let mut db = Database::new();
+    db.load_system_fonts();
+    let mut names: Vec<String> = db
+        .faces()
+        .filter_map(|f| f.families.first().map(|(n, _)| n.clone()))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// フォントの組み立ての結果。
 #[derive(Debug, Default)]
 pub struct FontReport {
@@ -140,7 +161,7 @@ impl Loader {
 }
 
 /// 設定で指定されたフォントファイル（あれば）を先頭に、OSのフォントを後ろにつないだ定義を作る。
-pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, FontReport) {
+pub fn build_font_definitions(user_font: &UserFont) -> (FontDefinitions, FontReport) {
     let mut db = Database::new();
     db.load_system_fonts();
     definitions(db, user_font, false)
@@ -148,7 +169,11 @@ pub fn build_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, Fon
 
 /// 最初の描画のための定義。欧文と、日本語のフォント1つだけを読む。
 /// 見た目が変わらないよう、選ぶ順番は `build_font_definitions` と同じ。
-pub fn quick_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, FontReport) {
+pub fn quick_font_definitions(user_font: &UserFont) -> (FontDefinitions, FontReport) {
+    // 名前で選んだフォントは、決まったファイルの中に無いことがあるので、全部を調べる。
+    if user_font.family.is_some() {
+        return build_font_definitions(user_font);
+    }
     let mut db = Database::new();
     load_quick_fonts(&mut db);
     let quick = definitions(db, user_font, true);
@@ -162,7 +187,7 @@ pub fn quick_font_definitions(user_font: Option<&Path>) -> (FontDefinitions, Fon
 #[cfg(windows)]
 fn load_quick_fonts(db: &mut Database) {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let dir = Path::new(&root).join("Fonts");
+    let dir = std::path::Path::new(&root).join("Fonts");
     for name in QUICK_FILES {
         let _ = db.load_font_file(dir.join(name));
     }
@@ -174,17 +199,13 @@ fn load_quick_fonts(db: &mut Database) {
     db.load_system_fonts();
 }
 
-fn definitions(
-    db: Database,
-    user_font: Option<&Path>,
-    quick: bool,
-) -> (FontDefinitions, FontReport) {
+fn definitions(db: Database, user_font: &UserFont, quick: bool) -> (FontDefinitions, FontReport) {
     let mut defs = FontDefinitions::empty();
     let mut report = FontReport::default();
     let mut proportional: Vec<String> = Vec::new();
     let mut monospace: Vec<String> = Vec::new();
 
-    if let Some(path) = user_font {
+    if let Some(path) = &user_font.file {
         match std::fs::read(path) {
             Ok(bytes) => {
                 let name = format!("user:{}", path.display());
@@ -212,6 +233,15 @@ fn definitions(
         Some(name)
     };
 
+    if let Some(family) = &user_font.family {
+        match add(family, &mut defs, &mut report) {
+            Some(n) => {
+                proportional.push(n.clone());
+                monospace.push(n);
+            }
+            None => report.user_font_error = Some(format!("{family}: not found")),
+        }
+    }
     if let Some(n) = LATIN_UI.iter().find_map(|f| add(f, &mut defs, &mut report)) {
         proportional.push(n);
     }
@@ -264,8 +294,8 @@ mod tests {
     #[test]
     fn quick_fonts_are_a_prefix_of_all_fonts() {
         assert_eq!(FALLBACK_FAMILIES[JAPANESE_FAMILIES - 1], "TakaoPGothic");
-        let (quick, _) = quick_font_definitions(None);
-        let (all, _) = build_font_definitions(None);
+        let (quick, _) = quick_font_definitions(&UserFont::default());
+        let (all, _) = build_font_definitions(&UserFont::default());
         // 後から足しても、最初に使ったフォントの順番は変わらない（文字の見た目が変わらない）。
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
             assert!(

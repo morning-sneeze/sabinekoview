@@ -51,6 +51,16 @@ struct Layout {
     area: Rect,
     rect: Rect,
     params: Params,
+    /// 透明な部分の背景（設定の市松模様）。
+    checker: Checker,
+}
+
+/// 透明な部分の背景：1マスの大きさ（論理ピクセル）と2つの色。模様にしないときは色1だけ。
+#[derive(Clone, Copy)]
+struct Checker {
+    cell: f32,
+    colors: [[u8; 3]; 2],
+    tile: bool,
 }
 
 /// 本番の画面（app.rs）と同じ計算で、最初の画像を置く場所を決める。
@@ -68,7 +78,17 @@ fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layo
     let rect = app::snap_rect(rect, ppp);
     let rules = ScaleRules::new(settings, false, MAX_TEXTURE_SIDE, ppp);
     let params = rules.plan(image, rect, area, false)?.params;
-    Some(Layout { area, rect, params })
+    let checker = Checker {
+        cell: settings.checker_size.clamp(1.0, 256.0),
+        colors: [settings.checker_color1, settings.checker_color2],
+        tile: settings.checker_tile,
+    };
+    Some(Layout {
+        area,
+        rect,
+        params,
+        checker,
+    })
 }
 
 /// ウィンドウの中身を1枚の絵（0x00RRGGBB）にする。`image` は `layout.params.region` の範囲の画素。
@@ -85,7 +105,8 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
         return out;
     };
 
-    let cell = (app::CHECKER_CELL * client.ppp).max(1.0);
+    let checker = layout.checker;
+    let cell = (checker.cell * client.ppp).max(1.0);
     let (rx, ry) = (px(layout.rect.min.x), px(layout.rect.min.y));
     let region = layout.params.region;
     let x0 = rx + region.x as i64;
@@ -108,9 +129,12 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
                 // 透明な部分には市松模様が見える。
                 let cx = ((x - rx) as f32 / cell) as i64;
                 let cy = ((y - ry) as f32 / cell) as i64;
-                let back = if (cx + cy) % 2 == 0 { 0x66 } else { 0x99 };
-                let mix = |c: u8| ((c as u32 * a as u32 + back * (255 - a as u32)) / 255) as u8;
-                u32::from_be_bytes([0, mix(r), mix(g), mix(b)])
+                let odd = checker.tile && (cx + cy) % 2 != 0;
+                let back = checker.colors[usize::from(odd)];
+                let mix = |c: u8, k: u8| {
+                    ((c as u32 * a as u32 + k as u32 * (255 - a as u32)) / 255) as u8
+                };
+                u32::from_be_bytes([0, mix(r, back[0]), mix(g, back[1]), mix(b, back[2])])
             };
         }
     }

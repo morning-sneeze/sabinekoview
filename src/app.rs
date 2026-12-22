@@ -23,14 +23,13 @@ use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn,
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
-use crate::settings::{LanguageSetting, Saver, Settings};
+use crate::settings::{Corner, LanguageSetting, Saver, Settings, ZoomStepMode};
+use crate::settings_dialog::SettingsDialog;
 use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
-/// 透明部分の市松模様の1マスの大きさ（論理ピクセル）。
-pub const CHECKER_CELL: f32 = 8.0;
 /// 注意の文字の色。
 const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
@@ -55,7 +54,7 @@ const DIALOG_BUTTON_WIDTH: f32 = 72.0;
 const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
-fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
 }
 /// 設定やウィンドウの状態が変わってから、保存するまでの時間（秒）。
@@ -142,6 +141,7 @@ enum Action {
     AnimPrevFrame,
     SetLanguage(LanguageSetting),
     ShowAbout,
+    ShowSettings,
     ShowAssoc,
     Exit,
 }
@@ -344,10 +344,10 @@ impl Startup {
         initial_path: Option<&Path>,
         first_paint: Option<FirstPaint>,
     ) -> Self {
-        let user_font = settings.font_file.clone();
+        let user_font = settings.user_font();
         let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
-            fonts: std::thread::spawn(move || fonts::quick_font_definitions(user_font.as_deref())),
+            fonts: std::thread::spawn(move || fonts::quick_font_definitions(&user_font)),
             preload: initial_path.filter(|p| p.is_file()).and_then(|p| {
                 Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
             }),
@@ -401,6 +401,8 @@ pub struct SabiApp {
     image: Option<LoadedImage>,
     view: ViewState,
     checker: TextureHandle,
+    /// 市松模様のテクスチャを作ったときの2つの色（設定が変わったら作り直す）。
+    checker_colors: ([u8; 3], [u8; 3]),
 
     /// 画面に出しておく知らせ（読み込みの失敗、設定の警告など）。
     error: Option<String>,
@@ -419,6 +421,7 @@ pub struct SabiApp {
     /// 前回全画面で終わったので、最初のフレームで全画面にする。
     fullscreen_on_start: bool,
     about_open: bool,
+    settings_dialog: Option<SettingsDialog>,
     title: String,
     wheel_accum: f32,
     image_area: Rect,
@@ -455,7 +458,7 @@ impl SabiApp {
         let (defs, report) = startup
             .fonts
             .join()
-            .unwrap_or_else(|_| fonts::build_font_definitions(settings.font_file.as_deref()));
+            .unwrap_or_else(|_| fonts::build_font_definitions(&settings.user_font()));
         ctx.set_fonts(defs);
 
         let os_locale = sys_locale::get_locale();
@@ -466,20 +469,8 @@ impl SabiApp {
             warnings.push(e);
         }
 
-        let checker = ctx.load_texture(
-            "checker",
-            ColorImage::from_rgba_unmultiplied(
-                [2, 2],
-                &[
-                    0x66, 0x66, 0x66, 0xff, 0x99, 0x99, 0x99, 0xff, //
-                    0x99, 0x99, 0x99, 0xff, 0x66, 0x66, 0x66, 0xff,
-                ],
-            ),
-            TextureOptions {
-                wrap_mode: egui::TextureWrapMode::Repeat,
-                ..TextureOptions::NEAREST
-            },
-        );
+        let checker = make_checker(ctx, settings.checker_color1, settings.checker_color2);
+        let checker_colors = (settings.checker_color1, settings.checker_color2);
 
         // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
@@ -513,6 +504,7 @@ impl SabiApp {
             image: None,
             view: ViewState::default(),
             checker,
+            checker_colors,
             error: None,
             warnings,
             font_families: report.used_families,
@@ -522,6 +514,7 @@ impl SabiApp {
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
             about_open: false,
+            settings_dialog: None,
             title: String::new(),
             wheel_accum: 0.0,
             image_area: Rect::NOTHING,
@@ -548,6 +541,11 @@ impl SabiApp {
                 Ok((defs, report)) => {
                     ctx.set_fonts(defs);
                     self.font_families = report.used_families;
+                    if let Some(e) = report.user_font_error
+                        && !self.warnings.contains(&e)
+                    {
+                        self.warnings.push(e);
+                    }
                     self.all_fonts = None;
                 }
                 Err(TryRecvError::Disconnected) => self.all_fonts = None,
@@ -556,14 +554,27 @@ impl SabiApp {
         } else if !self.all_fonts_started && !self.is_waiting() && self.initial_path.is_none() {
             self.all_fonts_started = true;
             let (tx, rx) = channel();
-            let user_font = self.settings.font_file.clone();
+            let user_font = self.settings.user_font();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(fonts::build_font_definitions(user_font.as_deref()));
+                let _ = tx.send(fonts::build_font_definitions(&user_font));
                 ctx.request_repaint();
             });
             self.all_fonts = Some(rx);
         }
+    }
+
+    /// フォントの指定が変わったら、読み直して差し替える。
+    fn reload_fonts(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        let user_font = self.settings.user_font();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(fonts::build_font_definitions(&user_font));
+            repaint.request_repaint();
+        });
+        self.all_fonts_started = true;
+        self.all_fonts = Some(rx);
     }
 
     fn translate_startup_warnings(&mut self) {
@@ -1238,7 +1249,14 @@ impl SabiApp {
             }
             Action::ZoomIn | Action::ZoomOut => {
                 if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
-                    let new = view::zoom_step(scale, action == Action::ZoomIn);
+                    let up = action == Action::ZoomIn;
+                    let st = &self.settings;
+                    let new = match st.zoom_step_mode {
+                        ZoomStepMode::Table => view::zoom_step(scale, up),
+                        ZoomStepMode::Fixed => {
+                            view::zoom_step_fixed(scale, up, st.zoom_step_below, st.zoom_step_above)
+                        }
+                    };
                     let fit = self.fit();
                     self.view
                         .zoom_to(new, Vec2::ZERO, size, self.image_area, &fit);
@@ -1325,7 +1343,9 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.assoc_dialog.is_some() {
+                if self.settings_dialog.is_some() {
+                    self.settings_dialog = None;
+                } else if self.assoc_dialog.is_some() {
                     self.assoc_dialog = None;
                 } else if self.zoom_dialog.is_some() {
                     self.zoom_dialog = None;
@@ -1428,6 +1448,11 @@ impl SabiApp {
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
             Action::ShowAbout => self.about_open = true,
+            Action::ShowSettings => {
+                if self.settings_dialog.is_none() {
+                    self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
+                }
+            }
             Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
@@ -1478,6 +1503,7 @@ impl SabiApp {
             (none, Key::F, Action::FitToWindow),
             (none, Key::Enter, Action::ToggleFullscreen),
             (none, Key::M, Action::WindowMinimize),
+            (none, Key::P, Action::ShowSettings),
             (ctrl_shift, Key::C, Action::ToggleCaption),
             (ctrl_shift, Key::M, Action::ToggleMenuBar),
             (ctrl_shift, Key::S, Action::ToggleStatusBar),
@@ -1494,7 +1520,9 @@ impl SabiApp {
         });
         let mut actions = Vec::new();
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
-        let typing = self.zoom_dialog.is_some() || self.assoc_dialog.is_some();
+        let typing = self.zoom_dialog.is_some()
+            || self.assoc_dialog.is_some()
+            || self.settings_dialog.is_some();
         ctx.input_mut(|i| {
             for (m, k, a) in &bindings {
                 if typing {
@@ -1833,6 +1861,12 @@ impl SabiApp {
                         }
                     }
                 });
+                if ui
+                    .add(egui::Button::new(t("menu-other-settings")).shortcut_text("P"))
+                    .clicked()
+                {
+                    actions.push(Action::ShowSettings);
+                }
                 if assoc::SUPPORTED && ui.button(t("menu-other-assoc")).clicked() {
                     actions.push(Action::ShowAssoc);
                 }
@@ -2145,14 +2179,26 @@ impl SabiApp {
         let rect = snap_rect(rect, ui.ctx().pixels_per_point());
         let scale = self.view.scale(size, area.size(), &fit) * ui.ctx().pixels_per_point();
 
-        // 透明部分のための市松模様。
-        let cells = rect.size() / (CHECKER_CELL * 2.0);
-        painter.image(
-            self.checker.id(),
-            rect,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(cells.x, cells.y)),
-            Color32::WHITE,
-        );
+        // 透明部分の背景：市松模様か、一色（シート No.22・No.34）。
+        let st = &self.settings;
+        let colors = (st.checker_color1, st.checker_color2);
+        if colors != self.checker_colors {
+            self.checker = make_checker(ui.ctx(), colors.0, colors.1);
+            self.checker_colors = colors;
+        }
+        if self.settings.checker_tile {
+            let cell = self.settings.checker_size.clamp(1.0, 256.0);
+            let cells = rect.size() / (cell * 2.0);
+            painter.image(
+                self.checker.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(cells.x, cells.y)),
+                Color32::WHITE,
+            );
+        } else {
+            let [r, g, b] = self.settings.checker_color1;
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
+        }
 
         let drawn = self.draw_scaled(ui.ctx(), &painter, rect, area);
         if let (false, Some(img)) = (drawn, &self.image) {
@@ -2261,11 +2307,26 @@ impl SabiApp {
             Some(i) => format!("{name}  ({}/{})", i + 1, self.list.len()),
             None => name.into_owned(),
         };
-        let color = Color32::from_gray(230);
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), color);
+        let [r, g, b] = s.filename_color;
+        let color = Color32::from_rgb(r, g, b);
+        let size = s.filename_size.clamp(6.0, 96.0);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(size), color);
         let pad = vec2(8.0, 4.0);
-        let bg = Rect::from_min_size(area.min + vec2(8.0, 8.0), galley.size() + pad * 2.0);
-        painter.rect_filled(bg, 4.0, Color32::from_black_alpha(160));
+        let margin = 8.0;
+        let box_size = galley.size() + pad * 2.0;
+        let x = match s.filename_corner {
+            Corner::TopLeft | Corner::BottomLeft => area.left() + margin,
+            Corner::TopRight | Corner::BottomRight => area.right() - margin - box_size.x,
+        };
+        let y = match s.filename_corner {
+            Corner::TopLeft | Corner::TopRight => area.top() + margin,
+            Corner::BottomLeft | Corner::BottomRight => area.bottom() - margin - box_size.y,
+        };
+        let bg = Rect::from_min_size(pos2(x, y), box_size);
+        if s.filename_background {
+            let [r, g, b, a] = s.filename_bg_color;
+            painter.rect_filled(bg, 4.0, Color32::from_rgba_unmultiplied(r, g, b, a));
+        }
         painter.galley(bg.min + pad, galley, color);
     }
 
@@ -2504,6 +2565,20 @@ impl SabiApp {
         self.assoc_dialog = open.then_some(dialog);
     }
 
+    /// 設定の画面。「OK」か「適用」で、直した値を使い始める。
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let outcome = dialog.show(ctx, &self.i18n, &self.settings);
+        if outcome.apply && dialog.apply_to(&mut self.settings) {
+            self.reload_fonts(ctx);
+        }
+        if outcome.close {
+            self.settings_dialog = None;
+        }
+    }
+
     fn about_window(&mut self, ctx: &egui::Context) {
         let text = self.i18n.tr_args(
             "about-text",
@@ -2621,6 +2696,7 @@ impl eframe::App for SabiApp {
         self.about_window(&ctx);
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
+        self.settings_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
@@ -2679,6 +2755,20 @@ fn neighbor_offsets(direction: isize, range: usize) -> impl Iterator<Item = isiz
 /// `at` が `from` と `target` の間（両端を除く）にあるか。
 fn is_between(from: usize, at: usize, target: usize) -> bool {
     (from < at && at < target) || (target < at && at < from)
+}
+
+/// 透明な部分の背景にする、2×2 の市松模様（くり返して貼る）。
+fn make_checker(ctx: &egui::Context, a: [u8; 3], b: [u8; 3]) -> TextureHandle {
+    let px = |c: [u8; 3]| [c[0], c[1], c[2], 0xff];
+    let data: Vec<u8> = [px(a), px(b), px(b), px(a)].concat();
+    ctx.load_texture(
+        "checker",
+        ColorImage::from_rgba_unmultiplied([2, 2], &data),
+        TextureOptions {
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            ..TextureOptions::NEAREST
+        },
+    )
 }
 
 /// 画面の画素にそろえて、ぼやけを防ぐ。

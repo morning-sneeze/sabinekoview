@@ -100,8 +100,8 @@ fn bar(
             vec2(thumb_len, track.height()),
         )
     };
-    let track_resp = ui.interact(track, ui.id().with((id, "track")), Sense::click());
-    let thumb_resp = ui.interact(thumb_rect, ui.id().with((id, "thumb")), Sense::drag());
+    let track_resp = ui.interact(track, ui.scope_id().with((id, "track")), Sense::click());
+    let thumb_resp = ui.interact(thumb_rect, ui.scope_id().with((id, "thumb")), Sense::drag());
     let active = thumb_resp.dragged() || thumb_resp.hovered() || track_resp.hovered();
     let painter = ui.painter();
     painter.rect_filled(track, THICKNESS / 2.0, Color32::from_black_alpha(90));

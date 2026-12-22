@@ -189,6 +189,21 @@ pub fn fit_scale(image: Vec2, area: Vec2, fit: &Fit) -> f32 {
     }
 }
 
+/// 一定の刻みで、今の倍率から1段階上（下）の倍率。`below` と `above` は 100% 未満と
+/// 100% 以上での刻み（% ポイント）。100% をまたぐときは、いったん 100% で止める。
+pub fn zoom_step_fixed(current: f32, up: bool, below: u32, above: u32) -> f32 {
+    let p = current * 100.0;
+    let step = |at_or_above: bool| (if at_or_above { above } else { below }).max(1) as f32;
+    let next = if up {
+        let n = p + step(p >= 99.95);
+        if p < 99.95 && n > 100.0 { 100.0 } else { n }
+    } else {
+        let n = p - step(p > 100.05);
+        if p > 100.05 && n < 100.0 { 100.0 } else { n }
+    };
+    (next / 100.0).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
 /// 今の倍率から1段階上（下）の倍率。
 pub fn zoom_step(current: f32, up: bool) -> f32 {
     let next = if up {
@@ -361,6 +376,13 @@ mod tests {
         assert_eq!(zoom_step(0.9, false), 0.75);
         assert_eq!(zoom_step(MAX_ZOOM, true), MAX_ZOOM);
         assert_eq!(zoom_step(MIN_ZOOM, false), MIN_ZOOM);
+        // 一定の刻み：100% 未満は 10、以上は 25。100% をまたぐときは 100% で止める。
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(zoom_step_fixed(1.0, true, 10, 25), 1.25));
+        assert!(near(zoom_step_fixed(1.0, false, 10, 25), 0.9));
+        assert!(near(zoom_step_fixed(0.95, true, 10, 25), 1.0));
+        assert!(near(zoom_step_fixed(1.1, false, 10, 25), 1.0));
+        assert!(near(zoom_step_fixed(0.5, false, 10, 25), 0.4));
         assert!(ZOOM_STEPS.windows(2).all(|w| w[0] < w[1]));
     }
 
