@@ -4,6 +4,7 @@
 mod anim_stream;
 mod app;
 mod app_info;
+mod assoc;
 mod color;
 mod decode;
 mod file_list;

@@ -13,7 +13,8 @@ use egui::{
 
 use crate::anim_stream::Due;
 use crate::app_info;
-use crate::file_list::FileList;
+use crate::assoc;
+use crate::file_list::{FileList, IMAGE_EXTENSIONS};
 use crate::first_paint::FirstPaint;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
@@ -45,6 +46,8 @@ const DIALOG_MARGIN: i8 = 12;
 const DIALOG_SPACING: f32 = 8.0;
 /// ダイアログのボタンの最小の幅（論理ピクセル）。
 const DIALOG_BUTTON_WIDTH: f32 = 72.0;
+/// 関連付けのダイアログの幅（論理ピクセル）。
+const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
 fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
@@ -54,6 +57,32 @@ fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
+
+/// 関連付けのダイアログの中身。
+struct AssocDialog {
+    status: assoc::Status,
+    /// `IMAGE_EXTENSIONS` と同じ順で、登録する拡張子。
+    checks: Vec<bool>,
+    /// 最後の操作の結果。
+    message: Option<Result<String, String>>,
+}
+
+impl AssocDialog {
+    fn new() -> Self {
+        let status = assoc::status();
+        // まだ何も登録していなければ、すべて選んでおく。
+        let checks = if status.any() {
+            status.registered.clone()
+        } else {
+            vec![true; IMAGE_EXTENSIONS.len()]
+        };
+        Self {
+            status,
+            checks,
+            message: None,
+        }
+    }
+}
 
 /// メニューやキーから起こす操作。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +126,7 @@ enum Action {
     ToggleAnimKeepTime,
     SetLanguage(LanguageSetting),
     ShowAbout,
+    ShowAssoc,
     Exit,
 }
 
@@ -375,6 +405,8 @@ pub struct SabiApp {
     zoom_dialog: Option<f32>,
     /// ズームのダイアログを開いたばかり（入力欄に入力を向ける）。
     zoom_dialog_opened: bool,
+    /// 関連付けのダイアログ（開いていれば中身）。
+    assoc_dialog: Option<AssocDialog>,
 }
 
 impl SabiApp {
@@ -464,6 +496,7 @@ impl SabiApp {
             first_paint: startup.first_paint,
             zoom_dialog: None,
             zoom_dialog_opened: false,
+            assoc_dialog: None,
         };
         // 設定の警告は翻訳が決まってから文章にする。
         app.translate_startup_warnings();
@@ -1140,7 +1173,9 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.zoom_dialog.is_some() {
+                if self.assoc_dialog.is_some() {
+                    self.assoc_dialog = None;
+                } else if self.zoom_dialog.is_some() {
                     self.zoom_dialog = None;
                 } else if self.fullscreen {
                     self.set_fullscreen(ctx, false);
@@ -1214,6 +1249,7 @@ impl SabiApp {
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
             Action::ShowAbout => self.about_open = true,
+            Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -1274,7 +1310,7 @@ impl SabiApp {
         });
         let mut actions = Vec::new();
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
-        let typing = self.zoom_dialog.is_some();
+        let typing = self.zoom_dialog.is_some() || self.assoc_dialog.is_some();
         ctx.input_mut(|i| {
             for (m, k, a) in &bindings {
                 if typing {
@@ -1536,6 +1572,9 @@ impl SabiApp {
                         }
                     }
                 });
+                if assoc::SUPPORTED && ui.button(t("menu-other-assoc")).clicked() {
+                    actions.push(Action::ShowAssoc);
+                }
                 if ui.button(t("menu-other-about")).clicked() {
                     actions.push(Action::ShowAbout);
                 }
@@ -1967,6 +2006,102 @@ impl SabiApp {
         }
     }
 
+    /// 関連付けのダイアログ：開ける形式を選んで OS に登録する。
+    fn assoc_window(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.assoc_dialog.take() else {
+            return;
+        };
+        let t = |k: &str| self.i18n.tr(k);
+        let args = [("app", app_info::APP_NAME)];
+        let mut open = true;
+        let mut result = None;
+        egui::Window::new(t("assoc-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(dialog_frame(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(ASSOC_DIALOG_WIDTH);
+                ui.label(self.i18n.tr_args("assoc-step1", &args));
+                ui.add_space(DIALOG_SPACING);
+                egui::Grid::new("assoc-extensions").show(ui, |ui| {
+                    let boxes = IMAGE_EXTENSIONS.iter().zip(&mut dialog.checks);
+                    for (i, (ext, on)) in boxes.enumerate() {
+                        ui.checkbox(on, format!(".{ext}"));
+                        if i % 5 == 4 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                ui.add_space(DIALOG_SPACING);
+                ui.horizontal(|ui| {
+                    if ui.button(t("assoc-all")).clicked() {
+                        dialog.checks.fill(true);
+                    }
+                    if ui.button(t("assoc-none")).clicked() {
+                        dialog.checks.fill(false);
+                    }
+                    ui.separator();
+                    let any = dialog.checks.contains(&true);
+                    if ui
+                        .add_enabled(any, egui::Button::new(t("assoc-register")))
+                        .clicked()
+                    {
+                        let extensions: Vec<&str> = IMAGE_EXTENSIONS
+                            .iter()
+                            .zip(&dialog.checks)
+                            .filter_map(|(ext, on)| on.then_some(*ext))
+                            .collect();
+                        result = Some((assoc::register(&extensions), "assoc-registered"));
+                    }
+                    if ui
+                        .add_enabled(
+                            dialog.status.any(),
+                            egui::Button::new(t("assoc-unregister")),
+                        )
+                        .clicked()
+                    {
+                        result = Some((assoc::unregister(), "assoc-unregistered"));
+                    }
+                });
+                if dialog.status.other_exe {
+                    ui.colored_label(WARN_COLOR, t("assoc-other-exe"));
+                }
+                match &dialog.message {
+                    Some(Ok(text)) => {
+                        ui.label(text);
+                    }
+                    Some(Err(text)) => {
+                        ui.colored_label(WARN_COLOR, text);
+                    }
+                    None => {}
+                }
+                ui.separator();
+                ui.label(self.i18n.tr_args("assoc-step2", &args));
+                ui.add_space(DIALOG_SPACING);
+                if ui
+                    .add_enabled(
+                        dialog.status.any(),
+                        egui::Button::new(t("assoc-open-settings")),
+                    )
+                    .clicked()
+                    && let Err(e) = assoc::open_settings()
+                {
+                    dialog.message = Some(Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])));
+                }
+            });
+        if let Some((result, done)) = result {
+            dialog.message = Some(match result {
+                Ok(()) => Ok(t(done)),
+                Err(e) => Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])),
+            });
+            dialog.status = assoc::status();
+        }
+        self.assoc_dialog = open.then_some(dialog);
+    }
+
     fn about_window(&mut self, ctx: &egui::Context) {
         let text = self.i18n.tr_args(
             "about-text",
@@ -2071,6 +2206,7 @@ impl eframe::App for SabiApp {
         }
         self.about_window(&ctx);
         self.zoom_window(&ctx);
+        self.assoc_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
