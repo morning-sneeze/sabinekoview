@@ -20,6 +20,8 @@ moxcms = "0.8"
 zune-jpeg = "0.5"
 zune-core = "0.5"
 fontdb = "0.24"
+# フォントのファイルを丸ごと読まずに使う（fontdb も使っている純Rustのクレート）。
+memmap2 = "0.9"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 sys-locale = "0.3"

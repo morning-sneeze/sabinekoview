@@ -37,8 +37,8 @@ struct Prepared {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Picture {
     pub path: PathBuf,
-    /// levels[0] が原寸（回転オプションで回したあと）、次からは半分ずつ。
-    pub levels: Vec<Arc<RgbaImage>>,
+    /// 原寸の画素（回転オプションで回したあと）。
+    pub image: Arc<RgbaImage>,
     pub animated: bool,
 }
 
@@ -66,16 +66,19 @@ impl Preload {
         let thread = std::thread::Builder::new()
             .name("preload".into())
             .spawn(move || {
-                let result = prepare(&p, animate, rotate);
-                // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
+                let result = prepare(&p, animate, rotate, |image, animated| {
+                    // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
+                    // 残り（縮めた段）はすぐにできるので、使う側が待つ。
+                    done.store(true, Ordering::Release);
+                    if let Some(tx) = picture {
+                        let _ = tx.send(Picture {
+                            path: p.clone(),
+                            image: image.clone(),
+                            animated,
+                        });
+                    }
+                });
                 done.store(true, Ordering::Release);
-                if let (Some(tx), Ok(prepared)) = (picture, &result) {
-                    let _ = tx.send(Picture {
-                        path: p,
-                        levels: prepared.levels.clone(),
-                        animated: prepared.animation.is_some(),
-                    });
-                }
                 result
             })
             .ok()?;
@@ -397,15 +400,25 @@ pub fn uploads_original(width: u32, height: u32, max_side: u32) -> bool {
 }
 
 /// デコードして向きを直し、縮めた段を作る。
-fn prepare(path: &Path, animate: bool, rotate_option: RotateOption) -> Result<Prepared, String> {
+/// 原寸の画素ができたら、段を作る前に `on_image`（画素、アニメーションか）を呼ぶ。
+fn prepare(
+    path: &Path,
+    animate: bool,
+    rotate_option: RotateOption,
+    on_image: impl FnOnce(&Arc<RgbaImage>, bool),
+) -> Result<Prepared, String> {
     let start = Instant::now();
     let decoded = decode::decode(path, animate)?;
     let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
     // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
     let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
-    let levels = build_levels(rotate(decoded.first.image, turns), opaque);
+    let image = Arc::new(rotate(decoded.first.image, turns));
+    on_image(&image, decoded.animation.is_some());
+    let smaller = smaller_levels(&image, opaque);
     Ok(Prepared {
-        levels: levels.into_iter().map(Arc::new).collect(),
+        levels: std::iter::once(image)
+            .chain(smaller.into_iter().map(Arc::new))
+            .collect(),
         quarter_turns: turns,
         opaque,
         format: decoded.format,
@@ -425,8 +438,14 @@ fn load(
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
-    let prepared = Preload::take_for(preload, req)
-        .unwrap_or_else(|| prepare(&req.path, req.options.animate, req.options.rotate))?;
+    let prepared = Preload::take_for(preload, req).unwrap_or_else(|| {
+        prepare(
+            &req.path,
+            req.options.animate,
+            req.options.rotate,
+            |_, _| (),
+        )
+    })?;
     let start = Instant::now();
     let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
     let levels = prepared.levels;
@@ -524,9 +543,15 @@ const MIN_LEVEL_SIDE: u32 = 64;
 /// 原寸から 1/2 ずつ縮めた段を作る（GPUのミップマップの代わり。大きく縮小しても荒れにくくする）。
 /// 本格的な拡大縮小エンジン（Lanczos3 など）は別に入れる。
 pub fn build_levels(base: RgbaImage, opaque: bool) -> Vec<RgbaImage> {
-    let mut levels = vec![base];
+    let smaller = smaller_levels(&base, opaque);
+    std::iter::once(base).chain(smaller).collect()
+}
+
+/// `build_levels` の、2段目から先。
+fn smaller_levels(base: &RgbaImage, opaque: bool) -> Vec<RgbaImage> {
+    let mut levels: Vec<RgbaImage> = Vec::new();
     loop {
-        let last = levels.last().expect("non-empty");
+        let last = levels.last().unwrap_or(base);
         if last.width().max(last.height()) <= MIN_LEVEL_SIDE
             || last.width() == 1
             || last.height() == 1

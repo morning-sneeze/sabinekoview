@@ -5,7 +5,7 @@
 //! 1つだけを使い（`quick_font_definitions`）、残りは裏で読んで後から足す（`build_font_definitions`）。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::epaint::text::Blob;
@@ -113,6 +113,18 @@ pub struct FontReport {
     pub user_font_error: Option<String>,
 }
 
+/// フォントのファイルをメモリに割り当てる。中身は使ったところだけが読まれ、OS が共有するので、
+/// 日本語・中国語・韓国語の大きなフォントを並べても、アプリのメモリはほとんど増えない。
+fn map_file(path: &Path) -> Option<Blob> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: OS に入っているフォントのファイルだけに使う。読むだけで書き換えない。
+    // 使っている間にほかのアプリが中身を書き換えないことが前提（OS のフォントは入れ替えで更新される）。
+    match unsafe { memmap2::Mmap::map(&file) } {
+        Ok(map) => Some(Arc::new(map)),
+        Err(_) => Some(Arc::new(std::fs::read(path).ok()?)),
+    }
+}
+
 struct Loader {
     db: Database,
     cache: HashMap<PathBuf, Blob>,
@@ -150,7 +162,7 @@ impl Loader {
             Source::File(path) => match self.cache.get(&path) {
                 Some(b) => b.clone(),
                 None => {
-                    let b: Blob = Arc::new(std::fs::read(&path).ok()?);
+                    let b = map_file(&path)?;
                     self.cache.insert(path, b.clone());
                     b
                 }

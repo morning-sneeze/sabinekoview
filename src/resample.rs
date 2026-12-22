@@ -302,40 +302,159 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
     let my = params.method.effective(dh as f64 / sh as f64);
     let cols = contributions(sw, dw, r.x as usize, rw, mx);
     let rows = contributions(sh, dh, r.y as usize, rh, my);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(16);
 
-    // 縦の計算で使う元の行だけを、横に計算しておく。
-    let row_lo = rows.iter().map(|c| c.start).min().unwrap_or(0);
-    let row_hi = rows
-        .iter()
-        .map(|c| c.start + c.weights.len())
-        .max()
-        .unwrap_or(0);
     let linear = params.linear_light;
     let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
-    let table = if linear {
-        srgb_to_linear_table()
+    let source = if linear {
+        Source::Premultiplied(src.as_raw(), srgb_to_linear_table())
+    } else if is_opaque(src, threads) {
+        Source::Plain(src.as_raw())
     } else {
-        &plain
+        Source::Premultiplied(src.as_raw(), &plain)
     };
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .clamp(1, 16);
 
-    // 横の計算：元の行 → 出力の幅。値は乗算済みアルファの f32（RGBA）。
-    let mid_rows = row_hi - row_lo;
-    let mut mid = vec![0f32; mid_rows * rw * 4];
-    let chunk_rows = mid_rows.div_ceil(threads).max(1);
+    let mut out = vec![0u8; rw * rh * 4];
+    let chunk = rh.div_ceil(threads).max(1);
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
     std::thread::scope(|s| {
-        for (ci, chunk) in mid.chunks_mut(chunk_rows * rw * 4).enumerate() {
-            let cols = &cols;
+        for (out, rows) in out.chunks_mut(chunk * rw * 4).zip(rows.chunks(chunk)) {
+            let (source, cols) = (&source, &cols);
             s.spawn(move || {
-                // 1行ぶんを乗算済みアルファの f32 に直してから、重みを掛けて足す。
-                let mut line = vec![[0f32; 4]; sw];
-                for (k, out_row) in chunk.chunks_mut(rw * 4).enumerate() {
-                    let y = row_lo + ci * chunk_rows + k;
-                    let src_row = &src.as_raw()[y * sw * 4..(y + 1) * sw * 4];
-                    for (v, p) in line.iter_mut().zip(src_row.as_chunks::<4>().0) {
+                #[cfg(target_arch = "x86_64")]
+                if avx2 {
+                    // SAFETY: 使う命令があることを、上で確かめた。
+                    unsafe { resize_rows_avx2(source, sw, cols, rows, linear, out) };
+                    return;
+                }
+                resize_rows::<false>(source, sw, cols, rows, linear, out);
+            });
+        }
+    });
+    RgbaImage::from_raw(r.width, r.height, out).expect("size matches")
+}
+
+/// 計算に使う元の画素の用意のしかた。
+enum Source<'a> {
+    /// 不透明で、ガンマのかかった値のまま計算する。元の値（0〜255）をそのまま使える。
+    Plain(&'a [u8]),
+    /// 乗算済みアルファの値（0〜1）に直してから使う。
+    Premultiplied(&'a [u8], &'a [f32; 256]),
+}
+
+/// 透明な画素が1つも無いか。
+fn is_opaque(src: &RgbaImage, threads: usize) -> bool {
+    let alpha = u32::from_ne_bytes([0, 0, 0, 255]);
+    let check = |part: &[u8]| {
+        part.chunks(1 << 15).all(|block| {
+            let pixels = block.as_chunks::<4>().0.iter();
+            pixels.fold(u32::MAX, |a, p| a & u32::from_ne_bytes(*p)) & alpha == alpha
+        })
+    };
+    let raw = src.as_raw();
+    // はじめのほうに透明な画素があれば、スレッドを作るまでもない。
+    let (head, rest) = raw.split_at(raw.len().min(1 << 20));
+    if !check(head) {
+        return false;
+    }
+    let size = rest.len().div_ceil(threads).next_multiple_of(4).max(4);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = rest.chunks(size).map(|p| s.spawn(|| check(p))).collect();
+        parts.into_iter().all(|p| p.join().unwrap_or(false))
+    })
+}
+
+/// `a * b + c`。使える CPU では1つの命令で計算する。
+#[inline(always)]
+fn mul_add<const FMA: bool>(a: f32, b: f32, c: f32) -> f32 {
+    if FMA { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// 重みを付けた行を足す。`acc` に、`rows` の行（同じ長さ）を `weights` 倍して足し込む。
+#[inline(always)]
+fn add_rows<T: Copy, const FMA: bool>(
+    acc: &mut [f32],
+    rows: &[&[T]],
+    weights: &[f32],
+    value: impl Fn(T) -> f32 + Copy,
+) {
+    // 4行ずつまとめて、`acc` の読み書きを減らす。
+    let (rows4, rest) = rows.as_chunks::<4>();
+    let (weights4, rest_weights) = weights.as_chunks::<4>();
+    for (r, w) in rows4.iter().zip(weights4) {
+        let n = acc.len();
+        let (a, b, c, d) = (&r[0][..n], &r[1][..n], &r[2][..n], &r[3][..n]);
+        for i in 0..n {
+            let mut v = mul_add::<FMA>(value(a[i]), w[0], acc[i]);
+            v = mul_add::<FMA>(value(b[i]), w[1], v);
+            v = mul_add::<FMA>(value(c[i]), w[2], v);
+            acc[i] = mul_add::<FMA>(value(d[i]), w[3], v);
+        }
+    }
+    for (r, &w) in rest.iter().zip(rest_weights) {
+        for (o, &v) in acc.iter_mut().zip(*r) {
+            *o = mul_add::<FMA>(value(v), w, *o);
+        }
+    }
+}
+
+/// 1度に縦に足す幅（値の数）。`acc` の一部が CPU の一番近いキャッシュに収まるようにする。
+const BLOCK: usize = 4096;
+
+/// 出力の行 `out`（`first` 行目から）を計算する。先に縦、次に横の順。
+/// 途中の結果は1行分しか持たないので、メモリをほとんど使わない。
+#[inline(always)]
+fn resize_rows<const FMA: bool>(
+    source: &Source,
+    source_width: usize,
+    cols: &[Contribution],
+    rows: &[Contribution],
+    linear: bool,
+    out: &mut [u8],
+) {
+    // 横の計算で使う元の列だけを扱う。
+    let col_lo = cols.iter().map(|c| c.start).min().unwrap_or(0);
+    let col_hi = cols.iter().map(|c| c.start + c.weights.len()).max();
+    let width = col_hi.unwrap_or(0) - col_lo;
+    let stride = source_width * 4;
+    let mut acc = vec![0f32; width * 4];
+
+    // 乗算済みに直した行を、次の出力の行でも使えるように覚えておく（行の番号を余りで並べる）。
+    let keep = match source {
+        Source::Plain(_) => 0,
+        Source::Premultiplied(..) => rows.iter().map(|c| c.weights.len()).max().unwrap_or(0),
+    };
+    let mut kept = vec![0f32; keep * width * 4];
+    let mut kept_rows = vec![usize::MAX; keep];
+
+    for (c, out_row) in rows.iter().zip(out.chunks_exact_mut(cols.len() * 4)) {
+        let taps = c.start..c.start + c.weights.len();
+        acc.fill(0.0);
+        let scale = match source {
+            Source::Plain(raw) => {
+                let lines: Vec<&[u8]> = taps
+                    .map(|y| &raw[y * stride + col_lo * 4..][..width * 4])
+                    .collect();
+                for (b, part) in acc.chunks_mut(BLOCK).enumerate() {
+                    let at = b * BLOCK..b * BLOCK + part.len();
+                    let parts: Vec<&[u8]> = lines.iter().map(|l| &l[at.clone()]).collect();
+                    add_rows::<u8, FMA>(part, &parts, &c.weights, |v| v as f32);
+                }
+                255.0
+            }
+            Source::Premultiplied(raw, table) => {
+                for y in taps.clone() {
+                    if kept_rows[y % keep] == y {
+                        continue;
+                    }
+                    kept_rows[y % keep] = y;
+                    let line = &mut kept[(y % keep) * width * 4..][..width * 4];
+                    let from = &raw[y * stride + col_lo * 4..][..width * 4];
+                    let pairs = line.as_chunks_mut::<4>().0.iter_mut();
+                    for (v, p) in pairs.zip(from.as_chunks::<4>().0) {
                         let a = p[3] as f32 / 255.0;
                         *v = [
                             table[p[0] as usize] * a,
@@ -344,62 +463,56 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
                             a,
                         ];
                     }
-                    for (o, c) in out_row.as_chunks_mut::<4>().0.iter_mut().zip(cols) {
-                        let mut acc = [0f32; 4];
-                        for (&w, p) in c.weights.iter().zip(&line[c.start..]) {
-                            for ch in 0..4 {
-                                acc[ch] += w * p[ch];
-                            }
-                        }
-                        *o = acc;
-                    }
                 }
-            });
-        }
-    });
+                let lines: Vec<&[f32]> = taps
+                    .map(|y| &kept[(y % keep) * width * 4..][..width * 4])
+                    .collect();
+                add_rows::<f32, FMA>(&mut acc, &lines, &c.weights, |v| v);
+                1.0
+            }
+        };
 
-    // 縦の計算：中間の行 → 出力の高さ。乗算済みアルファを戻して u8 にする。
-    let mut out = vec![0u8; rw * rh * 4];
-    let chunk_rows = rh.div_ceil(threads).max(1);
-    std::thread::scope(|s| {
-        for (ci, chunk) in out.chunks_mut(chunk_rows * rw * 4).enumerate() {
-            let rows = &rows;
-            let mid = &mid;
-            s.spawn(move || {
-                let mut acc = vec![0f32; rw * 4];
-                for (k, out_row) in chunk.chunks_mut(rw * 4).enumerate() {
-                    let c = &rows[ci * chunk_rows + k];
-                    // 行ごとに足していく（メモリを順に読むので速い）。
-                    acc.fill(0.0);
-                    for (t, &w) in c.weights.iter().enumerate() {
-                        let m = &mid[(c.start + t - row_lo) * rw * 4..][..rw * 4];
-                        for (a, &v) in acc.iter_mut().zip(m) {
-                            *a += w * v;
-                        }
-                    }
-                    for (px, acc) in out_row
-                        .as_chunks_mut::<4>()
-                        .0
-                        .iter_mut()
-                        .zip(acc.as_chunks::<4>().0)
-                    {
-                        let a = acc[3].clamp(0.0, 1.0);
-                        if a <= 1e-6 {
-                            *px = [0, 0, 0, 0];
-                            continue;
-                        }
-                        for ch in 0..3 {
-                            let v = (acc[ch] / a).clamp(0.0, 1.0);
-                            let v = if linear { linear_to_srgb(v) } else { v };
-                            px[ch] = (v * 255.0 + 0.5) as u8;
-                        }
-                        px[3] = (a * 255.0 + 0.5) as u8;
-                    }
+        let line = acc.as_chunks::<4>().0;
+        for (px, c) in out_row.as_chunks_mut::<4>().0.iter_mut().zip(cols) {
+            let mut v = [0f32; 4];
+            for (&w, p) in c.weights.iter().zip(&line[c.start - col_lo..]) {
+                for ch in 0..4 {
+                    v[ch] = mul_add::<FMA>(p[ch], w, v[ch]);
                 }
-            });
+            }
+            if scale == 255.0 {
+                let byte = |v: f32| (v + 0.5) as u8;
+                *px = [byte(v[0]), byte(v[1]), byte(v[2]), 255];
+                continue;
+            }
+            // 乗算済みアルファを戻して u8 にする。
+            let a = v[3].clamp(0.0, 1.0);
+            if a <= 1e-6 {
+                *px = [0, 0, 0, 0];
+                continue;
+            }
+            for ch in 0..3 {
+                let v = (v[ch] / a).clamp(0.0, 1.0);
+                let v = if linear { linear_to_srgb(v) } else { v };
+                px[ch] = (v * 255.0 + 0.5) as u8;
+            }
+            px[3] = (a * 255.0 + 0.5) as u8;
         }
-    });
-    RgbaImage::from_raw(r.width, r.height, out).expect("size matches")
+    }
+}
+
+/// `resize_rows` を、AVX2 と FMA の命令を使って行う。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn resize_rows_avx2(
+    source: &Source,
+    source_width: usize,
+    cols: &[Contribution],
+    rows: &[Contribution],
+    linear: bool,
+    out: &mut [u8],
+) {
+    resize_rows::<true>(source, source_width, cols, rows, linear, out);
 }
 
 #[cfg(test)]
@@ -528,6 +641,94 @@ mod tests {
             );
             let crop = image::imageops::crop_imm(&full, 30, 20, 40, 25).to_image();
             assert_eq!(part, crop, "{m:?}");
+        }
+    }
+
+    /// 式のとおりに、1画素ずつ計算したもの（`resize` を確かめるため）。
+    fn reference(src: &RgbaImage, p: &Params) -> RgbaImage {
+        let (sw, sh) = src.dimensions();
+        let mx = p.method.effective(p.dst_width as f64 / sw as f64);
+        let my = p.method.effective(p.dst_height as f64 / sh as f64);
+        let r = p.region;
+        let size = |v: u32| v as usize;
+        let cols = contributions(size(sw), size(p.dst_width), size(r.x), size(r.width), mx);
+        let rows = contributions(size(sh), size(p.dst_height), size(r.y), size(r.height), my);
+        let table = srgb_to_linear_table();
+        RgbaImage::from_fn(r.width, r.height, |x, y| {
+            let (c, l) = (&cols[x as usize], &rows[y as usize]);
+            let mut sum = [0f64; 4];
+            for (j, wy) in l.weights.iter().enumerate() {
+                for (i, wx) in c.weights.iter().enumerate() {
+                    let p4 = src.get_pixel((c.start + i) as u32, (l.start + j) as u32).0;
+                    let a = p4[3] as f64 / 255.0;
+                    let w = *wx as f64 * *wy as f64;
+                    for ch in 0..3 {
+                        let v = if p.linear_light {
+                            table[p4[ch] as usize] as f64
+                        } else {
+                            p4[ch] as f64 / 255.0
+                        };
+                        sum[ch] += v * a * w;
+                    }
+                    sum[3] += a * w;
+                }
+            }
+            let a = sum[3].clamp(0.0, 1.0);
+            if a <= 1e-6 {
+                return Rgba([0; 4]);
+            }
+            let byte = |v: f64| {
+                let v = (v / a).clamp(0.0, 1.0) as f32;
+                let v = if p.linear_light { linear_to_srgb(v) } else { v };
+                (v * 255.0 + 0.5) as u8
+            };
+            let alpha = (a * 255.0 + 0.5) as u8;
+            Rgba([byte(sum[0]), byte(sum[1]), byte(sum[2]), alpha])
+        })
+    }
+
+    #[test]
+    fn result_follows_the_formula() {
+        // 細かい模様と、なだらかな部分の両方を含む画像。
+        let make = |alpha: bool| {
+            let mut seed = 7u32;
+            RgbaImage::from_fn(131, 83, |x, y| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let v = if x < 70 {
+                    (seed >> 24) as u8
+                } else {
+                    (x + y) as u8
+                };
+                let a = if alpha { 55 + (x + y) as u8 % 200 } else { 255 };
+                Rgba([v, v.wrapping_mul(3), 255 - v, a])
+            })
+        };
+        for (alpha, linear) in [(false, false), (false, true), (true, false), (true, true)] {
+            let img = make(alpha);
+            for m in Method::ALL {
+                for (w, h) in [(80, 53), (23, 15), (130, 82), (200, 127), (131, 40)] {
+                    for region in [
+                        Region::full(w, h),
+                        Region {
+                            x: w / 5,
+                            y: h / 3,
+                            width: w / 2,
+                            height: h / 2,
+                        },
+                    ] {
+                        let p = Params {
+                            region,
+                            ..params(w, h, m, linear)
+                        };
+                        let (a, b) = (resize(&img, &p), reference(&img, &p));
+                        assert_eq!(a.dimensions(), b.dimensions());
+                        let pairs = a.as_raw().iter().zip(b.as_raw());
+                        let worst = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                        let case = format!("{m:?} {w}x{h} alpha={alpha} linear={linear}");
+                        assert!(worst <= 1, "{case} {region:?}: {worst}");
+                    }
+                }
+            }
         }
     }
 

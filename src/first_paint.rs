@@ -15,7 +15,7 @@ use image::RgbaImage;
 
 use crate::app::{self, ScaleRules};
 use crate::loader::{self, Picture};
-use crate::resample::{self, Method, Params};
+use crate::resample::{self, Params};
 use crate::scaler::ScaleKey;
 use crate::settings::Settings;
 use crate::view::ViewState;
@@ -118,23 +118,31 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
     let region = layout.params.region;
     let x0 = rx + region.x as i64;
     let y0 = ry + region.y as i64;
-    for (iy, row) in image.rows().enumerate() {
-        let y = y0 + iy as i64;
-        if y < top as i64 || y >= bottom as i64 {
-            continue;
-        }
-        let line = &mut out[y as usize * w..][..w];
-        for (ix, p) in row.enumerate() {
-            let x = x0 + ix as i64;
-            let Some(o) = usize::try_from(x).ok().and_then(|x| line.get_mut(x)) else {
-                continue;
-            };
-            let [r, g, b, a] = p.0;
+    // 画像のうち、左右にはみ出さない範囲。
+    let first = (-x0).clamp(0, image.width() as i64) as usize;
+    let last = (w as i64 - x0).clamp(first as i64, image.width() as i64) as usize;
+    let left = (x0 + first as i64).max(0) as usize;
+    let pixels = image.as_raw().as_chunks::<4>().0;
+    let stride = image.width() as usize;
+    if first == last {
+        return out;
+    }
+    for_each_row(&mut out[top * w..bottom * w], w, |row, line| {
+        let y = (top + row) as i64;
+        let Some(iy) = usize::try_from(y - y0)
+            .ok()
+            .filter(|iy| *iy < image.height() as usize)
+        else {
+            return;
+        };
+        let source = &pixels[iy * stride..][first..last];
+        let line = &mut line[left..][..source.len()];
+        for (ix, (o, &[r, g, b, a])) in line.iter_mut().zip(source).enumerate() {
             *o = if a == 255 {
                 u32::from_be_bytes([0, r, g, b])
             } else {
                 // 透明な部分には市松模様が見える。
-                let cx = ((x - rx) as f32 / cell) as i64;
+                let cx = ((left as i64 + ix as i64 - rx) as f32 / cell) as i64;
                 let cy = ((y - ry) as f32 / cell) as i64;
                 let odd = checker.tile && (cx + cy) % 2 != 0;
                 let back = checker.colors[usize::from(odd)];
@@ -144,24 +152,24 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
                 u32::from_be_bytes([0, mix(r, back[0]), mix(g, back[1]), mix(b, back[2])])
             };
         }
-    }
+    });
     out
 }
 
-/// すぐに見せるための粗い縮小。求める大きさより小さくならない段から作る。
-fn coarse(picture: &Picture, params: &Params) -> RgbaImage {
-    let level = picture
-        .levels
-        .iter()
-        .rev()
-        .find(|l| l.width() >= params.dst_width && l.height() >= params.dst_height)
-        .unwrap_or(&picture.levels[0]);
-    let params = Params {
-        method: Method::Linear,
-        linear_light: false,
-        ..*params
-    };
-    resample::resize(level, &params)
+/// 行ごとの計算を、スレッドに分けて行う。`row` に渡すのは、行の番号とその行の要素。
+fn for_each_row<T: Send>(out: &mut [T], width: usize, row: impl Fn(usize, &mut [T]) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
+    let rows = (out.len() / width.max(1)).div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (i, chunk) in out.chunks_mut((rows * width).max(1)).enumerate() {
+            let row = &row;
+            s.spawn(move || {
+                for (k, line) in chunk.chunks_mut(width).enumerate() {
+                    row(i * rows + k, line);
+                }
+            });
+        }
+    });
 }
 
 /// 仮の表示をするスレッド。
@@ -173,7 +181,7 @@ fn run(
 ) -> Option<()> {
     let (target, client) = window.recv().ok()?;
     let picture = picture.recv().ok()?;
-    let original = picture.levels[0].dimensions();
+    let original = picture.image.dimensions();
     let layout = layout(settings, client, original)?;
     // 描くのは印を確かめるのと同じロックの中で行い、本番の画面の上には決して描かない。
     let paint = |image: &RgbaImage| {
@@ -184,19 +192,17 @@ fn run(
         }
         !state.finished
     };
-    if !paint(&coarse(&picture, &layout.params)) {
-        return None;
-    }
+    // 粗い画像から替わる様子を見せないよう、最初から本番と同じ縮小で出す。
     let params = layout.params;
+    let image = resample::resize(&picture.image, &params);
     let same = (params.dst_width, params.dst_height) == original;
-    // 本番の画面で高画質の縮小を使わない場合は、ここまで。
-    if picture.animated
+    // 本番の画面で高画質の縮小を使わない場合は、見せるだけにする。
+    if !paint(&image)
+        || picture.animated
         || (same && loader::uploads_original(original.0, original.1, MAX_TEXTURE_SIDE))
     {
         return None;
     }
-    let image = resample::resize(&picture.levels[0], &params);
-    paint(&image);
     let key = ScaleKey {
         path: picture.path,
         params,
@@ -638,20 +644,15 @@ mod tests {
     }
 
     #[test]
-    fn coarse_picture_has_the_requested_size() {
-        let levels = loader::build_levels(RgbaImage::new(600, 400), true);
-        let picture = Picture {
-            path: "a".into(),
-            levels: levels.into_iter().map(Arc::new).collect(),
-            animated: false,
-        };
-        let client = Client {
-            width: 200,
-            height: 150,
-            ppp: 1.0,
-        };
-        let l = layout(&settings(), client, (600, 400)).unwrap();
-        let c = coarse(&picture, &l.params);
-        assert_eq!(c.dimensions(), (l.params.dst_width, l.params.dst_height));
+    fn composed_picture_is_cut_at_the_edges() {
+        let mut l = layout(&settings(), CLIENT, (100, 100)).unwrap();
+        l.rect = l.rect.translate(vec2(-500.0, -350.0));
+        let image = RgbaImage::from_fn(100, 100, |x, y| Rgba([x as u8, y as u8, 0, 255]));
+        let out = compose(CLIENT, Some((&l, &image)), l.area);
+        // 画像の (50, y) が左端に来る。上のバー（20）には重ならない。
+        let y = 25 - l.rect.min.y as i64;
+        assert_eq!(out[25 * 1000], u32::from_be_bytes([0, 50, y as u8, 0]));
+        assert_eq!(out[5 * 1000], gray(egui::Visuals::dark().panel_fill.r()));
+        assert_eq!(out[25 * 1000 + 50], gray(app::BACKGROUND.r()));
     }
 }

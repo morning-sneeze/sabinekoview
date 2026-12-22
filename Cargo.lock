@@ -2196,6 +2196,7 @@ dependencies = [
  "image",
  "image-webp",
  "jiff",
+ "memmap2",
  "moxcms",
  "pollster",
  "serde",

@@ -646,7 +646,8 @@ impl SabiApp {
         let req = Request {
             path,
             options: self.load_options(ctx),
-            prescale: None,
+            // 粗い画像から替わる様子を見せないよう、画面用の縮小まで済ませてから出す。
+            prescale: Some(self.prescale_fn(ctx)),
         };
         if let Some(result) = self.loader.take_preloaded(ctx, &req) {
             // 起動してすぐ読み始めた画像は、最初の描画に間に合わせる。
