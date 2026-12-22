@@ -3,7 +3,7 @@
 //! 画面の大きさに合わせた高画質の縮小もここで済ませ、送った瞬間に仕上がった画像を出せるようにする。
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -125,7 +125,7 @@ pub struct Response {
 struct Queue {
     current: Option<Request>,
     prefetch: VecDeque<Request>,
-    /// 今読んでいるファイル。同じものを二重に読まない。
+    /// 今読んでいるか、読み終えて受け取りを待っているファイル。同じものを二重に読まない。
     in_flight: Vec<(PathBuf, LoadOptions)>,
     /// 先読みに使っているスレッドの数。
     prefetching: usize,
@@ -158,15 +158,15 @@ impl Queue {
         Some((req, is_prefetch))
     }
 
-    fn finish(&mut self, req: &Request, is_prefetch: bool) {
+    /// 画面の側が結果を受け取った。
+    fn received(&mut self, path: &Path, options: &LoadOptions) {
         if let Some(i) = self
             .in_flight
             .iter()
-            .position(|(p, o)| *p == req.path && o.same_result(&req.options))
+            .position(|(p, o)| p == path && o.same_result(options))
         {
             self.in_flight.swap_remove(i);
         }
-        self.prefetching -= usize::from(is_prefetch);
     }
 }
 
@@ -184,7 +184,7 @@ impl Shared {
 
 pub struct Loader {
     shared: Arc<Shared>,
-    pub rx: Receiver<Response>,
+    rx: Receiver<Response>,
 }
 
 impl Loader {
@@ -216,7 +216,7 @@ impl Loader {
                             load(&ctx, &req)
                         }))
                         .unwrap_or_else(|_| Err("decoder panicked".into()));
-                        shared.lock().finish(&req, is_prefetch);
+                        shared.lock().prefetching -= usize::from(is_prefetch);
                         shared.wake.notify_one();
                         let resp = Response {
                             path: req.path,
@@ -233,6 +233,13 @@ impl Loader {
                 .expect("failed to spawn loader thread");
         }
         Self { shared, rx }
+    }
+
+    /// 読み終えた結果を1つ受け取る。
+    pub fn try_recv(&self) -> Option<Response> {
+        let resp = self.rx.try_recv().ok()?;
+        self.shared.lock().received(&resp.path, &resp.options);
+        Some(resp)
     }
 
     pub fn request(&self, req: Request) {
@@ -460,7 +467,8 @@ mod tests {
         q.current = Some(request("x"));
         let (x, prefetch) = q.next(2).unwrap();
         assert!(!prefetch && x.path == *"x");
-        q.finish(&a, true);
+        q.received(&a.path, &a.options);
+        q.prefetching -= 1;
         assert_eq!(q.next(2).unwrap().0.path, PathBuf::from("c"));
     }
 
@@ -470,9 +478,16 @@ mod tests {
             prefetch: ["a", "a"].map(request).into(),
             ..Queue::default()
         };
-        assert!(q.next(2).is_some());
+        let (a, _) = q.next(2).unwrap();
         q.current = Some(request("a"));
         assert!(q.next(2).is_none(), "先読み中の結果を使う");
+        // 読み終えても、受け取るまでは読み直さない。
+        q.prefetching = 0;
+        q.prefetch = [request("a")].into();
+        assert!(q.next(2).is_none());
+        q.received(&a.path, &a.options);
+        q.prefetch = [request("a")].into();
+        assert!(q.next(2).is_some());
         // 条件が違えば読み直す。
         let mut other = request("a");
         other.options.rotate = RotateOption::Half;

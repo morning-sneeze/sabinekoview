@@ -686,7 +686,7 @@ impl SabiApp {
 
     fn poll_loader(&mut self, ctx: &egui::Context) {
         let options = self.load_options(ctx);
-        while let Ok(resp) = self.loader.rx.try_recv() {
+        while let Some(resp) = self.loader.try_recv() {
             if !resp.options.same_result(&options) {
                 continue; // 条件が変わる前の結果は使わない。
             }
