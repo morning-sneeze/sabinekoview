@@ -45,6 +45,8 @@ const TASKBAR_ALLOWANCE: f32 = 48.0;
 const CURSOR_HIDE_SECONDS: f32 = 1.5;
 /// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
+/// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
+const COVERED_FRAMES: u32 = 3;
 /// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
 const DIALOG_MARGIN: i8 = 12;
 const DIALOG_SPACING: f32 = 8.0;
@@ -429,6 +431,8 @@ pub struct SabiApp {
     fullscreen_settle_until: f64,
     /// 前回全画面で終わったので、最初のフレームで全画面にする。
     fullscreen_on_start: bool,
+    /// 全画面で始めるときの覆い（first_paint.rs）を外すまでに、全画面で描いた回数。外したら None。
+    covered_frames: Option<u32>,
     about_open: bool,
     settings_dialog: Option<SettingsDialog>,
     title: String,
@@ -484,8 +488,7 @@ impl SabiApp {
 
         // 全画面はウィンドウを作るときではなく、最初のフレームで頼む。作るときに頼むと
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
-        let settings_fullscreen_on_start =
-            settings.restore_window_state && settings.window_fullscreen;
+        let settings_fullscreen_on_start = settings.starts_fullscreen();
         let mut app = Self {
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
@@ -523,6 +526,7 @@ impl SabiApp {
             fullscreen: false,
             fullscreen_settle_until: 0.0,
             fullscreen_on_start: settings_fullscreen_on_start,
+            covered_frames: (cfg!(windows) && settings_fullscreen_on_start).then_some(0),
             about_open: false,
             settings_dialog: None,
             title: String::new(),
@@ -2368,6 +2372,35 @@ impl SabiApp {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
     }
 
+    /// 全画面で始めるときの覆いを、本番の画面が全画面で何回か描かれたら外す。
+    /// まだ全画面の大きさになっていなければ true。
+    fn wait_for_fullscreen(&mut self, ctx: &egui::Context) -> bool {
+        let Some(frames) = &mut self.covered_frames else {
+            return false;
+        };
+        let (inner, monitor, time) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.monitor_size, i.time)
+        });
+        let filled = inner
+            .zip(monitor)
+            .is_some_and(|(r, m)| (r.size() - m).abs().max_elem() < 1.0);
+        if filled {
+            *frames += 1;
+        }
+        // 描いたものが画面に出るまでに少しかかるので、余裕を見る。全画面にならなければ諦める。
+        let done =
+            *frames > COVERED_FRAMES || !self.fullscreen || time > self.fullscreen_settle_until;
+        if done {
+            self.covered_frames = None;
+            #[cfg(windows)]
+            crate::first_paint::remove_cover();
+        } else {
+            ctx.request_repaint();
+        }
+        !done && !filled
+    }
+
     /// 設定やウィンドウの状態が変わったら、落ち着いてから保存する。
     /// 閉じるときにだけ保存すると、すぐに開き直したときに間に合わないことがある。
     fn save_when_settled(&mut self, ctx: &egui::Context) {
@@ -2658,7 +2691,13 @@ impl eframe::App for SabiApp {
 
         // 起動時のファイルをもう読み終えていれば、最初の描画から画像を出す。
         // 仮の表示を先に止める（仮の表示が出ていれば、必ずもう読み終えている）。
-        let sharp = self.first_paint.take().and_then(FirstPaint::finish);
+        // 全画面で始めるときは、本当に全画面になるまで仮の表示（覆い）を続ける。
+        let covered = self.wait_for_fullscreen(&ctx);
+        let sharp = if covered {
+            None
+        } else {
+            self.first_paint.take().and_then(FirstPaint::finish)
+        };
         let first_draw = !self.image_area.is_positive();
         if self.loader.is_preloaded()
             && let Some(p) = self.initial_path.take()

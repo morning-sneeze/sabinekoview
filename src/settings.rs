@@ -157,6 +157,11 @@ impl Settings {
         }
     }
 
+    /// 全画面で始めるか。
+    pub fn starts_fullscreen(&self) -> bool {
+        self.restore_window_state && self.window_fullscreen
+    }
+
     /// ウィンドウ表示のとき、画像の上に場所を取るバーの高さ（上・下）。
     /// 自動で出し入れするバーは画像に重ねるので数えない。
     pub fn bar_heights(&self) -> (f32, f32) {

@@ -58,12 +58,11 @@ fn main() -> eframe::Result {
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
-    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする（全画面で始めるときは除く）。
+    // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。
     // 開く画像が無くても、ウィンドウだけは先に出す。
     #[cfg(windows)]
-    let first_paint = (gpu::uses_default_backend()
-        && !(settings.restore_window_state && settings.window_fullscreen))
-        .then(|| first_paint::FirstPaint::start(&settings));
+    let first_paint =
+        gpu::uses_default_backend().then(|| first_paint::FirstPaint::start(&settings));
     #[cfg(not(windows))]
     let first_paint = None;
     #[cfg(windows)]

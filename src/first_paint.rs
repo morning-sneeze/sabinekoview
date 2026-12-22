@@ -3,6 +3,8 @@
 //! GPU の準備には、速い PC でも 0.4 秒ほどかかる。その間 eframe はウィンドウを隠しているので、
 //! 準備を始める直前にウィンドウを出し、読み終えた画像を OS の機能（GDI）で描いておく。
 //! 置く場所と縮小のしかたは本番の画面と同じ計算で決めるので、本番に替わっても絵は動かない。
+//! 全画面で始めるときは、eframe がウィンドウを出してから全画面に切り替えるので、その間を隠すように、
+//! 画面いっぱいの別のウィンドウ（覆い）を重ねて、そこに描く。本番の画面が全画面になったら外す。
 //! うまくいかないときは何も描かず、本番の画面が出るのを待つだけになる。
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -67,16 +69,21 @@ struct Checker {
 fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layout> {
     let ppp = client.ppp;
     let size = vec2(client.width as f32, client.height as f32) / ppp;
-    let (top, bottom) = settings.bar_heights();
+    let fullscreen = settings.starts_fullscreen();
+    let (top, bottom) = if fullscreen {
+        (0.0, 0.0)
+    } else {
+        settings.bar_heights()
+    };
     let area = Rect::from_min_max(pos2(0.0, top), pos2(size.x, size.y - bottom));
     if !area.is_positive() {
         return None;
     }
-    let fit = app::fit_of(settings, false);
+    let fit = app::fit_of(settings, fullscreen);
     let mut view = ViewState::default();
     let rect = view.image_rect(vec2(image.0 as f32, image.1 as f32), area, &fit);
     let rect = app::snap_rect(rect, ppp);
-    let rules = ScaleRules::new(settings, false, MAX_TEXTURE_SIDE, ppp);
+    let rules = ScaleRules::new(settings, fullscreen, MAX_TEXTURE_SIDE, ppp);
     let params = rules.plan(image, rect, area, false)?.params;
     let checker = Checker {
         cell: settings.checker_size.clamp(1.0, 256.0),
@@ -248,7 +255,7 @@ impl Target {
 #[cfg(windows)]
 use windows_impl::Target;
 #[cfg(windows)]
-pub use windows_impl::hide_window;
+pub use windows_impl::{hide_window, remove_cover};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -256,19 +263,27 @@ mod windows_impl {
     use eframe::egui_wgpu::EguiDisplayHandle;
     use eframe::wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
     use eframe::wgpu::wgt::WgpuHasDisplayHandle;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, ReleaseDC,
-        SetDIBitsToDevice,
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+        DwmSetWindowAttribute,
     };
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, GetMonitorInfoW,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SetDIBitsToDevice,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GetClientRect, GetWindowTextW, IsZoomed, SW_HIDE, SW_SHOW,
-        SW_SHOWMAXIMIZED, ShowWindow,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, EnumThreadWindows, GetClientRect,
+        GetWindowTextW, HWND_TOPMOST, IsZoomed, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOW,
+        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos,
+        ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
-    use windows::core::BOOL;
+    use windows::core::{BOOL, w};
 
     /// 描く先のウィンドウ。
     #[derive(Clone, Copy)]
@@ -387,17 +402,17 @@ mod windows_impl {
             }
             let Some(hwnd) = find_window() else { return };
             let Some(window) = slot.take() else { return };
+            if self.settings.starts_fullscreen() {
+                if let Some((target, client)) = cover(hwnd) {
+                    self.begin(target, client, &window);
+                }
+                return;
+            }
             let mut rect = RECT::default();
             // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
             let client = unsafe {
                 // タイトルバーも最初からダークにする。
-                let dark = BOOL::from(true);
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_USE_IMMERSIVE_DARK_MODE,
-                    (&raw const dark).cast(),
-                    size_of::<BOOL>() as u32,
-                );
+                set_flag(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, true);
                 // ただの SW_SHOW は、起動した側（エクスプローラーなど）の指定で「元の大きさで表示」に
                 // 読み替えられ、最大化が解けることがある。最初の1回は指定が無視されることもあるので、
                 // 最大化されていなければもう一度頼む。
@@ -418,8 +433,11 @@ mod windows_impl {
                     ppp: GetDpiForWindow(hwnd).max(96) as f32 / 96.0,
                 }
             };
-            // 画像を読み終えるまでは、背景だけを見せる。
-            let target = Target(hwnd);
+            self.begin(Target(hwnd), client, &window);
+        }
+
+        /// 画像を読み終えるまでは、背景だけを見せる。
+        fn begin(&self, target: Target, client: Client, window: &WindowSender) {
             if let Some(l) = layout(&self.settings, client, (1, 1)) {
                 target.paint(client, &compose(client, None, l.area));
             }
@@ -427,9 +445,114 @@ mod windows_impl {
         }
     }
 
+    fn set_flag(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) {
+        let value = BOOL::from(on);
+        // SAFETY: 渡すのは、この呼び出しの間有効な BOOL とその大きさ。
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&raw const value).cast(),
+                size_of::<BOOL>() as u32,
+            );
+        }
+    }
+
+    thread_local! {
+        /// 全画面で始めるときの覆いと、その下の本番のウィンドウ。
+        static COVER: Cell<Option<(HWND, HWND)>> = const { Cell::new(None) };
+    }
+
+    /// `main` のあるモニターいっぱいに、覆いを出す。
+    /// クリックは下に通し、キーの入力先にもならない。タスクバーにも出ない。
+    fn cover(main: HWND) -> Option<(Target, Client)> {
+        unsafe extern "system" fn procedure(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            // SAFETY: 受け取ったものを、そのまま OS の既定の処理に渡す。
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: 渡すものは、どれも呼び出しの間有効。作ったウィンドウは `remove_cover` が片付ける。
+        unsafe {
+            let monitor = MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+            let r = info.rcMonitor;
+            let (width, height) = (r.right - r.left, r.bottom - r.top);
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: GetModuleHandleW(None).ok()?.into(),
+                lpszClassName: w!("SabiCover"),
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                return None;
+            }
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW,
+                class.lpszClassName,
+                None,
+                WS_POPUP,
+                r.left,
+                r.top,
+                width,
+                height,
+                None,
+                None,
+                Some(class.hInstance),
+                None,
+            )
+            .ok()?;
+            COVER.set(Some((hwnd, main)));
+            // 覆いを外したときに、現れる途中や広がる途中の姿が見えないようにする。
+            set_flag(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+            set_flag(main, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                r.left,
+                r.top,
+                width,
+                height,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
+            let client = Client {
+                width: width.max(0) as u32,
+                height: height.max(0) as u32,
+                ppp: GetDpiForWindow(main).max(96) as f32 / 96.0,
+            };
+            Some((Target(hwnd), client))
+        }
+    }
+
+    /// 全画面で始めるときの覆いを外す（ウィンドウを作ったスレッドで呼ぶ）。
+    pub fn remove_cover() {
+        if let Some((cover, main)) = COVER.take() {
+            // SAFETY: このスレッドが作ったウィンドウで、片付けるのは1回だけ。
+            unsafe {
+                let _ = DestroyWindow(cover);
+            }
+            set_flag(main, DWMWA_TRANSITIONS_FORCEDISABLED, false);
+        }
+    }
+
     /// ウィンドウをすぐに消す。終わるときは、画像のメモリや GPU の後片付けに時間がかかり、
     /// そのあとまでウィンドウが残るので、先に見えなくする。
     pub fn hide_window() {
+        remove_cover();
         if let Some(hwnd) = find_window() {
             // SAFETY: hwnd は今のスレッドのウィンドウ。
             unsafe {
@@ -482,6 +605,19 @@ mod tests {
         // 高さ 650 に合わせる（幅は 975）。
         assert_eq!((l.params.dst_width, l.params.dst_height), (975, 650));
         assert_eq!(l.rect.min.y, 20.0);
+    }
+
+    #[test]
+    fn fullscreen_start_uses_the_whole_screen() {
+        let mut s = settings();
+        s.restore_window_state = true;
+        s.window_fullscreen = true;
+        let l = layout(&s, CLIENT, (6000, 4000)).unwrap();
+        assert_eq!(
+            l.area,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 700.0))
+        );
+        assert_eq!((l.params.dst_width, l.params.dst_height), (1000, 666));
     }
 
     #[test]
