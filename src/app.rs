@@ -142,7 +142,6 @@ enum Action {
     SetLanguage(LanguageSetting),
     ShowAbout,
     ShowSettings,
-    CloseSettings,
     ShowAssoc,
     Exit,
 }
@@ -1459,7 +1458,6 @@ impl SabiApp {
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
             Action::ShowAbout => self.about_open = true,
-            Action::CloseSettings => self.settings_dialog = None,
             Action::ShowSettings => {
                 if self.settings_dialog.is_none() {
                     self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
@@ -1535,23 +1533,12 @@ impl SabiApp {
         let typing = self.zoom_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.settings_dialog.is_some();
-        let settings_open = self.settings_dialog.is_some();
-        let text_focus = ctx.egui_wants_keyboard_input();
         ctx.input_mut(|i| {
             for (m, k, a) in &bindings {
                 if typing {
                     // ダイアログに入力している間は、Esc でダイアログだけを閉じる。
                     if *k == Key::Escape && i.consume_key(*m, *k) {
                         actions.push(Action::LeaveFullscreen);
-                    }
-                    // 設定の画面は、開いたのと同じキー（P）でも閉じる（適用はしない）。
-                    // 入力欄に打っている間は、文字として入れる。
-                    if *a == Action::ShowSettings
-                        && settings_open
-                        && !text_focus
-                        && i.consume_key(*m, *k)
-                    {
-                        actions.push(Action::CloseSettings);
                     }
                     continue;
                 }
