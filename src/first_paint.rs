@@ -232,6 +232,8 @@ impl Target {
 
 #[cfg(windows)]
 use windows_impl::Target;
+#[cfg(windows)]
+pub use windows_impl::hide_window;
 
 #[cfg(windows)]
 mod windows_impl {
@@ -248,8 +250,8 @@ mod windows_impl {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GetClientRect, GetWindowTextW, IsZoomed, SW_SHOW, SW_SHOWMAXIMIZED,
-        ShowWindow,
+        EnumThreadWindows, GetClientRect, GetWindowTextW, IsZoomed, SW_HIDE, SW_SHOW,
+        SW_SHOWMAXIMIZED, ShowWindow,
     };
     use windows::core::BOOL;
 
@@ -292,14 +294,14 @@ mod windows_impl {
         }
     }
 
-    /// 今のスレッドが作った、このアプリのウィンドウ。
+    /// 今のスレッドが作った、このアプリのウィンドウ（タイトルの最後がアプリ名）。
     fn find_window() -> Option<HWND> {
         unsafe extern "system" fn check(hwnd: HWND, found: LPARAM) -> BOOL {
-            let mut text = [0u16; 64];
+            let mut text = [0u16; 2048];
             // SAFETY: found は、下の呼び出しが終わるまで有効な変数を指している。
             unsafe {
                 let n = GetWindowTextW(hwnd, &mut text) as usize;
-                if String::from_utf16_lossy(&text[..n]) == crate::app_info::APP_NAME {
+                if String::from_utf16_lossy(&text[..n]).ends_with(crate::app_info::APP_NAME) {
                     *(found.0 as *mut Option<HWND>) = Some(hwnd);
                     return false.into();
                 }
@@ -407,6 +409,17 @@ mod windows_impl {
                 target.paint(client, &compose(client, None, l.area));
             }
             let _ = window.send((target, client));
+        }
+    }
+
+    /// ウィンドウをすぐに消す。終わるときは、画像のメモリや GPU の後片付けに時間がかかり、
+    /// そのあとまでウィンドウが残るので、先に見えなくする。
+    pub fn hide_window() {
+        if let Some(hwnd) = find_window() {
+            // SAFETY: hwnd は今のスレッドのウィンドウ。
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
     }
 

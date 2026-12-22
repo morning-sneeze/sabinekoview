@@ -2094,14 +2094,18 @@ impl eframe::App for SabiApp {
     }
 
     fn on_exit(&mut self) {
-        let Some(saver) = &mut self.saver else { return };
-        if let Err(e) = saver.save_now(&self.settings) {
+        if let Some(saver) = &mut self.saver
+            && let Err(e) = saver.save_now(&self.settings)
+        {
             let reason = e.to_string();
             let message = self
                 .i18n
                 .tr_args("warn-settings-save", &[("reason", &reason)]);
             crate::write_error_log(&message);
         }
+        // 保存が済んでから消す（消えたのを見てすぐ開き直しても、保存した状態で開く）。
+        #[cfg(windows)]
+        crate::first_paint::hide_window();
     }
 }
 
