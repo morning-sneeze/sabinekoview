@@ -302,39 +302,156 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
     let my = params.method.effective(dh as f64 / sh as f64);
     let cols = contributions(sw, dw, r.x as usize, rw, mx);
     let rows = contributions(sh, dh, r.y as usize, rh, my);
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(16);
+    let threads = max_threads();
 
     let linear = params.linear_light;
     let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
     let source = if linear {
         Source::Premultiplied(src.as_raw(), srgb_to_linear_table())
-    } else if is_opaque(src, threads) {
+    } else if is_opaque(src.as_raw(), threads) {
         Source::Plain(src.as_raw())
     } else {
         Source::Premultiplied(src.as_raw(), &plain)
     };
 
     let mut out = vec![0u8; rw * rh * 4];
-    let chunk = rh.div_ceil(threads).max(1);
+    resize_parallel(&source, sw, &cols, &rows, linear, threads, &mut out);
+    RgbaImage::from_raw(r.width, r.height, out).expect("size matches")
+}
+
+/// 出力の行 `rows` を、スレッドに分けて計算する。
+fn resize_parallel(
+    source: &Source,
+    source_width: usize,
+    cols: &[Contribution],
+    rows: &[Contribution],
+    linear: bool,
+    threads: usize,
+    out: &mut [u8],
+) {
+    let chunk = rows.len().div_ceil(threads).max(1);
     #[cfg(target_arch = "x86_64")]
     let avx2 = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
     std::thread::scope(|s| {
-        for (out, rows) in out.chunks_mut(chunk * rw * 4).zip(rows.chunks(chunk)) {
-            let (source, cols) = (&source, &cols);
+        for (out, rows) in out
+            .chunks_mut(chunk * cols.len() * 4)
+            .zip(rows.chunks(chunk))
+        {
             s.spawn(move || {
                 #[cfg(target_arch = "x86_64")]
                 if avx2 {
                     // SAFETY: 使う命令があることを、上で確かめた。
-                    unsafe { resize_rows_avx2(source, sw, cols, rows, linear, out) };
+                    unsafe { resize_rows_avx2(source, source_width, cols, rows, linear, out) };
                     return;
                 }
-                resize_rows::<false>(source, sw, cols, rows, linear, out);
+                resize_rows::<false>(source, source_width, cols, rows, linear, out);
             });
         }
     });
-    RgbaImage::from_raw(r.width, r.height, out).expect("size matches")
+}
+
+/// 元の画像を上から帯に分けて受け取りながら、拡大縮小する。元の画像の全体を持たずに済む。
+/// 結果は `resize` と同じ（透明な部分がある画像の、不透明な帯だけは、丸めが 1 段違うことがある）。
+pub struct BandResizer {
+    params: Params,
+    source_width: usize,
+    cols: Vec<Contribution>,
+    rows: Vec<Contribution>,
+    threads: usize,
+    /// まだ使う元の行と、その最初の行の番号。
+    band: Vec<u8>,
+    band_start: usize,
+    out: Vec<u8>,
+    /// 次に計算する出力の行。
+    next: usize,
+}
+
+impl BandResizer {
+    /// `source` は元の画像の大きさ。等倍のときと、大きさが 0 のときは None（`resize` に任せる）。
+    pub fn new(source: (u32, u32), params: Params) -> Option<Self> {
+        let (sw, sh) = (source.0 as usize, source.1 as usize);
+        let (dw, dh) = (params.dst_width as usize, params.dst_height as usize);
+        let r = params.region;
+        let (rw, rh) = (r.width as usize, r.height as usize);
+        if [sw, sh, dw, dh, rw, rh].contains(&0) || (sw, sh) == (dw, dh) {
+            return None;
+        }
+        let mx = params.method.effective(dw as f64 / sw as f64);
+        let my = params.method.effective(dh as f64 / sh as f64);
+        Some(Self {
+            params,
+            source_width: sw,
+            cols: contributions(sw, dw, r.x as usize, rw, mx),
+            rows: contributions(sh, dh, r.y as usize, rh, my),
+            threads: max_threads(),
+            band: Vec::new(),
+            band_start: 0,
+            out: vec![0; rw * rh * 4],
+            next: 0,
+        })
+    }
+
+    /// 続きの行を渡す。
+    pub fn push(&mut self, rows: &RgbaImage) {
+        self.band.extend_from_slice(rows.as_raw());
+        let stride = self.source_width * 4;
+        let end = self.band_start + self.band.len() / stride;
+        // 必要な元の行がそろった、出力の行。
+        let ready = self.rows[self.next..]
+            .iter()
+            .take_while(|c| c.start + c.weights.len() <= end)
+            .count();
+        if ready > 0 {
+            let rows: Vec<_> = self.rows[self.next..][..ready]
+                .iter()
+                .map(|c| Contribution {
+                    start: c.start - self.band_start,
+                    weights: c.weights.clone(),
+                })
+                .collect();
+            let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
+            let linear = self.params.linear_light;
+            let source = if linear {
+                Source::Premultiplied(&self.band, srgb_to_linear_table())
+            } else if is_opaque(&self.band, 1) {
+                Source::Plain(&self.band)
+            } else {
+                Source::Premultiplied(&self.band, &plain)
+            };
+            let out_stride = self.cols.len() * 4;
+            let out = &mut self.out[self.next * out_stride..][..ready * out_stride];
+            resize_parallel(
+                &source,
+                self.source_width,
+                &self.cols,
+                &rows,
+                linear,
+                self.threads,
+                out,
+            );
+            self.next += ready;
+        }
+        // もう使わない行を捨てる。
+        let keep_from = self.rows[self.next..].iter().map(|c| c.start).min();
+        let drop_rows = keep_from.unwrap_or(end).min(end) - self.band_start;
+        self.band.drain(..drop_rows * stride);
+        self.band_start += drop_rows;
+    }
+
+    /// 全部の行を渡し終えたあとの結果。足りなければ None。
+    pub fn finish(self) -> Option<RgbaImage> {
+        let r = self.params.region;
+        (self.next == self.rows.len())
+            .then(|| RgbaImage::from_raw(r.width, r.height, self.out))
+            .flatten()
+    }
+}
+
+/// 計算に使うスレッドの数。
+fn max_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(16)
 }
 
 /// 計算に使う元の画素の用意のしかた。
@@ -346,7 +463,7 @@ enum Source<'a> {
 }
 
 /// 透明な画素が1つも無いか。
-fn is_opaque(src: &RgbaImage, threads: usize) -> bool {
+fn is_opaque(raw: &[u8], threads: usize) -> bool {
     let alpha = u32::from_ne_bytes([0, 0, 0, 255]);
     let check = |part: &[u8]| {
         part.chunks(1 << 15).all(|block| {
@@ -354,7 +471,6 @@ fn is_opaque(src: &RgbaImage, threads: usize) -> bool {
             pixels.fold(u32::MAX, |a, p| a & u32::from_ne_bytes(*p)) & alpha == alpha
         })
     };
-    let raw = src.as_raw();
     // はじめのほうに透明な画素があれば、スレッドを作るまでもない。
     let (head, rest) = raw.split_at(raw.len().min(1 << 20));
     if !check(head) {
@@ -549,6 +665,48 @@ mod tests {
                     let s: f32 = c.weights.iter().sum();
                     assert!((s - 1.0).abs() < 1e-4, "{m:?} {src}->{dst}: {s}");
                     assert!(c.start + c.weights.len() <= src);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bands_give_the_same_result() {
+        let noise =
+            |x: u32, y: u32, k: u32| (x * 7919 + y * 104_729 + k * 31).wrapping_pow(2) as u8;
+        let opaque = RgbaImage::from_fn(211, 307, |x, y| {
+            Rgba([noise(x, y, 0), noise(x, y, 1), noise(x, y, 2), 255])
+        });
+        let mut clear = opaque.clone();
+        for (x, y, p) in clear.enumerate_pixels_mut() {
+            if y >= 100 {
+                p[3] = noise(x, y, 3);
+            }
+        }
+        for (img, tolerance) in [(&opaque, 0), (&clear, 1)] {
+            for method in Method::ALL {
+                for (w, h, linear) in [(97, 141, false), (60, 87, true), (300, 437, false)] {
+                    let mut p = params(w, h, method, linear);
+                    for region in [
+                        p.region,
+                        Region {
+                            x: 11,
+                            y: 31,
+                            width: 40,
+                            height: 30,
+                        },
+                    ] {
+                        p.region = region;
+                        let whole = resize(img, &p);
+                        let mut r = BandResizer::new(img.dimensions(), p).unwrap();
+                        for y in (0..307).step_by(32) {
+                            let rows = (307 - y).min(32);
+                            r.push(&image::imageops::crop_imm(img, 0, y, 211, rows).to_image());
+                        }
+                        let banded = r.finish().unwrap();
+                        let diff = whole.iter().zip(banded.iter()).map(|(a, b)| a.abs_diff(*b));
+                        assert!(diff.max() <= Some(tolerance), "{method:?} {w}x{h}");
+                    }
                 }
             }
         }

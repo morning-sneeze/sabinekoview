@@ -2198,6 +2198,7 @@ dependencies = [
  "jiff",
  "memmap2",
  "moxcms",
+ "png",
  "pollster",
  "serde",
  "sys-locale",

@@ -3,6 +3,7 @@
 //! 画面の大きさに合わせた高画質の縮小もここで済ませ、送った瞬間に仕上がった画像を出せるようにする。
 
 use std::collections::VecDeque;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -14,7 +15,7 @@ use image::RgbaImage;
 
 use crate::anim_stream::{AnimSource, AnimStream};
 use crate::decode;
-use crate::resample::Params;
+use crate::resample::{BandResizer, Params};
 use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
 
@@ -549,11 +550,120 @@ fn prepare(
     })
 }
 
+/// 帯に分けて読むときの、1つの帯の行数。`halve` を8回まで帯ごとに行える。
+const BAND_ROWS: u32 = 256;
+
+/// 大きい PNG を先読みするとき：帯に分けて読みながら縮め、原寸の画素を一度も持たない。
+/// 結果は `load` と同じ。使えない画像では None（普通に読む）。
+fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
+    let start = Instant::now();
+    if req.keep_source {
+        return None;
+    }
+    let prescale = req.prescale.as_ref()?;
+    // PNG でないファイルを丸ごと読まないよう、先頭だけを見る。
+    let mut head = [0; 8];
+    std::fs::File::open(&req.path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .ok()?;
+    if head != *b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let meta = std::fs::metadata(&req.path).ok()?;
+    let bytes = std::fs::read(&req.path).ok()?;
+    let mut bands = decode::PngBands::open(&bytes)?;
+    let (width, height) = (bands.width, bands.height);
+    if !is_large(width, height) || req.options.rotate.quarter_turns(width, height) != 0 {
+        return None;
+    }
+    // GPU に送る最初の段。
+    let max = req.options.max_texture_side as u32;
+    let (mut w, mut h, mut base_level) = (width, height, 0);
+    while !uploads_original(w, h, max) {
+        (w, h) = (w.div_ceil(2), h.div_ceil(2));
+        base_level += 1;
+    }
+    if w.min(h) == 1 || BAND_ROWS >> base_level == 0 {
+        return None; // とても細長いものは、段の作り方が変わる。
+    }
+    let params = prescale(width, height)?;
+    let mut resizer = BandResizer::new((width, height), params)?;
+    let mut base = Vec::with_capacity(w as usize * h as usize * 4);
+    let mut opaque = true;
+    while let Some(band) = bands.next(BAND_ROWS)? {
+        let band_opaque = is_opaque(&band);
+        opaque &= band_opaque;
+        resizer.push(&band);
+        let mut level = band;
+        for _ in 0..base_level {
+            level = halve(&level, band_opaque);
+        }
+        base.extend_from_slice(level.as_raw());
+    }
+    let bits_per_pixel = bands.bits_per_pixel;
+    drop(bands);
+    drop(bytes);
+    let scaled = resizer.finish()?;
+    let key = ScaleKey {
+        path: req.path.clone(),
+        params,
+    };
+    let prescaled = scaler::upload(ctx, &scaled, key);
+    drop(scaled);
+    let levels = build_levels(RgbaImage::from_raw(w, h, base)?, opaque);
+    Some(LoadedImage {
+        path: req.path.clone(),
+        width,
+        height,
+        quarter_turns: 0,
+        format: "PNG".into(),
+        truncated: false,
+        frames: vec![FrameTextures {
+            textures: upload_levels(ctx, req, base_level, &levels),
+            delay: Duration::ZERO,
+        }],
+        source: None,
+        stream: None,
+        shown_frame: 0,
+        texture_options: req.options.texture_options,
+        base_level,
+        prescaled: Some(prescaled),
+        file_size: meta.len(),
+        modified: meta.modified().ok(),
+        bits_per_pixel,
+        has_alpha: !opaque,
+        load_time: start.elapsed(),
+    })
+}
+
+/// 縮めた段をテクスチャにする。`levels` の最初が段 `first` にあたる。
+fn upload_levels<L: std::ops::Deref<Target = RgbaImage>>(
+    ctx: &egui::Context,
+    req: &Request,
+    first: usize,
+    levels: impl IntoIterator<Item = L>,
+) -> Vec<TextureHandle> {
+    let name = req.path.to_string_lossy();
+    levels
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let size = [l.width() as usize, l.height() as usize];
+            let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
+            let name = format!("{name}#{}", first + i);
+            ctx.load_texture(name, color, req.options.texture_options)
+        })
+        .collect()
+}
+
 fn load(
     ctx: &egui::Context,
     req: &Request,
     preload: &Mutex<Option<Preload>>,
 ) -> Result<LoadedImage, String> {
+    if let Some(img) = load_banded(ctx, req) {
+        return Ok(img);
+    }
     let meta = std::fs::metadata(&req.path).ok();
     let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
@@ -569,7 +679,6 @@ fn load(
     let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
     let levels = prepared.levels;
     let (width, height) = levels[0].dimensions();
-    let name = req.path.to_string_lossy();
     let max = req.options.max_texture_side;
     // アニメーションは拡大縮小エンジンを通さないので、原寸も送る。
     let animated = prepared.animation.is_some();
@@ -584,16 +693,12 @@ fn load(
             }
         })
         .unwrap_or(levels.len() - 1);
-    let textures = levels
-        .iter()
-        .enumerate()
-        .skip(base_level)
-        .map(|(i, l)| {
-            let size = [l.width() as usize, l.height() as usize];
-            let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
-            ctx.load_texture(format!("{name}#{i}"), color, req.options.texture_options)
-        })
-        .collect();
+    let textures = upload_levels(
+        ctx,
+        req,
+        base_level,
+        levels[base_level..].iter().map(|l| &**l),
+    );
     // 拡大縮小エンジンのために、元の画素も残す。
     let source = levels.into_iter().next();
     let prescaled = match (&source, &req.prescale) {
@@ -843,6 +948,66 @@ mod tests {
         q.prefetching = 0;
         q.source = source(false);
         assert_eq!(q.next(2).unwrap().1, Task::Source);
+    }
+
+    #[test]
+    fn banded_png_gives_the_same_result() {
+        use crate::resample::{Method, Region};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let noise =
+            |x: u32, y: u32, k: u32| (x * 7919 + y * 104_729 + k * 31).wrapping_pow(2) as u8;
+        RgbaImage::from_fn(3001, 2701, |x, y| {
+            Rgba([noise(x, y, 0), noise(x, y, 1), noise(x, y, 2), 255])
+        })
+        .save(&path)
+        .unwrap();
+        let mut req = request("");
+        req.path = path;
+        req.prescale = Some(Arc::new(|_, _| {
+            Some(Params {
+                dst_width: 1000,
+                dst_height: 900,
+                region: Region::full(1000, 900),
+                method: Method::Lanczos3,
+                linear_light: false,
+            })
+        }));
+        // テクスチャの中身を、名前で比べられるように取り出す。
+        let run = |keep_source| {
+            let ctx = egui::Context::default();
+            let mut req = req.clone();
+            req.keep_source = keep_source;
+            let img = load(&ctx, &req, &Mutex::new(None)).unwrap();
+            assert_eq!(img.source.is_some(), keep_source);
+            let manager = ctx.tex_manager();
+            let mut taken = manager.write().take_delta();
+            let mut deltas = std::mem::take(&mut taken.set);
+            taken.clear();
+            deltas.retain(|id, _| {
+                let shown = img.frames[0]
+                    .textures
+                    .iter()
+                    .chain(img.prescaled.as_ref().map(|s| &s.texture));
+                shown.into_iter().any(|t| t.id() == *id)
+            });
+            let mut images: Vec<_> = deltas
+                .into_values()
+                .flatten()
+                .map(|d| match d.image {
+                    egui::ImageData::Color(c) => ([c.width(), c.height()], c.pixels().to_vec()),
+                })
+                .collect();
+            images.sort_by_key(|(size, _)| *size);
+            (img, images)
+        };
+        let ((a, whole), (b, banded)) = (run(true), run(false));
+        assert!(load_banded(&egui::Context::default(), &req).is_some());
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        assert_eq!(a.base_level, b.base_level);
+        assert_eq!(a.bits_per_pixel, b.bits_per_pixel);
+        assert_eq!((a.format, a.has_alpha), (b.format, b.has_alpha));
+        assert!(whole.len() > 2 && whole == banded);
     }
 
     #[test]
