@@ -158,6 +158,11 @@ impl Queue {
         Some((req, is_prefetch))
     }
 
+    /// 先読みの依頼を置き換える。もう読んでいるものは、その結果が届くので除く。
+    fn set_prefetch(&mut self, reqs: Vec<Request>) {
+        self.prefetch = reqs.into_iter().filter(|r| !self.is_in_flight(r)).collect();
+    }
+
     /// 画面の側が結果を受け取った。
     fn received(&mut self, path: &Path, options: &LoadOptions) {
         if let Some(i) = self
@@ -248,7 +253,7 @@ impl Loader {
     }
 
     pub fn prefetch(&self, reqs: Vec<Request>) {
-        self.shared.lock().prefetch = reqs.into();
+        self.shared.lock().set_prefetch(reqs);
         self.shared.wake.notify_all();
     }
 }
@@ -483,9 +488,10 @@ mod tests {
         assert!(q.next(2).is_none(), "先読み中の結果を使う");
         // 読み終えても、受け取るまでは読み直さない。
         q.prefetching = 0;
-        q.prefetch = [request("a")].into();
+        q.set_prefetch(vec![request("a")]);
         assert!(q.next(2).is_none());
         q.received(&a.path, &a.options);
+        assert!(q.next(2).is_none(), "読んでいる間に頼まれた分は残さない");
         q.prefetch = [request("a")].into();
         assert!(q.next(2).is_some());
         // 条件が違えば読み直す。
