@@ -92,6 +92,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app_info::APP_NAME)
         .with_app_id(app_info::APP_ID)
+        .with_icon(window_icon())
         .with_inner_size([settings.window_width, settings.window_height])
         .with_min_inner_size([200.0, 150.0])
         .with_drag_and_drop(true)
@@ -142,6 +143,28 @@ fn main() -> eframe::Result {
     result
 }
 
+/// ウィンドウとタスクバーのアイコン（icon.ico に入っている一番大きい絵）。
+fn window_icon() -> egui::IconData {
+    let ico = include_bytes!("../assets/icon.ico");
+    icon_from_ico(ico).unwrap_or_default()
+}
+
+/// .ico の最後の絵（256×256 の PNG）を取り出す。
+fn icon_from_ico(ico: &[u8]) -> Option<egui::IconData> {
+    let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
+    let entry = 6 + 16 * count.checked_sub(1)?;
+    let offset = u32::from_le_bytes(ico.get(entry + 12..entry + 16)?.try_into().ok()?);
+    let png = ico.get(offset as usize..)?;
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    Some(egui::IconData {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
+    })
+}
+
 /// エラーを書き出すファイル（実行ファイルと同じフォルダ）。
 /// ファイルマネージャーから起動して何も表示されないときに、原因を確かめられるようにする。
 fn error_log_path() -> Option<PathBuf> {
@@ -177,4 +200,16 @@ fn install_error_log() {
         write_error_log(&format!("panic: {info}"));
         default_hook(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_icon_is_readable() {
+        let icon = window_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }
