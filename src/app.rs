@@ -22,6 +22,7 @@ use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
+use crate::scrollbar;
 use crate::settings::{LanguageSetting, Saver, Settings};
 use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
@@ -123,6 +124,7 @@ enum Action {
     ToggleMenuBar,
     ToggleStatusBar,
     ToggleToolbar,
+    ToggleScrollBars,
     ToggleToolbarCenter,
     ToggleToolbarLarge,
     ToggleAutoBars,
@@ -1388,6 +1390,9 @@ impl SabiApp {
             }
             Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
             Action::ToggleToolbar => self.settings.show_toolbar = !self.settings.show_toolbar,
+            Action::ToggleScrollBars => {
+                self.settings.show_scroll_bars = !self.settings.show_scroll_bars
+            }
             Action::ToggleToolbarCenter => {
                 self.settings.toolbar_center = !self.settings.toolbar_center
             }
@@ -1477,6 +1482,7 @@ impl SabiApp {
             (ctrl_shift, Key::M, Action::ToggleMenuBar),
             (ctrl_shift, Key::S, Action::ToggleStatusBar),
             (ctrl_shift, Key::T, Action::ToggleToolbar),
+            (ctrl_shift, Key::L, Action::ToggleScrollBars),
             // ファイル
             (none, Key::Escape, Action::Exit),
         ];
@@ -1700,6 +1706,15 @@ impl SabiApp {
                     .clicked()
                 {
                     actions.push(Action::ToggleToolbar);
+                }
+                if ui
+                    .checkbox(
+                        &mut self.settings.show_scroll_bars.clone(),
+                        t("menu-view-scroll-bars"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleScrollBars);
                 }
                 ui.menu_button(t("menu-view-toolbar-options"), |ui| {
                     let s = &self.settings;
@@ -2151,6 +2166,14 @@ impl SabiApp {
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
+        }
+
+        // スクロールバー（全画面のときは出さない）。動かした分だけ画像を逆へずらす。
+        if self.settings.show_scroll_bars && !self.fullscreen {
+            let moved = scrollbar::show(ui, area, rect);
+            if moved != Vec2::ZERO {
+                self.view.pan -= moved;
+            }
         }
 
         self.draw_filename(&painter, area);

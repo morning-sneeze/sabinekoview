@@ -22,6 +22,7 @@ menu-method-linear-light = リニア光で計算する（重い）
 menu-view-menu-bar = メニューバー
 menu-view-status-bar = ステータスバー
 menu-view-toolbar = ツールバー
+menu-view-scroll-bars = スクロールバー
 menu-view-toolbar-options = ツールバーのオプション
 menu-toolbar-center = ボタンを中央にそろえる
 menu-toolbar-large = ボタンを大きく

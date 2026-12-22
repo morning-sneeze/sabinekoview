@@ -22,6 +22,7 @@ menu-method-linear-light = Compute in linear light (slower)
 menu-view-menu-bar = Menu bar
 menu-view-status-bar = Status bar
 menu-view-toolbar = Toolbar
+menu-view-scroll-bars = Scroll bars
 menu-view-toolbar-options = Toolbar options
 menu-toolbar-center = Center the buttons
 menu-toolbar-large = Large buttons

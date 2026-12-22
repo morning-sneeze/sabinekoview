@@ -19,6 +19,7 @@ mod integrity;
 mod loader;
 mod resample;
 mod scaler;
+mod scrollbar;
 mod settings;
 mod toolbar;
 mod view;

@@ -85,6 +85,8 @@ pub struct Settings {
     pub hide_cursor_in_fullscreen: bool,
     pub show_menu_bar: bool,
     pub show_toolbar: bool,
+    /// 画像が表示領域より大きい向きに、スクロールバーを出す。
+    pub show_scroll_bars: bool,
     pub show_status_bar: bool,
     /// ツールバーのボタンを中央にそろえる / 大きくする。
     pub toolbar_center: bool,
@@ -161,6 +163,7 @@ impl Default for Settings {
             hide_cursor_in_fullscreen: true,
             show_menu_bar: true,
             show_toolbar: true,
+            show_scroll_bars: true,
             show_status_bar: true,
             toolbar_center: false,
             toolbar_large: false,
