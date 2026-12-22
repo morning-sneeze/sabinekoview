@@ -23,6 +23,7 @@ use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn,
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::settings::{LanguageSetting, Saver, Settings};
+use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
 /// 画像のまわりの背景色。
@@ -35,6 +36,8 @@ const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 const TOAST_SECONDS: f64 = 4.0;
 /// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
 const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
+/// 自動で出し入れするバーを出す、上・下の端からの距離（論理ピクセル）。
+const AUTO_BAR_ZONE: f32 = 24.0;
 /// ウィンドウを画像に合わせるとき、大きい画像でもタスクバーに重ならないよう空けておく高さ（論理ピクセル）。
 /// winit はOSの作業領域を教えてくれないので、決め打ちにする。
 const TASKBAR_ALLOWANCE: f32 = 48.0;
@@ -119,6 +122,11 @@ enum Action {
     LeaveFullscreen,
     ToggleMenuBar,
     ToggleStatusBar,
+    ToggleToolbar,
+    ToggleToolbarCenter,
+    ToggleToolbarLarge,
+    ToggleAutoBars,
+    ToggleToolbarMinWidth,
     ToggleInterpolate,
     ToggleAnimate,
     ToggleInterpolateOut,
@@ -366,6 +374,9 @@ pub struct SabiApp {
     /// アニメーションの表示中のフレームと、次のフレームに進む時刻（egui の時計で秒）。
     anim_frame: usize,
     anim_next: f64,
+    /// 自動で出し入れするツールバーとステータスバーを前のフレームで出した場所（カーソルが
+    /// その上にある間は出したままにする）。
+    auto_bar_rects: [Option<Rect>; 2],
     /// 一時停止中。
     anim_paused: bool,
     /// 一時停止中に「次のフレーム」を頼まれ、まだ読めていない。
@@ -486,6 +497,7 @@ impl SabiApp {
             direction: 1,
             anim_frame: 0,
             anim_next: 0.0,
+            auto_bar_rects: [None, None],
             anim_paused: false,
             anim_step_pending: false,
             anim_seek: None,
@@ -1146,7 +1158,11 @@ impl SabiApp {
             let frame = outer.map(|o| o.size() - inner.size()).unwrap_or(Vec2::ZERO);
             want = want.min(m - frame - vec2(0.0, TASKBAR_ALLOWANCE));
         }
-        let want = want.max(MIN_AUTO_WINDOW);
+        let mut min = MIN_AUTO_WINDOW;
+        if self.settings.toolbar_min_width && self.settings.show_toolbar {
+            min.x = min.x.max(self.toolbar_width(ctx));
+        }
+        let want = want.max(min);
         if (want - inner.size()).length() > 1.0 {
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
             // 大きくしたウィンドウが画面からはみ出すなら、内側へ動かす。
@@ -1371,6 +1387,17 @@ impl SabiApp {
                 self.settings.linear_light_display = !self.settings.linear_light_display
             }
             Action::SetMethod(slot, m) => slot.set(&mut self.settings, m),
+            Action::ToggleToolbar => self.settings.show_toolbar = !self.settings.show_toolbar,
+            Action::ToggleToolbarCenter => {
+                self.settings.toolbar_center = !self.settings.toolbar_center
+            }
+            Action::ToggleToolbarLarge => {
+                self.settings.toolbar_large = !self.settings.toolbar_large
+            }
+            Action::ToggleAutoBars => self.settings.auto_bars = !self.settings.auto_bars,
+            Action::ToggleToolbarMinWidth => {
+                self.settings.toolbar_min_width = !self.settings.toolbar_min_width
+            }
             Action::ToggleAnimPause => {
                 if self.image.as_ref().is_some_and(|i| i.is_animated()) {
                     self.anim_paused = !self.anim_paused;
@@ -1449,6 +1476,7 @@ impl SabiApp {
             (ctrl_shift, Key::C, Action::ToggleCaption),
             (ctrl_shift, Key::M, Action::ToggleMenuBar),
             (ctrl_shift, Key::S, Action::ToggleStatusBar),
+            (ctrl_shift, Key::T, Action::ToggleToolbar),
             // ファイル
             (none, Key::Escape, Action::Exit),
         ];
@@ -1664,6 +1692,40 @@ impl SabiApp {
                 {
                     actions.push(Action::ToggleStatusBar);
                 }
+                if ui
+                    .checkbox(
+                        &mut self.settings.show_toolbar.clone(),
+                        t("menu-view-toolbar"),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleToolbar);
+                }
+                ui.menu_button(t("menu-view-toolbar-options"), |ui| {
+                    let s = &self.settings;
+                    for (value, key, action) in [
+                        (
+                            s.toolbar_center,
+                            "menu-toolbar-center",
+                            Action::ToggleToolbarCenter,
+                        ),
+                        (
+                            s.toolbar_large,
+                            "menu-toolbar-large",
+                            Action::ToggleToolbarLarge,
+                        ),
+                        (s.auto_bars, "menu-toolbar-auto", Action::ToggleAutoBars),
+                        (
+                            s.toolbar_min_width,
+                            "menu-toolbar-min-width",
+                            Action::ToggleToolbarMinWidth,
+                        ),
+                    ] {
+                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
                 ui.menu_button(t("menu-window"), |ui| {
                     for (key, action) in [
                         ("menu-window-restore", Action::WindowRestore),
@@ -1764,6 +1826,136 @@ impl SabiApp {
                 }
             });
         });
+    }
+
+    /// ツールバーの並び。
+    fn toolbar_items(&self) -> Vec<Item<Action>> {
+        use Item::{Button, Separator};
+        let mut items = vec![
+            Button(Icon::First, Action::First),
+            Button(Icon::Prev, Action::Prev),
+            Button(Icon::Next, Action::Next),
+            Button(Icon::Last, Action::Last),
+            Separator,
+            Button(Icon::ZoomIn, Action::ZoomIn),
+            Button(Icon::ZoomOut, Action::ZoomOut),
+            Button(Icon::OriginalSize, Action::OriginalSize),
+            Button(Icon::FitToWindow, Action::FitToWindow),
+            Button(Icon::ZoomLock, Action::ToggleZoomLock),
+            Separator,
+            Button(Icon::Fullscreen, Action::ToggleFullscreen),
+        ];
+        if self.image.as_ref().is_some_and(|i| i.is_animated()) {
+            items.push(Separator);
+            let icon = if self.anim_paused {
+                Icon::Play
+            } else {
+                Icon::Pause
+            };
+            items.push(Button(icon, Action::ToggleAnimPause));
+            items.push(Button(Icon::Next, Action::AnimNextFrame));
+        }
+        items
+    }
+
+    /// ツールバーの幅（ウィンドウを画像に合わせるときに、これより狭くしない）。
+    fn toolbar_width(&self, ctx: &egui::Context) -> f32 {
+        let spacing = ctx.global_style().spacing.item_spacing.x;
+        let margin = ctx.global_style().spacing.window_margin.sum().x;
+        toolbar::width(&self.toolbar_items(), self.settings.toolbar_large, spacing) + margin
+    }
+
+    fn toolbar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let t = |k: &str| self.i18n.tr(k);
+        let large = self.settings.toolbar_large;
+        let items = self.toolbar_items();
+        let has_image = self.image.is_some();
+        ui.horizontal(|ui| {
+            if self.settings.toolbar_center {
+                let w = toolbar::width(&items, large, ui.spacing().item_spacing.x);
+                ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+            }
+            for item in items {
+                match item {
+                    Item::Separator => toolbar::separator(ui, large),
+                    Item::Button(icon, action) => {
+                        let (tip, key, on) = match action {
+                            Action::First => ("menu-list-first", "Ctrl+Home", false),
+                            Action::Prev => ("menu-list-prev", "BackSpace", false),
+                            Action::Next => ("menu-list-next", "Space", false),
+                            Action::Last => ("menu-list-last", "Ctrl+End", false),
+                            Action::ZoomIn => ("menu-view-zoom-in", "+", false),
+                            Action::ZoomOut => ("menu-view-zoom-out", "-", false),
+                            Action::OriginalSize => ("menu-view-original-size", "G", false),
+                            Action::FitToWindow => ("menu-view-fit-to-window", "F", false),
+                            Action::ToggleZoomLock => {
+                                ("menu-view-zoom-lock", "Shift+L", self.settings.zoom_lock)
+                            }
+                            Action::ToggleFullscreen => {
+                                ("menu-view-fullscreen", "Enter", self.fullscreen)
+                            }
+                            Action::ToggleAnimPause => ("menu-anim-pause", "/", self.anim_paused),
+                            Action::AnimNextFrame => ("menu-anim-next-frame", ".", false),
+                            _ => ("", "", false),
+                        };
+                        let enabled = has_image || matches!(action, Action::ToggleFullscreen);
+                        let r = toolbar::button(ui, icon, large, on, enabled)
+                            .on_hover_text(format!("{}  ({key})", t(tip)));
+                        if r.clicked() {
+                            actions.push(action);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// 全画面のときと「自動で出し入れ」のとき：カーソルを上・下の端に寄せたら、
+    /// ツールバーとステータスバーを画像に重ねて出す。Ctrl か Shift を押している間は出さない。
+    fn auto_bars(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let area = self.image_area;
+        let (pointer, held) = ctx.input(|i| {
+            (
+                i.pointer.hover_pos(),
+                i.modifiers.ctrl || i.modifiers.shift || i.modifiers.command,
+            )
+        });
+        let Some(p) = pointer.filter(|_| !held && area.is_positive()) else {
+            self.auto_bar_rects = [None, None];
+            return;
+        };
+        let zone = AUTO_BAR_ZONE;
+        let near_top =
+            p.y <= area.top() + zone || self.auto_bar_rects[0].is_some_and(|r| r.contains(p));
+        let near_bottom =
+            p.y >= area.bottom() - zone || self.auto_bar_rects[1].is_some_and(|r| r.contains(p));
+        let frame = egui::Frame::side_top_panel(&ctx.global_style());
+        self.auto_bar_rects = [None, None];
+        if near_top && self.settings.show_toolbar {
+            let r = egui::Area::new(egui::Id::unique("toolbar_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(area.min)
+                .show(ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(area.width() - frame.total_margin().sum().x);
+                        self.toolbar(ui, actions);
+                    });
+                });
+            self.auto_bar_rects[0] = Some(r.response.rect);
+        }
+        if near_bottom && self.settings.show_status_bar {
+            let h = self.settings.status_bar_height;
+            let r = egui::Area::new(egui::Id::unique("status_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos2(area.left(), area.bottom() - h))
+                .show(ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(area.width() - frame.total_margin().sum().x);
+                        self.status_bar(ui);
+                    });
+                });
+            self.auto_bar_rects[1] = Some(r.response.rect);
+        }
     }
 
     fn status_bar(&self, ui: &mut egui::Ui) {
@@ -2375,15 +2567,27 @@ impl eframe::App for SabiApp {
             self.scaled = Some(scaler::upload(&ctx, &sharp.image, sharp.key));
         }
 
+        // 全画面のときと「自動で出し入れ」のときは、ツールバーとステータスバーを画像に重ねて、
+        // カーソルを端に寄せたときだけ出す。
+        let auto_bars = self.fullscreen || self.settings.auto_bars;
         if show_bars && self.settings.show_menu_bar {
             let bar = egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui, &mut actions));
             self.settings.menu_bar_height = bar.response.rect.height();
         }
-        if show_bars && self.settings.show_status_bar {
+        if !auto_bars && self.settings.show_toolbar {
+            let bar = egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut actions));
+            self.settings.toolbar_height = bar.response.rect.height();
+        }
+        if !auto_bars && self.settings.show_status_bar {
             let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
             self.settings.status_bar_height = bar.response.rect.height();
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
+        if auto_bars {
+            self.auto_bars(&ctx, &mut actions);
+        } else {
+            self.auto_bar_rects = [None, None];
+        }
         if first_draw && self.image.is_some() {
             self.prefetch_neighbors(&ctx);
         }

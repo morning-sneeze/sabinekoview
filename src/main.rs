@@ -20,6 +20,7 @@ mod loader;
 mod resample;
 mod scaler;
 mod settings;
+mod toolbar;
 mod view;
 mod webp_anim;
 mod window_pos;

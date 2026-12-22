@@ -57,16 +57,7 @@ struct Layout {
 fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layout> {
     let ppp = client.ppp;
     let size = vec2(client.width as f32, client.height as f32) / ppp;
-    let top = if settings.show_menu_bar {
-        settings.menu_bar_height
-    } else {
-        0.0
-    };
-    let bottom = if settings.show_status_bar {
-        settings.status_bar_height
-    } else {
-        0.0
-    };
+    let (top, bottom) = settings.bar_heights();
     let area = Rect::from_min_max(pos2(0.0, top), pos2(size.x, size.y - bottom));
     if !area.is_positive() {
         return None;
@@ -438,6 +429,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             menu_bar_height: 20.0,
+            show_toolbar: false,
             status_bar_height: 30.0,
             ..Default::default()
         }
