@@ -37,6 +37,16 @@ const TASKBAR_ALLOWANCE: f32 = 48.0;
 const CURSOR_HIDE_SECONDS: f32 = 1.5;
 /// 全画面の切り替えのあと、ウィンドウの位置を覚えずに待つ時間（秒）。
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
+/// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
+const DIALOG_MARGIN: i8 = 12;
+const DIALOG_SPACING: f32 = 8.0;
+/// ダイアログのボタンの最小の幅（論理ピクセル）。
+const DIALOG_BUTTON_WIDTH: f32 = 72.0;
+
+/// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
+fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
+}
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
@@ -1617,6 +1627,8 @@ impl SabiApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .auto_sized()
+            .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1634,11 +1646,20 @@ impl SabiApp {
                         apply = true;
                     }
                 });
+                ui.add_space(DIALOG_SPACING);
+                // ボタンは同じ幅にそろえる。
                 ui.horizontal(|ui| {
-                    if ui.button(self.i18n.tr("button-ok")).clicked() {
+                    let size = Vec2::new(DIALOG_BUTTON_WIDTH, 0.0);
+                    if ui
+                        .add(egui::Button::new(self.i18n.tr("button-ok")).min_size(size))
+                        .clicked()
+                    {
                         apply = true;
                     }
-                    if ui.button(self.i18n.tr("button-cancel")).clicked() {
+                    if ui
+                        .add(egui::Button::new(self.i18n.tr("button-cancel")).min_size(size))
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });
@@ -1669,6 +1690,8 @@ impl SabiApp {
             .open(&mut self.about_open)
             .collapsible(false)
             .resizable(false)
+            .auto_sized()
+            .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(text);
