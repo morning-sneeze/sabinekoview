@@ -202,69 +202,73 @@ impl SettingsDialog {
     fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
-        ui.strong(t("settings-zoom-step"));
-        ui.radio_value(
-            &mut d.zoom_step_mode,
-            ZoomStepMode::Table,
-            t("settings-zoom-step-table"),
-        );
-        ui.radio_value(
-            &mut d.zoom_step_mode,
-            ZoomStepMode::Fixed,
-            t("settings-zoom-step-fixed"),
-        );
-        ui.add_enabled_ui(d.zoom_step_mode == ZoomStepMode::Fixed, |ui| {
-            ui.indent("zoom-step", |ui| {
-                row(ui, &t("settings-zoom-step-below"), |ui| {
-                    ui.add(percent(&mut d.zoom_step_below, 1..=100));
-                });
-                row(ui, &t("settings-zoom-step-above"), |ui| {
-                    ui.add(percent(&mut d.zoom_step_above, 1..=1000));
+        // 今の選び方で 100% から何回か押したときの倍率を、説明と一緒にヒントで見せる。
+        let (down, up) = zoom_examples(d);
+        let zoom_hint = [
+            t("settings-zoom-step-note"),
+            i18n.tr_args("settings-zoom-step-example-in", &[("steps", &up)]),
+            i18n.tr_args("settings-zoom-step-example-out", &[("steps", &down)]),
+        ]
+        .join("\n");
+        with_hint(ui, &zoom_hint, |ui| {
+            ui.strong(t("settings-zoom-step"));
+            ui.radio_value(
+                &mut d.zoom_step_mode,
+                ZoomStepMode::Table,
+                t("settings-zoom-step-table"),
+            );
+            ui.radio_value(
+                &mut d.zoom_step_mode,
+                ZoomStepMode::Fixed,
+                t("settings-zoom-step-fixed"),
+            );
+            ui.add_enabled_ui(d.zoom_step_mode == ZoomStepMode::Fixed, |ui| {
+                ui.indent("zoom-step", |ui| {
+                    row(ui, &t("settings-zoom-step-below"), |ui| {
+                        ui.add(percent(&mut d.zoom_step_below, 1..=100));
+                    });
+                    row(ui, &t("settings-zoom-step-above"), |ui| {
+                        ui.add(percent(&mut d.zoom_step_above, 1..=1000));
+                    });
                 });
             });
         });
-        // 今の選び方で 100% から何回か押したときの倍率を見せる。
-        let (down, up) = zoom_examples(d);
-        ui.indent("zoom-example", |ui| {
-            ui.small(i18n.tr_args("settings-zoom-step-example-in", &[("steps", &up)]));
-            ui.small(i18n.tr_args("settings-zoom-step-example-out", &[("steps", &down)]));
-        });
-        ui.small(t("settings-zoom-step-note"));
         ui.add_space(8.0);
         ui.strong(t("settings-enlarge"));
+        let inactive = d.display_mode != DisplayMode::FitWindow;
+        let mut fit_hint = t("settings-fit-max-enlarge-note");
+        if inactive {
+            fit_hint = format!("{fit_hint}\n{}", t("settings-fit-max-enlarge-inactive"));
+        }
         let mut limit = d.fit_max_enlarge_percent > 0;
-        ui.horizontal(|ui| {
-            if ui
-                .checkbox(&mut limit, t("settings-fit-max-enlarge"))
-                .changed()
-            {
-                d.fit_max_enlarge_percent = if limit { 200 } else { 0 };
-            }
-            limited_percent(ui, limit, &mut d.fit_max_enlarge_percent, 100..=3200);
-            ui.label(t("settings-fit-max-enlarge-after"));
-        });
-        ui.indent("fit-max-note", |ui| {
-            ui.small(t("settings-fit-max-enlarge-note"));
-            if d.display_mode != DisplayMode::FitWindow {
-                ui.small(
-                    egui::RichText::new(t("settings-fit-max-enlarge-inactive"))
-                        .color(crate::app::WARN_COLOR),
-                );
-            }
+        with_hint(ui, &fit_hint, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(&mut limit, t("settings-fit-max-enlarge"))
+                    .changed()
+                {
+                    d.fit_max_enlarge_percent = if limit { 200 } else { 0 };
+                }
+                limited_percent(ui, limit, &mut d.fit_max_enlarge_percent, 100..=3200);
+                ui.label(t("settings-fit-max-enlarge-after"));
+                if inactive {
+                    // 今の表示オプションでは効かないことを、印で知らせる（くわしくはヒント）。
+                    ui.label(egui::RichText::new("※").color(crate::app::WARN_COLOR));
+                }
+            });
         });
         let mut simple = d.simple_enlarge_from_percent > 0;
-        ui.horizontal(|ui| {
-            if ui
-                .checkbox(&mut simple, t("settings-simple-enlarge-from"))
-                .changed()
-            {
-                d.simple_enlarge_from_percent = if simple { 400 } else { 0 };
-            }
-            limited_percent(ui, simple, &mut d.simple_enlarge_from_percent, 100..=3200);
-            ui.label(t("settings-simple-enlarge-from-after"));
-        });
-        ui.indent("simple-note", |ui| {
-            ui.small(t("settings-simple-enlarge-note"));
+        with_hint(ui, &t("settings-simple-enlarge-note"), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(&mut simple, t("settings-simple-enlarge-from"))
+                    .changed()
+                {
+                    d.simple_enlarge_from_percent = if simple { 400 } else { 0 };
+                }
+                limited_percent(ui, simple, &mut d.simple_enlarge_from_percent, 100..=3200);
+                ui.label(t("settings-simple-enlarge-from-after"));
+            });
         });
     }
 
@@ -353,50 +357,51 @@ impl SettingsDialog {
     fn window_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, current: &Settings) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
-        ui.strong(t("settings-start-position"));
-        let mut pos = if d.start_custom {
-            StartPosition::Custom
-        } else if d.center_window {
-            StartPosition::Center
-        } else {
-            StartPosition::Last
-        };
-        let before = pos;
-        ui.radio_value(&mut pos, StartPosition::Last, t("settings-start-last"));
-        ui.radio_value(&mut pos, StartPosition::Center, t("settings-start-center"));
-        ui.radio_value(&mut pos, StartPosition::Custom, t("settings-start-custom"));
-        if pos != before {
-            d.start_custom = pos == StartPosition::Custom;
-            d.center_window = pos == StartPosition::Center;
-        }
-        ui.add_enabled_ui(d.start_custom, |ui| {
-            row(ui, &t("settings-start-xy"), |ui| {
-                ui.add(egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "));
-                ui.add(egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "));
-            });
-            row(ui, &t("settings-start-size"), |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut d.start_width)
-                        .range(200.0..=16384.0)
-                        .speed(1.0)
-                        .prefix("W "),
-                );
-                ui.add(
-                    egui::DragValue::new(&mut d.start_height)
-                        .range(150.0..=16384.0)
-                        .speed(1.0)
-                        .prefix("H "),
-                );
-            });
-            if ui.button(t("settings-start-use-current")).clicked() {
-                d.start_x = current.window_x.unwrap_or(d.start_x).round();
-                d.start_y = current.window_y.unwrap_or(d.start_y).round();
-                d.start_width = current.window_width.round();
-                d.start_height = current.window_height.round();
+        let note = t("settings-start-note");
+        with_hint(ui, &note, |ui| {
+            ui.strong(t("settings-start-position"));
+            let mut pos = if d.start_custom {
+                StartPosition::Custom
+            } else if d.center_window {
+                StartPosition::Center
+            } else {
+                StartPosition::Last
+            };
+            let before = pos;
+            ui.radio_value(&mut pos, StartPosition::Last, t("settings-start-last"));
+            ui.radio_value(&mut pos, StartPosition::Center, t("settings-start-center"));
+            ui.radio_value(&mut pos, StartPosition::Custom, t("settings-start-custom"));
+            if pos != before {
+                d.start_custom = pos == StartPosition::Custom;
+                d.center_window = pos == StartPosition::Center;
             }
+            ui.add_enabled_ui(d.start_custom, |ui| {
+                row(ui, &t("settings-start-xy"), |ui| {
+                    ui.add(egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "));
+                    ui.add(egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "));
+                });
+                row(ui, &t("settings-start-size"), |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut d.start_width)
+                            .range(200.0..=16384.0)
+                            .speed(1.0)
+                            .prefix("W "),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut d.start_height)
+                            .range(150.0..=16384.0)
+                            .speed(1.0)
+                            .prefix("H "),
+                    );
+                });
+                if ui.button(t("settings-start-use-current")).clicked() {
+                    d.start_x = current.window_x.unwrap_or(d.start_x).round();
+                    d.start_y = current.window_y.unwrap_or(d.start_y).round();
+                    d.start_width = current.window_width.round();
+                    d.start_height = current.window_height.round();
+                }
+            });
         });
-        ui.add_space(4.0);
-        ui.small(t("settings-start-note"));
     }
 
     fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
@@ -421,10 +426,11 @@ impl SettingsDialog {
                     }
                 });
         });
-        row(ui, &t("settings-font-file"), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.font_file).desired_width(240.0));
+        with_hint(ui, &t("settings-font-file-note"), |ui| {
+            row(ui, &t("settings-font-file"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.font_file).desired_width(240.0));
+            });
         });
-        ui.small(t("settings-font-file-note"));
     }
 }
 
@@ -457,6 +463,17 @@ fn corner_key(c: Corner) -> &'static str {
         Corner::BottomLeft => "settings-corner-bottom-left",
         Corner::BottomRight => "settings-corner-bottom-right",
     }
+}
+
+/// まとまりの上にポインタを合わせたときに、説明をヒントとして浮かべる（画面には並べない）。
+/// 使えなくなっている項目の上でも出す。
+fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let inner = ui.scope(add);
+    let id = inner.response.id.with("hint");
+    ui.interact(inner.response.rect, id, egui::Sense::hover())
+        .on_hover_text(hint)
+        .on_disabled_hover_text(hint);
+    inner.inner
 }
 
 /// 見出しをそろえた1行。
