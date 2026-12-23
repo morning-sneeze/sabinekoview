@@ -16,6 +16,57 @@ use crate::keymap::{self, Keymap};
 use crate::mouse::{self, BUTTONS, Drag, Trigger};
 use crate::settings::InputSettings;
 
+/// ダイアログの「？」で開く、ヘルプの中の箇所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Assoc,
+    Jump,
+    Slide,
+    Bookmarks,
+    Transfer,
+    Apps,
+    Print,
+    SettingsView,
+    SettingsBackground,
+    SettingsFileName,
+    SettingsWindow,
+    SettingsMove,
+    SettingsList,
+    SettingsFiles,
+    SettingsManga,
+    SettingsFont,
+    Keys,
+    Mouse,
+    MouseOptions,
+}
+
+impl Topic {
+    /// help/*.md の見出しに付けた目印。
+    fn anchor(self) -> &'static str {
+        match self {
+            Topic::Assoc => "assoc",
+            Topic::Jump => "jump",
+            Topic::Slide => "slide",
+            Topic::Bookmarks => "bookmarks",
+            Topic::Transfer => "transfer",
+            Topic::Apps => "apps",
+            Topic::Print => "print",
+            Topic::SettingsView => "settings-view",
+            Topic::SettingsBackground => "settings-background",
+            Topic::SettingsFileName => "settings-filename",
+            Topic::SettingsWindow => "settings-window",
+            Topic::SettingsMove => "settings-move",
+            Topic::SettingsList => "settings-list",
+            Topic::SettingsFiles => "settings-files",
+            Topic::SettingsManga => "settings-manga",
+            Topic::SettingsFont => "settings-font",
+            Topic::Keys => "keys",
+            Topic::Mouse => "mouse",
+            Topic::MouseOptions => "mouse-options",
+        }
+    }
+}
+
 fn page(language: Language) -> &'static str {
     match language {
         Language::Ja => include_str!("../docs/ja.html"),
@@ -23,14 +74,34 @@ fn page(language: Language) -> &'static str {
     }
 }
 
+/// `topic` の箇所を出すヘルプ。
+///
+/// ファイルの場所に `#` を付けて開くと、Windows ではブラウザーに渡る前に落ちることがあるので、
+/// 移る先をページそのものに書いておく。
+fn page_at(language: Language, topic: Option<Topic>) -> String {
+    let page = page(language);
+    let Some(topic) = topic else {
+        return page.to_owned();
+    };
+    let script = format!(
+        "<script>if (!location.hash) location.replace(\"#{}\");</script>\n</body>",
+        topic.anchor()
+    );
+    page.replacen("</body>", &script, 1)
+}
+
 /// ヘルプの HTML を書き出して、その場所を返す。`dir` に書けなければ、一時フォルダーに書く。
-pub fn write_page(language: Language, dir: Option<&Path>) -> Result<PathBuf, String> {
+pub fn write_page(
+    language: Language,
+    dir: Option<&Path>,
+    topic: Option<Topic>,
+) -> Result<PathBuf, String> {
     let code = match language {
         Language::Ja => "ja",
         Language::En => "en",
     };
     let name = format!("{APP_ID}-help-{code}.html");
-    let write = |path: PathBuf| std::fs::write(&path, page(language)).map(|()| path);
+    let write = |path: PathBuf| std::fs::write(&path, page_at(language, topic)).map(|()| path);
     if let Some(path) = dir.and_then(|d| write(d.join(&name)).ok()) {
         return Ok(path);
     }
@@ -225,12 +296,28 @@ mod tests {
         let (name, how) = (i18n.tr("help-table-command"), i18n.tr("help-table-how"));
         let mut out = String::new();
         for (heading, rows) in sections {
-            out += &format!("### {heading}\n\n| {name} | {how} |\n| --- | --- |\n");
+            out += &format!(
+                "### {heading}\n\n<div class=\"keys\">\n\n| {name} | {how} |\n| --- | --- |\n"
+            );
             for (name, how) in rows {
                 let how = how.replace('\\', r"\\").replace('|', r"\|");
                 out += &format!("| {name} | {how} |\n");
             }
-            out.push('\n');
+            out += "\n</div>\n\n";
+        }
+        out
+    }
+
+    /// `{=キー}` を、画面に出る名前に替える（画面の名前を変えたときに、ヘルプと食い違わないように）。
+    fn labels(text: &str, i18n: &I18n) -> String {
+        let mut parts = text.split("{=");
+        let mut out = parts.next().unwrap().to_owned();
+        for part in parts {
+            let (key, rest) = part.split_once('}').unwrap();
+            let name = i18n.tr_args(key, &[("app", APP_NAME)]);
+            assert_ne!(name, key, "no such message");
+            out += name.trim_end_matches(['…', '：', ':']);
+            out += rest;
         }
         out
     }
@@ -241,36 +328,40 @@ mod tests {
 
         let i18n = I18n::new(language);
         let settings = InputSettings::default();
-        let text = text
-            .replace("\r\n", "\n")
+        let text = labels(&text.replace("\r\n", "\n"), &i18n)
             .replace("{app}", APP_NAME)
             .replace("{id}", APP_ID)
             .replace("{keys}", &table(&key_sections(&settings, &i18n), &i18n))
             .replace("{mouse}", &table(&mouse_sections(&settings, &i18n), &i18n));
 
-        // 大きい見出しに番号を付けて、目次から移れるようにする。
-        let mut events = Vec::new();
-        let mut contents: Vec<String> = Vec::new();
+        // 目印（`{#…}`）のある見出しを、目次に並べる。
+        let mut contents = String::new();
         let mut inside = false;
-        for mut event in Parser::new_ext(&text, Options::ENABLE_TABLES) {
-            match &mut event {
-                Event::Start(Tag::Heading { level, id, .. }) if *level == HeadingLevel::H2 => {
-                    contents.push(String::new());
-                    *id = Some(format!("s{}", contents.len()).into());
+        let options = Options::ENABLE_TABLES | Options::ENABLE_HEADING_ATTRIBUTES;
+        let events: Vec<_> = Parser::new_ext(&text, options).collect();
+        for event in &events {
+            match event {
+                Event::Start(Tag::Heading {
+                    level,
+                    id: Some(id),
+                    ..
+                }) => {
+                    let class = match level {
+                        HeadingLevel::H2 => "",
+                        _ => " class=\"sub\"",
+                    };
+                    contents += &format!("<li{class}><a href=\"#{id}\">");
                     inside = true;
                 }
-                Event::End(TagEnd::Heading(HeadingLevel::H2)) => inside = false,
-                Event::Text(t) if inside => *contents.last_mut().unwrap() += t,
+                Event::End(TagEnd::Heading(_)) if std::mem::take(&mut inside) => {
+                    contents += "</a></li>\n";
+                }
+                Event::Text(t) if inside => contents += t,
                 _ => {}
             }
-            events.push(event);
         }
         let mut body = String::new();
         html::push_html(&mut body, events.into_iter());
-        let contents: String = (1..)
-            .zip(&contents)
-            .map(|(i, title)| format!("<li><a href=\"#s{i}\">{title}</a></li>\n"))
-            .collect();
         let (other, other_name) = match language {
             Language::Ja => ("en", Language::En.native_name()),
             Language::En => ("ja", Language::Ja.native_name()),
@@ -314,6 +405,51 @@ mod tests {
         }
     }
 
+    const TOPICS: [Topic; 19] = [
+        Topic::Assoc,
+        Topic::Jump,
+        Topic::Slide,
+        Topic::Bookmarks,
+        Topic::Transfer,
+        Topic::Apps,
+        Topic::Print,
+        Topic::SettingsView,
+        Topic::SettingsBackground,
+        Topic::SettingsFileName,
+        Topic::SettingsWindow,
+        Topic::SettingsMove,
+        Topic::SettingsList,
+        Topic::SettingsFiles,
+        Topic::SettingsManga,
+        Topic::SettingsFont,
+        Topic::Keys,
+        Topic::Mouse,
+        Topic::MouseOptions,
+    ];
+
+    #[test]
+    fn every_help_button_leads_to_a_heading() {
+        let anchors = |language| {
+            let page = page(language).split(" id=\"").skip(1);
+            let ids = page.map(|s| s.split('"').next().unwrap().to_owned());
+            ids.collect::<Vec<_>>()
+        };
+        let ja = anchors(Language::Ja);
+        assert_eq!(ja, anchors(Language::En));
+        for topic in TOPICS {
+            let id = topic.anchor();
+            let count = ja.iter().filter(|a| *a == id).count();
+            assert_eq!(count, 1, "{id}");
+            for language in Language::ALL {
+                assert!(
+                    page(language).contains(&format!("<a href=\"#{id}\">")),
+                    "{id}"
+                );
+                assert!(page_at(language, Some(topic)).contains(&format!("\"#{id}\");</script>")));
+            }
+        }
+    }
+
     #[test]
     fn taken_keys_are_not_listed() {
         let i18n = I18n::new(Language::En);
@@ -333,10 +469,10 @@ mod tests {
     #[test]
     fn page_is_written_even_without_a_writable_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_page(Language::En, Some(dir.path())).unwrap();
+        let path = write_page(Language::En, Some(dir.path()), None).unwrap();
         assert!(path.starts_with(dir.path()) && path.is_file());
         let missing = dir.path().join("none");
-        let path = write_page(Language::Ja, Some(&missing)).unwrap();
+        let path = write_page(Language::Ja, Some(&missing), Some(Topic::Print)).unwrap();
         assert!(path.is_file());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

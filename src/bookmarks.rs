@@ -12,9 +12,10 @@ use std::time::SystemTime;
 use egui::{Align, Key, Modifiers, Sense, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{WARN_COLOR, dialog_frame};
+use crate::app::WARN_COLOR;
+use crate::help::Topic;
 use crate::i18n::I18n;
-use crate::{archive, history, settings, source};
+use crate::{archive, dialog, history, settings, source};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -206,15 +207,13 @@ impl BookmarksDialog {
         if self.rename.is_none() {
             self.keys(ctx, items, &mut outcome);
         }
-        let mut open = true;
-        egui::Window::new(i18n.tr("bookmarks-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+
+        let open = dialog::show(
+            ctx,
+            i18n,
+            i18n.tr("bookmarks-title"),
+            Some(Topic::Bookmarks),
+            |ui| {
                 ui.set_width(LIST_SIZE.x);
                 ui.allocate_ui(LIST_SIZE, |ui| {
                     ui.set_min_size(LIST_SIZE);
@@ -222,7 +221,8 @@ impl BookmarksDialog {
                 });
                 ui.separator();
                 self.bottom(ui, i18n, items, &mut outcome);
-            });
+            },
+        );
         if !open {
             outcome = Outcome::Close;
         }

@@ -13,6 +13,7 @@ mod bookmarks;
 mod color;
 mod command;
 mod decode;
+mod dialog;
 mod drop_zone;
 mod exif_info;
 mod file_dialogs;

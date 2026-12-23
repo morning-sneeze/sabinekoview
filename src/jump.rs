@@ -5,7 +5,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use egui::{Key, TextureHandle, Vec2, vec2};
 
+use crate::dialog;
 use crate::file_list::FileList;
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::thumbs;
 use crate::view::RotateOption;
@@ -102,70 +104,63 @@ impl JumpDialog {
             });
         }
         let t = |k: &str| i18n.tr(k);
-        let mut open = true;
+
         let mut go = false;
         let mut cancel = false;
-        egui::Window::new(t("jump-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(crate::app::dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(PREVIEW, egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 4.0, crate::app::BACKGROUND);
-                    if *show_preview && let Some(p) = &self.preview {
-                        if let Some(tex) = &p.texture {
-                            // 次の見本ができるまでは、前の見本を出しておく（ちらつかせない）。
-                            let size = tex.resolution_vec2() / ctx.pixels_per_point();
-                            egui::Image::new((tex.id(), size))
-                                .paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
-                        } else if p.path == path {
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                t("jump-no-preview"),
-                                egui::FontId::proportional(13.0),
-                                egui::Color32::from_gray(160),
-                            );
-                        }
+        let open = dialog::show(ctx, i18n, t("jump-title"), Some(Topic::Jump), |ui| {
+            ui.horizontal_top(|ui| {
+                let (rect, _) = ui.allocate_exact_size(PREVIEW, egui::Sense::hover());
+                ui.painter().rect_filled(rect, 4.0, crate::app::BACKGROUND);
+                if *show_preview && let Some(p) = &self.preview {
+                    if let Some(tex) = &p.texture {
+                        // 次の見本ができるまでは、前の見本を出しておく（ちらつかせない）。
+                        let size = tex.resolution_vec2() / ctx.pixels_per_point();
+                        egui::Image::new((tex.id(), size))
+                            .paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+                    } else if p.path == path {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            t("jump-no-preview"),
+                            egui::FontId::proportional(13.0),
+                            egui::Color32::from_gray(160),
+                        );
                     }
-                    ui.vertical(|ui| {
-                        ui.set_width(SIDE_WIDTH);
-                        let name = list.label(path);
-                        ui.add(egui::Label::new(name.as_str()).truncate())
-                            .on_hover_text(name.as_str());
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(t("jump-number"));
-                            let r = ui.add(
-                                egui::DragValue::new(&mut self.number)
-                                    .range(1..=total)
-                                    .speed(0.1),
-                            );
-                            if std::mem::take(&mut self.opened) {
-                                crate::app::focus_number(ctx, &r);
-                            }
-                            ui.label(format!("/ {total}"));
-                        });
-                        ui.spacing_mut().slider_width = SIDE_WIDTH - 8.0;
-                        let last = total.max(2);
-                        let range = if reversed { last..=1 } else { 1..=last };
-                        ui.add(egui::Slider::new(&mut self.number, range).show_value(false));
-                        ui.checkbox(show_preview, t("jump-preview"));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            let size = vec2(72.0, 0.0);
-                            let ok = egui::Button::new(t("button-ok")).min_size(size);
-                            go = ui.add(ok).clicked();
-                            let no = egui::Button::new(t("button-cancel")).min_size(size);
-                            cancel = ui.add(no).clicked();
-                        });
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(SIDE_WIDTH);
+                    let name = list.label(path);
+                    ui.add(egui::Label::new(name.as_str()).truncate())
+                        .on_hover_text(name.as_str());
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(t("jump-number"));
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.number)
+                                .range(1..=total)
+                                .speed(0.1),
+                        );
+                        if std::mem::take(&mut self.opened) {
+                            crate::app::focus_number(ctx, &r);
+                        }
+                        ui.label(format!("/ {total}"));
+                    });
+                    ui.spacing_mut().slider_width = SIDE_WIDTH - 8.0;
+                    let last = total.max(2);
+                    let range = if reversed { last..=1 } else { 1..=last };
+                    ui.add(egui::Slider::new(&mut self.number, range).show_value(false));
+                    ui.checkbox(show_preview, t("jump-preview"));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let size = vec2(72.0, 0.0);
+                        let ok = egui::Button::new(t("button-ok")).min_size(size);
+                        go = ui.add(ok).clicked();
+                        let no = egui::Button::new(t("button-cancel")).min_size(size);
+                        cancel = ui.add(no).clicked();
                     });
                 });
             });
+        });
         go |= ctx.input(|i| i.key_pressed(Key::Enter));
         if go {
             Outcome::Go(self.number.clamp(1, total) - 1)

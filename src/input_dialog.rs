@@ -3,6 +3,8 @@
 use egui::{PointerButton, Vec2, vec2};
 
 use crate::command::{self, COMMANDS, Command, Group};
+use crate::dialog;
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
@@ -24,6 +26,14 @@ impl InputTab {
             InputTab::Keys => "input-tab-keys",
             InputTab::Mouse => "input-tab-mouse",
             InputTab::MouseOptions => "input-tab-mouse-options",
+        }
+    }
+
+    fn topic(self) -> Topic {
+        match self {
+            InputTab::Keys => Topic::Keys,
+            InputTab::Mouse => Topic::Mouse,
+            InputTab::MouseOptions => Topic::MouseOptions,
         }
     }
 }
@@ -74,16 +84,13 @@ impl InputDialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
-        let mut open = true;
         let mut outcome = Outcome::default();
-        egui::Window::new(i18n.tr("input-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(crate::app::dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let open = dialog::show(
+            ctx,
+            i18n,
+            i18n.tr("input-title"),
+            Some(self.tab.topic()),
+            |ui| {
                 let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
                 let mut tab = self.tab;
                 let changed = tabbed(
@@ -103,7 +110,8 @@ impl InputDialog {
                 }
                 ui.separator();
                 outcome = buttons(ui, i18n);
-            });
+            },
+        );
         outcome.close |= !open;
         (outcome, &self.draft)
     }

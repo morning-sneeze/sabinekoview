@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
-use egui::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::dialog;
+use crate::help::Topic;
 use crate::i18n::I18n;
 
 /// 自動スライドの設定。
@@ -98,43 +99,36 @@ pub enum Outcome {
 /// 始める前のダイアログ。
 pub fn show_dialog(ctx: &egui::Context, i18n: &I18n, draft: &mut SlideSettings) -> Outcome {
     let t = |k: &str| i18n.tr(k);
-    let mut open = true;
+
     let mut start = false;
     let mut cancel = false;
-    egui::Window::new(t("slide-title"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .auto_sized()
-        .frame(crate::app::dialog_frame(ctx))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.checkbox(&mut draft.fullscreen, t("slide-fullscreen"));
-            ui.checkbox(&mut draft.random, t("slide-random"));
-            ui.checkbox(&mut draft.repeat, t("slide-repeat"));
-            ui.checkbox(&mut draft.next_folder, t("slide-next-folder"));
-            ui.add_enabled_ui(draft.next_folder, |ui| {
-                ui.indent("slide-folder", |ui| {
-                    ui.checkbox(&mut draft.only_below, t("slide-only-below"));
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.label(t("slide-seconds"));
-                ui.add(
-                    egui::DragValue::new(&mut draft.seconds)
-                        .range(0.1..=86400.0)
-                        .speed(0.1)
-                        .max_decimals(1)
-                        .suffix(t("slide-seconds-unit")),
-                );
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let button = |key: &str| egui::Button::new(t(key)).min_size(egui::vec2(72.0, 0.0));
-                start = ui.add(button("slide-start")).clicked();
-                cancel = ui.add(button("button-cancel")).clicked();
+    let open = dialog::show(ctx, i18n, t("slide-title"), Some(Topic::Slide), |ui| {
+        ui.checkbox(&mut draft.fullscreen, t("slide-fullscreen"));
+        ui.checkbox(&mut draft.random, t("slide-random"));
+        ui.checkbox(&mut draft.repeat, t("slide-repeat"));
+        ui.checkbox(&mut draft.next_folder, t("slide-next-folder"));
+        ui.add_enabled_ui(draft.next_folder, |ui| {
+            ui.indent("slide-folder", |ui| {
+                ui.checkbox(&mut draft.only_below, t("slide-only-below"));
             });
         });
+        ui.horizontal(|ui| {
+            ui.label(t("slide-seconds"));
+            ui.add(
+                egui::DragValue::new(&mut draft.seconds)
+                    .range(0.1..=86400.0)
+                    .speed(0.1)
+                    .max_decimals(1)
+                    .suffix(t("slide-seconds-unit")),
+            );
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let button = |key: &str| egui::Button::new(t(key)).min_size(egui::vec2(72.0, 0.0));
+            start = ui.add(button("slide-start")).clicked();
+            cancel = ui.add(button("button-cancel")).clicked();
+        });
+    });
     start |= ctx.input(|i| i.key_pressed(egui::Key::Enter));
     if start {
         Outcome::Start

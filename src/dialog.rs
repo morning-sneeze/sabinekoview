@@ -1,0 +1,76 @@
+//! 中央に出す、大きさの変わらないダイアログ。説明の要るものには、題名の右に「？」を付ける。
+
+use egui::{Align2, Atom, Context, FontId, IdSalt, Sense, TextStyle, Ui, UiBuilder, Vec2};
+use egui::{Rect, Role, WidgetInfo, vec2};
+
+use crate::help::Topic;
+use crate::i18n::I18n;
+
+/// ダイアログを出す。× で閉じたら false。`help` があれば「？」を付け、押されたら `take_help` で渡す。
+pub fn show(
+    ctx: &Context,
+    i18n: &I18n,
+    title: String,
+    help: Option<Topic>,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    let style = ctx.global_style();
+    let frame = crate::app::dialog_frame(ctx);
+    // egui が × のために空ける大きさ。
+    let heading = ctx.fonts_mut(|f| f.row_height(&TextStyle::Heading.resolve(&style)));
+    let button = heading.max(style.spacing.icon_width);
+    let mut atoms = egui::Atoms::new(title);
+    if help.is_some() {
+        // 題名が「？」に重ならないよう、その分の場所を空ける。
+        let space = Vec2::splat(button);
+        atoms.push_right(Atom::custom(IdSalt::new("help-button"), space));
+    }
+    let mut open = true;
+    let shown = egui::Window::new(atoms)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .auto_sized()
+        .frame(frame)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, add);
+    if let (Some(topic), Some(shown)) = (help, shown) {
+        let window = shown.response;
+        let edge = frame.stroke.width + f32::from(frame.inner_margin.right);
+        let gap = button + style.spacing.item_spacing.x;
+        let corner = window.rect.right_top();
+        let center = corner + vec2(-edge - button / 2.0 - gap, edge + button / 2.0);
+        let rect = Rect::from_center_size(center, Vec2::splat(button));
+        let id = window.id.with("help-button");
+        let builder = UiBuilder::new().layer_id(window.layer_id).max_rect(rect);
+        help_button(&Ui::new(ctx.clone(), id, builder), i18n, rect, topic);
+    }
+    open
+}
+
+fn help_button(ui: &Ui, i18n: &I18n, rect: Rect, topic: Topic) {
+    let response = ui.interact(rect, ui.scope_id().with("button"), Sense::click());
+    let label = i18n.tr("menu-help");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    let visuals = ui.style().interact(&response);
+    let color = visuals.fg_stroke.color;
+    let radius = ui.spacing().icon_width / 2.0;
+    ui.painter()
+        .circle_stroke(rect.center(), radius, (1.0, color));
+    let font = FontId::proportional(radius * 1.7);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, "?", font, color);
+    if response.on_hover_text(label).clicked() {
+        ui.data_mut(|d| d.insert_temp(request_id(), Some(topic)));
+    }
+}
+
+fn request_id() -> egui::Id {
+    egui::Id::unique("help-request")
+}
+
+/// 「？」が押されていれば、開くヘルプの箇所。
+pub fn take_help(ctx: &Context) -> Option<Topic> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Topic>>(request_id()))
+        .flatten()
+}

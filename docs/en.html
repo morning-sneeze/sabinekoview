@@ -13,7 +13,6 @@
   :root { --back: #1b1917; --text: #e8e3dc; --soft: #a89e93; --line: #3a3530; --link: #f0a064; --code: #2a2623; }
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
 body {
   margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 70rem;
   display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 0 3rem;
@@ -24,12 +23,14 @@ header { grid-column: 1 / -1; display: flex; align-items: baseline; justify-cont
 h1 { font-size: 1.7rem; margin: 0 0 1.5rem; }
 h2 { font-size: 1.35rem; margin: 3rem 0 .75rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
 h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+h2:target, h3:target { background: var(--code); box-shadow: -.5rem 0 0 var(--code), -.75rem 0 0 var(--link); }
 main { max-width: 44rem; }
 nav { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: .92rem; }
 nav h2 { font-size: .85rem; margin: 0 0 .5rem; border: 0; color: var(--soft); }
 nav ol { list-style: none; margin: 0; padding: 0; }
 nav a { display: block; padding: .15rem 0; text-decoration: none; }
 a { color: var(--link); }
+nav .sub { padding-left: 1rem; font-size: .95em; }
 nav a:hover { text-decoration: underline; }
 p, ul { margin: .75rem 0; }
 ul { padding-left: 1.4rem; }
@@ -37,7 +38,8 @@ li { margin: .3rem 0; }
 table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .95rem; line-height: 1.6; }
 th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
 th { color: var(--soft); font-weight: 600; font-size: .85rem; }
-th:first-child, td:first-child { width: 55%; }
+th:first-child, td:first-child { width: 38%; }
+.keys th:first-child, .keys td:first-child { width: 55%; }
 code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
 @media (max-width: 50rem) {
   body { display: block; }
@@ -57,23 +59,43 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <nav aria-label="Contents">
 <h2>Contents</h2>
 <ol>
-<li><a href="#s1">Opening images</a></li>
-<li><a href="#s2">Moving to other images</a></li>
-<li><a href="#s3">Changing how images are shown</a></li>
-<li><a href="#s4">Working with files</a></li>
-<li><a href="#s5">Setting the wallpaper</a></li>
-<li><a href="#s6">Printing</a></li>
-<li><a href="#s7">Default keys</a></li>
-<li><a href="#s8">Default mouse actions</a></li>
-<li><a href="#s9">Launch options</a></li>
-<li><a href="#s10">Where the settings are saved</a></li>
-<li><a href="#s11">If something goes wrong</a></li>
+<li><a href="#open">Opening images</a></li>
+<li class="sub"><a href="#assoc">File associations</a></li>
+<li><a href="#move">Moving to other images</a></li>
+<li class="sub"><a href="#jump">Jump</a></li>
+<li class="sub"><a href="#slide">Slideshow</a></li>
+<li><a href="#view">Changing how images are shown</a></li>
+<li><a href="#files">Working with files</a></li>
+<li class="sub"><a href="#transfer">Moving and copying</a></li>
+<li class="sub"><a href="#apps">App settings</a></li>
+<li class="sub"><a href="#bookmarks">Bookmarks</a></li>
+<li><a href="#wallpaper">Setting the wallpaper</a></li>
+<li><a href="#print">Printing</a></li>
+<li><a href="#settings">Settings</a></li>
+<li class="sub"><a href="#settings-view">View</a></li>
+<li class="sub"><a href="#settings-background">Background</a></li>
+<li class="sub"><a href="#settings-filename">File name</a></li>
+<li class="sub"><a href="#settings-window">Window</a></li>
+<li class="sub"><a href="#settings-move">Moving</a></li>
+<li class="sub"><a href="#settings-list">File list</a></li>
+<li class="sub"><a href="#settings-files">File operations</a></li>
+<li class="sub"><a href="#settings-manga">Manga mode</a></li>
+<li class="sub"><a href="#settings-font">Font</a></li>
+<li><a href="#input">Key and mouse settings</a></li>
+<li class="sub"><a href="#keys">Keys</a></li>
+<li class="sub"><a href="#mouse">Mouse actions</a></li>
+<li class="sub"><a href="#mouse-options">Mouse options</a></li>
+<li><a href="#default-keys">Default keys</a></li>
+<li><a href="#default-mouse">Default mouse actions</a></li>
+<li><a href="#launch">Launch options</a></li>
+<li><a href="#saved">Where the settings are saved</a></li>
+<li><a href="#trouble">If something goes wrong</a></li>
 </ol>
 </nav>
 <main>
 <p>SabiNekoView is an image viewer for going through the images in folders and archives with the keyboard and mouse. It runs on Windows and Linux.</p>
 <p>The keys and mouse actions on this page are the ones assigned at first. To see your own assignments after changing them, choose "Other &gt; List of keys and mouse actions".</p>
-<h2 id="s1">Opening images</h2>
+<h2 id="open">Opening images</h2>
 <p>You can open images in any of these ways.</p>
 <ul>
 <li>Drop an image file, a folder or an archive on the window.</li>
@@ -88,7 +110,15 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Archives</td><td>zip (cbz), 7z (cb7), tar (cbt), tar.gz, tar.bz2, tar.xz</td></tr>
 </tbody></table>
 <p>An archive is shown like a folder, without unpacking it. Archives with a password, RAR, and archives inside archives are not supported.</p>
-<h2 id="s2">Moving to other images</h2>
+<h3 id="assoc">File associations</h3>
+<p>"Other &gt; File associations" decides which formats can be opened with SabiNekoView.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Images / Archives</td><td>Checking a format registers it with the OS at once, so that you can choose this app from the right-click menu. Clearing the check removes it at once.</td></tr>
+<tr><td>Switch to this one</td><td>Shown only after the program was moved. Registers the current location.</td></tr>
+<tr><td>Open Windows Settings (Windows)</td><td>Windows decides in its settings which app a double click opens. This opens that screen.</td></tr>
+<tr><td>Make default (Linux)</td><td>Makes a double click open the checked formats with this app.</td></tr>
+</tbody></table>
+<h2 id="move">Moving to other images</h2>
 <p>These are in the "List" menu.</p>
 <ul>
 <li>Move to the <strong>previous, next, first or last file</strong>. "Skip back" and "Skip forward" pass over a set number of files.</li>
@@ -99,7 +129,23 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </ul>
 <p>Recent files and bookmarks are in the "File" menu. A bookmark takes you straight back to a file, even to a page inside an archive.</p>
 <p>"View &gt; Thumbnails" shows the images of the folder as small pictures to choose from.</p>
-<h2 id="s3">Changing how images are shown</h2>
+<h3 id="jump">Jump</h3>
+<p>Moves to any image in the list.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Number</td><td>Enter a number or move the slider to choose the image.</td></tr>
+<tr><td>Show preview</td><td>Shows a small preview of the image. Turn it off if the images are slow to load.</td></tr>
+</tbody></table>
+<h3 id="slide">Slideshow</h3>
+<p>Moves to the next image after a set time.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Fullscreen</td><td>Starts in fullscreen.</td></tr>
+<tr><td>Random order</td><td>Shows the images in random order instead of the list order.</td></tr>
+<tr><td>Repeat</td><td>Starts again from the beginning after the last image.</td></tr>
+<tr><td>Also show: Next image folder</td><td>Continues with the next image folder after the last image.</td></tr>
+<tr><td>Only the starting folder and its subfolders</td><td>Keeps the slideshow from going on to folders elsewhere.</td></tr>
+<tr><td>Time per image</td><td>How many seconds each image stays, from 0.1.</td></tr>
+</tbody></table>
+<h2 id="view">Changing how images are shown</h2>
 <p>These are in the "View" menu.</p>
 <ul>
 <li><strong>Display options</strong> choose whether to fit the image to the window, show it at its original size, or fit the window to the image.</li>
@@ -114,7 +160,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <p>If the pairs are off by one, use "Forward one page" or "Back one page".</p>
 <h3>Animation</h3>
 <p>GIF, APNG, WebP and JPEG XL animations are played. While paused, you can step through the frames in both directions.</p>
-<h2 id="s4">Working with files</h2>
+<h2 id="files">Working with files</h2>
 <p>The "File" menu can rename, move, copy and delete the current file.</p>
 <ul>
 <li>You can register up to 10 folders for moving and copying, and assign keys to them.</li>
@@ -123,10 +169,37 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li>"Open with another app" holds up to 9 apps that you use often.</li>
 <li>"Open another window" opens the same file in another window, or sends just the image you see to a new window.</li>
 </ul>
-<h2 id="s5">Setting the wallpaper</h2>
+<h3 id="transfer">Moving and copying</h3>
+<p>Moves the current file to another folder, or makes a copy there.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Destination folder</td><td>Type it, choose it with "Browse", or drop a folder. A relative path starts from the folder of this file.</td></tr>
+<tr><td>Ask before overwriting a file with the same name</td><td>If this is off, files are overwritten without asking.</td></tr>
+<tr><td>Choose from 10 registered folders</td><td>Register up to 10 folders that you use often, and move or copy with the numbered buttons.</td></tr>
+</tbody></table>
+<h3 id="apps">App settings</h3>
+<p>Sets up to 9 apps for the "File &gt; Open with another app" menu.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Menu item name</td><td>The name in the menu. If it is empty, the item is not shown.</td></tr>
+<tr><td>Program</td><td>The app to start. If it is empty, the system association is used. To add options, write it like <code>"C:\app.exe" /option "($f)"</code>. <code>($f)</code> becomes the file path and <code>($d)</code> the folder path.</td></tr>
+<tr><td>Send</td><td>What to pass to the app. Use the file for image editors, and the folder for file managers.</td></tr>
+<tr><td>Window (Windows)</td><td>The size of the window of the app.</td></tr>
+<tr><td>Action (Windows)</td><td>Usually left empty. When using the association, <code>edit</code> may run the Edit action.</td></tr>
+<tr><td>When sending the file path, include the path inside the archive</td><td>While viewing an image in an archive, passes which image it is, not only the archive.</td></tr>
+<tr><td>When sending the folder path, send the path of the archive</td><td>While viewing an archive, passes the archive itself instead of the folder it is in.</td></tr>
+<tr><td>Exit SabiNekoView after starting the app</td><td>Use it to switch over to the other app.</td></tr>
+<tr><td>Show a separator below this item</td><td>Divides the menu into groups.</td></tr>
+</tbody></table>
+<h3 id="bookmarks">Bookmarks</h3>
+<p>"File &gt; Bookmarks" marks images, or pages inside archives, so that you can open them later.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Open</td><td>Opens the image of the selected bookmark. A double click does the same.</td></tr>
+<tr><td>Rename</td><td>Changes the name of the bookmark. The name of the file does not change.</td></tr>
+<tr><td>Remove</td><td>Removes the bookmark. The file is not deleted.</td></tr>
+</tbody></table>
+<h2 id="wallpaper">Setting the wallpaper</h2>
 <p>"Other &gt; Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.</p>
 <p>The wallpaper image is kept in the same folder as the settings file. "Remove the wallpaper set here" removes the wallpaper, leaves only the background color, and deletes this image. If the current wallpaper is another image, it stays as it is and only the leftover image is deleted. On Linux, some desktops do not let the app remove the wallpaper. In that case, change it in the desktop settings.</p>
-<h2 id="s6">Printing</h2>
+<h2 id="print">Printing</h2>
 <p>"File &gt; Print" prints the current image, with a preview. One image is printed on each sheet.</p>
 <ul>
 <li>For the <strong>image size</strong>, you can fill the area inside the margins, follow the DPI of the image, or set the size yourself. An image without a DPI value is treated as 72.</li>
@@ -135,9 +208,104 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li>On Windows, "Choose printer and paper" changes the printer, the paper and the orientation. These go back to the original ones when you close the app.</li>
 <li>On Linux, choose the paper and orientation and press "Next". A window for the printer and copies opens. If that window is not available, the page is opened as a PDF.</li>
 </ul>
-<h2 id="s7">Default keys</h2>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Fill the area inside the margins</td><td>The largest size that fits inside the margins.</td></tr>
+<tr><td>Follow the image's DPI</td><td>The size given by the resolution written in the image file, or 72 if there is none.</td></tr>
+<tr><td>Set the size</td><td>Set the width and height, for example to print a photo at a certain size. If "Keep the aspect ratio" is off, the image is stretched.</td></tr>
+<tr><td>Rotate the image to match the paper</td><td>Turns the image by 90 degrees, for example to print a landscape image large on portrait paper.</td></tr>
+<tr><td>Margins</td><td>The space from the edges of the paper. Anything outside is not printed.</td></tr>
+<tr><td>Center</td><td>You can drag the image in the preview. This moves it back to the center.</td></tr>
+</tbody></table>
+<h2 id="settings">Settings</h2>
+<p>Choose "Other &gt; Settings". Changes are used when you press "OK" or "Apply".</p>
+<h3 id="settings-view">View</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Zoom in/out steps</td><td>How much one zoom in or out changes the size. "Follow preset zoom levels" suits most uses. With "Change by a fixed amount", you set the steps below 100% and above.</td></tr>
+<tr><td>Enlarge small images only up to 200%</td><td>Keeps small images from being enlarged too much to fit the window.</td></tr>
+<tr><td>At 400% and above, enlarge with sharp pixels (no smoothing)</td><td>For pixel art, or to check single pixels.</td></tr>
+</tbody></table>
+<h3 id="settings-background">Background</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Checkerboard (off: solid color 1)</td><td>Shows a checkerboard behind the transparent parts of images. If it is off, only color 1 is used.</td></tr>
+<tr><td>Square size</td><td>How fine the pattern is.</td></tr>
+<tr><td>Color 1 / Color 2</td><td>The colors of the pattern. Change them if they are hard to tell from the image.</td></tr>
+</tbody></table>
+<h3 id="settings-filename">File name</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Position</td><td>Where to show the file name over the image in fullscreen, or while the title bar is hidden. "View &gt; Window" chooses whether to show it.</td></tr>
+<tr><td>Text size / Text color</td><td>How the text looks.</td></tr>
+<tr><td>Draw a background behind the text / Background color</td><td>Use it if the text is hard to read over the image. The color can be translucent.</td></tr>
+</tbody></table>
+<h3 id="settings-window">Window</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Window position at startup</td><td>The position and size of the window at the next start. A window outside the screen is moved inside.</td></tr>
+<tr><td>Single window (open files in the running window)</td><td>Keeps windows from piling up each time you open a file. To compare images, use "File &gt; Open another window".</td></tr>
+<tr><td>Bring the window to the front when it opens a file / Bring the window to the front when a file is dropped</td><td>Turn these off to change the image while you keep working in another app.</td></tr>
+</tbody></table>
+<h3 id="settings-move">Moving</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Files to skip</td><td>How many files "Skip back" and "Skip forward" move.</td></tr>
+<tr><td>When going past the last or first file</td><td>What happens at the ends of the list. To keep going, you can move on to the next folder.</td></tr>
+<tr><td>Play a sound</td><td>Plays a sound at the ends of the list.</td></tr>
+<tr><td>Show the first file after moving to (off: the last file)</td><td>Whether to show the first or the last image after moving to a folder, for each way of moving.</td></tr>
+</tbody></table>
+<h3 id="settings-list">File list</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Use Explorer's order when opened from Explorer (Windows)</td><td>Keeps the order that you saw in Explorer.</td></tr>
+<tr><td>Follow changes in the folder</td><td>Reads the list again when files are added or removed. Turn it off if you cannot eject a USB drive.</td></tr>
+<tr><td>When the shown file disappears</td><td>What happens when, for example, another app deletes the file you are viewing.</td></tr>
+<tr><td>Also list</td><td>Also lists files that are normally hidden.</td></tr>
+<tr><td>At startup, open the file shown last time</td><td>Use it to continue where you left off.</td></tr>
+<tr><td>Save recent files</td><td>If this is off, the files you viewed are not remembered after you close the app.</td></tr>
+<tr><td>Also remember the file you were viewing when moving between folders</td><td>Lets you return to a file from the history even after going through many folders.</td></tr>
+</tbody></table>
+<h3 id="settings-files">File operations</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>When you use "Delete"</td><td>A file in the trash can be restored. "Delete permanently" cannot be undone, whichever you choose here.</td></tr>
+<tr><td>Ask before deleting</td><td>Turning these off saves time when you sort out many files.</td></tr>
+<tr><td>When moving, ask before overwriting a file with the same name / When copying, ask before overwriting a file with the same name</td><td>If these are off, files with the same name are overwritten without asking.</td></tr>
+<tr><td>Show the next file after deleting or moving</td><td>Lets you go on sorting while you view the images.</td></tr>
+<tr><td>Sort again after renaming</td><td>If this is off, the file stays where it was until the list is refreshed.</td></tr>
+</tbody></table>
+<h3 id="settings-manga">Manga mode</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Apply the rotation option to each page before joining</td><td>If this is off, the two pages are joined first and then rotated.</td></tr>
+<tr><td>When page heights differ</td><td>How to match the heights of the two pages. Filling keeps their sizes, and matching leaves no gap.</td></tr>
+<tr><td>When reading right to left</td><td>Makes the toolbar buttons and the slider of "Jump" follow the reading direction.</td></tr>
+</tbody></table>
+<h3 id="settings-font">Font</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>System font</td><td>The font for menus and settings. It does not change the images.</td></tr>
+<tr><td>Font file</td><td>The path of a font file that is not installed in the OS. It is used before the system font.</td></tr>
+</tbody></table>
+<h2 id="input">Key and mouse settings</h2>
+<p>Choose "Other &gt; Keys" or "Other &gt; Mouse".</p>
+<h3 id="keys">Keys</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Add a key</td><td>Select a function in the list, press this, and then press the key to assign. If another function uses the key, it is moved here.</td></tr>
+<tr><td>Buttons with key names</td><td>"Remove" removes the key. "Move to the front (shown in menus)" chooses the key shown in menus.</td></tr>
+<tr><td>Reset / Reset all</td><td>Returns the selected function, or all of them, to the first assignment.</td></tr>
+</tbody></table>
+<h3 id="mouse">Mouse actions</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>While holding</td><td>Actions while you hold the button chosen here can have other functions.</td></tr>
+<tr><td>Clicks and wheel</td><td>Choose the function for each action from the menu.</td></tr>
+<tr><td>Drag</td><td>What dragging with the button does: scroll, zoom or move the window.</td></tr>
+</tbody></table>
+<h3 id="mouse-options">Mouse options</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Sensitivity</td><td>With a lower value, you have to turn the wheel more. Lower it if the images change too fast.</td></tr>
+<tr><td>Zoom speed / Direction to enlarge</td><td>The speed of zooming by dragging, and the direction that enlarges.</td></tr>
+<tr><td>Use low quality while zooming</td><td>Use it if zooming large images is slow.</td></tr>
+<tr><td>Distance before dragging</td><td>Raise it if your clicks turn into drags.</td></tr>
+<tr><td>Edge margin / Minimum movement</td><td>For hover scroll: where the edge of the image comes into view, and the least movement when it is slow.</td></tr>
+<tr><td>Use touch screen gestures</td><td>Turn it off if touching the screen moves things by accident.</td></tr>
+<tr><td>Ignore the click that activates the window</td><td>Keeps the image from changing when you click to come back from another app.</td></tr>
+</tbody></table>
+<h2 id="default-keys">Default keys</h2>
 <p>Change them with "Other &gt; Keys". <code>Num</code> means the numeric keypad with NumLock on.</p>
 <h3>File</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Open</td><td>O</td></tr>
 <tr><td>Reload</td><td>Shift+R</td></tr>
@@ -151,7 +319,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Show Bookmarks</td><td>Shift+B</td></tr>
 <tr><td>Exit</td><td>Esc</td></tr>
 </tbody></table>
+</div>
 <h3>Open with another app</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Open with app 1</td><td>Ctrl+1</td></tr>
 <tr><td>Open with app 2</td><td>Ctrl+2</td></tr>
@@ -163,14 +333,18 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Open with app 8</td><td>Ctrl+8</td></tr>
 <tr><td>Open with app 9</td><td>Ctrl+9</td></tr>
 </tbody></table>
+</div>
 <h3>Edit</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>File name</td><td>Ctrl+N</td></tr>
 <tr><td>Full path</td><td>Ctrl+Shift+N</td></tr>
 <tr><td>Folder name</td><td>Alt+N</td></tr>
 <tr><td>Folder path</td><td>Shift+Alt+N</td></tr>
 </tbody></table>
+</div>
 <h3>List</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Previous file</td><td>BackSpace / Num.</td></tr>
 <tr><td>Next file</td><td>Space / Num0</td></tr>
@@ -189,7 +363,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Slideshow (without the dialog)</td><td>Shift+A</td></tr>
 <tr><td>Refresh file list</td><td>F5</td></tr>
 </tbody></table>
+</div>
 <h3>View</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Full screen</td><td>Enter</td></tr>
 <tr><td>Zoom in</td><td>+ / = / ;</td></tr>
@@ -203,7 +379,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Show as a grid</td><td>T</td></tr>
 <tr><td>Show along the bottom</td><td>Shift+T</td></tr>
 </tbody></table>
+</div>
 <h3>Window</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Minimize</td><td>M</td></tr>
 <tr><td>Caption (title bar)</td><td>Ctrl+Shift+C</td></tr>
@@ -212,24 +390,32 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Status bar</td><td>Ctrl+Shift+S</td></tr>
 <tr><td>Scroll bars</td><td>Ctrl+Shift+L</td></tr>
 </tbody></table>
+</div>
 <h3>Manga mode</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Manga mode</td><td>Ctrl+G</td></tr>
 <tr><td>Previous file (next when reading manga right to left)</td><td>←</td></tr>
 <tr><td>Next file (previous when reading manga right to left)</td><td>→</td></tr>
 </tbody></table>
+</div>
 <h3>Animation</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Pause</td><td>/</td></tr>
 <tr><td>Next frame</td><td>.</td></tr>
 <tr><td>Previous frame</td><td>,</td></tr>
 </tbody></table>
+</div>
 <h3>Other</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Settings</td><td>P</td></tr>
 <tr><td>Help</td><td>F1</td></tr>
 </tbody></table>
+</div>
 <h3>Scroll</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Scroll left (a little)</td><td>Shift+←</td></tr>
 <tr><td>Scroll right (a little)</td><td>Shift+→</td></tr>
@@ -244,7 +430,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Scroll up (to the edge)</td><td>Home</td></tr>
 <tr><td>Scroll down (to the edge)</td><td>End</td></tr>
 </tbody></table>
+</div>
 <h3>Scroll to a position</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Top left</td><td>Num7</td></tr>
 <tr><td>Top center</td><td>Num8</td></tr>
@@ -256,16 +444,20 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Bottom center</td><td>Num2</td></tr>
 <tr><td>Bottom right</td><td>Num3</td></tr>
 </tbody></table>
+</div>
 <h3>Show a menu</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Context menu</td><td>Application / Shift+F10</td></tr>
 <tr><td>Open with another app</td><td>X</td></tr>
 <tr><td>Display options</td><td>Y</td></tr>
 <tr><td>Set as wallpaper</td><td>W</td></tr>
 </tbody></table>
-<h2 id="s8">Default mouse actions</h2>
+</div>
+<h2 id="default-mouse">Default mouse actions</h2>
 <p>Change them with "Other &gt; Mouse".</p>
 <h3>Clicks and wheel</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Full screen</td><td>Left double click</td></tr>
 <tr><td>Context menu</td><td>Right click</td></tr>
@@ -276,27 +468,36 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Previous file</td><td>Wheel up</td></tr>
 <tr><td>Next file</td><td>Wheel down</td></tr>
 </tbody></table>
+</div>
 <h3>While holding the button: Left</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Scroll</td><td>Drag</td></tr>
 <tr><td>Scroll up (by the wheel amount)</td><td>Wheel up</td></tr>
 <tr><td>Scroll down (by the wheel amount)</td><td>Wheel down</td></tr>
 </tbody></table>
+</div>
 <h3>While holding the button: Right</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Scroll left (by the wheel amount)</td><td>Wheel up</td></tr>
 <tr><td>Scroll right (by the wheel amount)</td><td>Wheel down</td></tr>
 </tbody></table>
+</div>
 <h3>While holding the button: X1</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Zoom</td><td>Drag</td></tr>
 </tbody></table>
+</div>
 <h3>Always available</h3>
+<div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Zoom</td><td>Ctrl + wheel / pinch on a touchpad</td></tr>
 </tbody></table>
+</div>
 <p>On a touch screen, swipe left or right to change files, use two fingers to zoom and scroll, and press and hold for the menu.</p>
-<h2 id="s9">Launch options</h2>
+<h2 id="launch">Launch options</h2>
 <p>You can add these when starting the app from a shortcut or a command, together with the path of a file.</p>
 <table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>/slide</code></td><td>Starts the slideshow at once</td></tr>
@@ -307,10 +508,10 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </tbody></table>
 <p>Example: <code>sabinekoview /slide "C:\Photos"</code></p>
 <p>With <code>/user=name</code>, the settings and bookmarks are saved in <code>user/name/</code> in the folder of the program. Use it to keep different settings for different purposes.</p>
-<h2 id="s10">Where the settings are saved</h2>
+<h2 id="saved">Where the settings are saved</h2>
 <p>The settings are saved in <code>sabinekoview.toml</code> in the folder of the program, and the bookmarks in <code>sabinekoview-bookmarks.toml</code>. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.</p>
 <p>The one exception is the file association, which is registered with the OS. After moving the program, open "Other &gt; File associations" and press "Switch to this one". Before you stop using the app, press "Clear all" there for both images and archives.</p>
-<h2 id="s11">If something goes wrong</h2>
+<h2 id="trouble">If something goes wrong</h2>
 <p><strong>The settings are not saved</strong></p>
 <p>The settings cannot be saved if the folder of the program is not writable. Keep the program in a folder you can write to, not in <code>Program Files</code> for example.</p>
 <p><strong>You want the original settings back</strong></p>
