@@ -532,3 +532,10 @@ command-open-with-6 = 登録アプリ6で開く
 command-open-with-7 = 登録アプリ7で開く
 command-open-with-8 = 登録アプリ8で開く
 command-open-with-9 = 登録アプリ9で開く
+
+menu-thumbnails = サムネイル
+menu-thumb-grid = 一覧で表示
+menu-thumb-strip = 画面の下に並べる
+thumbs-small = 小さい
+thumbs-medium = 普通
+thumbs-large = 大きい

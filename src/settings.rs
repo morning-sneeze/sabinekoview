@@ -15,6 +15,42 @@ use crate::resample::Method;
 use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
+/// サムネイルの大きさ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThumbSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl ThumbSize {
+    pub const ALL: [(ThumbSize, &'static str); 3] = [
+        (ThumbSize::Small, "thumbs-small"),
+        (ThumbSize::Medium, "thumbs-medium"),
+        (ThumbSize::Large, "thumbs-large"),
+    ];
+
+    /// 見本の一辺の上限（論理ピクセル）。
+    pub fn points(self) -> f32 {
+        match self {
+            ThumbSize::Small => 80.0,
+            ThumbSize::Medium => 128.0,
+            ThumbSize::Large => 200.0,
+        }
+    }
+}
+
+/// サムネイルの設定（シート No.201）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThumbSettings {
+    /// 画面の下に並べて出す。
+    pub strip: bool,
+    pub size: ThumbSize,
+}
+
 /// ドラッグで拡大になる向き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -311,6 +347,7 @@ pub struct Settings {
     pub manga: MangaSettings,
     pub slide: SlideSettings,
     pub files: FileSettings,
+    pub thumbnails: ThumbSettings,
     /// 「他のアプリで開く」のアプリ。空なら初期状態。
     pub apps: Vec<App>,
     /// ホバースクロール：ボタンを押さずにカーソルを動かすと、その位置に合わせてスクロールする。
@@ -400,6 +437,11 @@ impl Settings {
         self.restore_window_state && self.window_fullscreen
     }
 
+    /// 画面の下に並べるサムネイルの高さ（余白とスクロールバーを含む）。
+    pub fn strip_height(&self) -> f32 {
+        self.thumbnails.size.points() + 20.0
+    }
+
     /// ウィンドウ表示のとき、画像の上に場所を取るバーの高さ（上・下）。
     /// 自動で出し入れするバーは画像に重ねるので数えない。
     pub fn bar_heights(&self) -> (f32, f32) {
@@ -410,11 +452,14 @@ impl Settings {
         if self.show_toolbar && !self.auto_bars {
             top += self.toolbar_height;
         }
-        let bottom = if self.show_status_bar && !self.auto_bars {
+        let mut bottom = if self.show_status_bar && !self.auto_bars {
             self.status_bar_height
         } else {
             0.0
         };
+        if self.thumbnails.strip {
+            bottom += self.strip_height();
+        }
         (top, bottom)
     }
 }
@@ -507,6 +552,7 @@ impl Default for Settings {
             manga: MangaSettings::default(),
             slide: SlideSettings::default(),
             files: FileSettings::default(),
+            thumbnails: ThumbSettings::default(),
             apps: Vec::new(),
             hover_scroll: false,
             open_last_file: false,

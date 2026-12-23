@@ -3,12 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use egui::{ColorImage, Key, TextureHandle, TextureOptions, Vec2, vec2};
+use egui::{Key, TextureHandle, Vec2, vec2};
 
 use crate::file_list::FileList;
 use crate::i18n::I18n;
-use crate::loader;
-use crate::resample::{self, Method, Params, Region};
+use crate::thumbs;
 use crate::view::RotateOption;
 
 /// 見本を出す枠の大きさ（論理ピクセル）。
@@ -56,11 +55,8 @@ impl JumpDialog {
                 while let Ok(newer) = jobs.try_recv() {
                     job = newer;
                 }
-                let texture = thumbnail(&job).map(|image| {
-                    let size = [image.width() as usize, image.height() as usize];
-                    let color = ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                    ctx.load_texture("jump-preview", color, TextureOptions::LINEAR)
-                });
+                let texture = thumbs::make(&job.path, job.max, job.rotate)
+                    .map(|image| thumbs::upload(&ctx, "jump-preview", &image));
                 let path = job.path;
                 if results.send(Preview { path, texture }).is_err() {
                     return;
@@ -178,46 +174,5 @@ impl JumpDialog {
         } else {
             Outcome::Open
         }
-    }
-}
-
-/// 枠に収まる見本を作る（小さい画像は、そのままの大きさ）。
-fn thumbnail(job: &Job) -> Option<image::RgbaImage> {
-    let image = loader::read_upright(&job.path, job.rotate).ok()?;
-    let (w, h) = image.dimensions();
-    let scale = (job.max[0] as f64 / w as f64).min(job.max[1] as f64 / h as f64);
-    if scale >= 1.0 {
-        return Some(image);
-    }
-    let size = |v: u32| ((v as f64 * scale).round() as u32).max(1);
-    let (dst_width, dst_height) = (size(w), size(h));
-    Some(resample::resize(
-        &image,
-        &Params {
-            dst_width,
-            dst_height,
-            region: Region::full(dst_width, dst_height),
-            method: Method::Lanczos3,
-            linear_light: false,
-        },
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn thumbnails_fit_the_frame() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.png");
-        image::RgbaImage::new(400, 100).save(&path).unwrap();
-        let size = |max, rotate| {
-            let path = path.clone();
-            thumbnail(&Job { path, max, rotate }).unwrap().dimensions()
-        };
-        assert_eq!(size([200, 200], RotateOption::None), (200, 50));
-        assert_eq!(size([200, 200], RotateOption::Right), (50, 200));
-        assert_eq!(size([999, 999], RotateOption::None), (400, 100));
     }
 }

@@ -65,7 +65,11 @@ fn settings_of(settings: &mut Settings, kind: Transfer) -> &mut TransferSettings
 impl SabiApp {
     /// 操作するファイル。もう無くなっているときや、クリップボードの画像のときは None。
     pub(super) fn target_file(&self) -> Option<&Path> {
-        let path = self.list.current()?;
+        // サムネイルの一覧では、選んでいるものと表示中のものが違うことがあるので、操作しない。
+        let path = self
+            .list
+            .current()
+            .filter(|_| !self.thumbs.is_grid_open())?;
         (!self.list.is_current_gone() && !source::is_clipboard(path)).then_some(path)
     }
 
@@ -295,6 +299,7 @@ impl SabiApp {
     fn remove_from_list(&mut self, ctx: &egui::Context, path: &Path) {
         self.cache.remove(path);
         self.pages.forget(path);
+        self.thumbs.forget(path);
         let keep = !self.settings.files.next_after_removal;
         if self.list.remove(path, keep) == Updated::Moved {
             self.direction = 1;
@@ -314,6 +319,7 @@ impl SabiApp {
         let new = file_ops::rename(path, name)?;
         self.pages.forget(path);
         self.pages.forget(&new);
+        self.thumbs.forget(&new);
         self.cache.remove(path);
         if self.files.renamed.0 != self.list.dir {
             self.files.renamed = (self.list.dir.clone(), Arc::default());
