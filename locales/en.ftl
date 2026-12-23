@@ -257,10 +257,10 @@ settings-list-hidden = Hidden files
 settings-list-system = System files
 settings-list-protected = Protected operating system files
 
-menu-file-history = Recent folders
+menu-file-history = Recent files
 history-empty = (none yet)
 history-clear = Clear history
-history-gone = Folder not found: { $dir }
+history-gone = File not found: { $file }
 # Names of the folder moves. Change them here only.
 -prev-folder = Previous image folder
 -next-folder = Next image folder
@@ -305,8 +305,8 @@ settings-prev-sibling-first = { -prev-sibling }
 settings-parent-first = Parent folder
 settings-history = Startup and history
 settings-open-last-file = At startup, open the file shown last time
-settings-save-history = Save recent folders
-settings-history-folder-moves = Also remember folders reached by moving between folders
+settings-save-history = Save recent files
+settings-history-folder-moves = Also remember the file you were viewing when moving between folders
 
 menu-sort-explorer = Same as Explorer
 menu-sort-explorer-note = Uses the order of the Explorer window that shows this folder.

@@ -321,6 +321,8 @@ impl SabiApp {
         self.pages.forget(&new);
         self.thumbs.forget(&new);
         self.cache.remove(path);
+        history::rename(&mut self.history, path, &new);
+        self.sync_history();
         if self.files.renamed.0 != self.list.dir {
             self.files.renamed = (self.list.dir.clone(), Arc::default());
         }
