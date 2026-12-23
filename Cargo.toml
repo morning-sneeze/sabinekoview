@@ -60,6 +60,8 @@ encoding_rs = "0.8"
 notify = { version = "8", default-features = false }
 
 [dev-dependencies]
+# ヘルプの HTML を文章（Markdown）から作る。実行ファイルには入らない。
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile = "3"
 # テストで 7z の書庫を作る。
 sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress"] }

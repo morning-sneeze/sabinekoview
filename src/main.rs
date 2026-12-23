@@ -25,6 +25,7 @@ mod folder_nav;
 mod folder_watch;
 mod fonts;
 mod gpu;
+mod help;
 mod history;
 mod i18n;
 mod input_dialog;

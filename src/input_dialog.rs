@@ -67,7 +67,7 @@ impl InputDialog {
         self.notice = match taken {
             Some(c) => i18n.tr_args(
                 "input-key-taken",
-                &[("key", &key.label()), ("command", &name(c, i18n))],
+                &[("key", &key.label()), ("command", &command_name(c, i18n))],
             ),
             None => String::new(),
         };
@@ -119,10 +119,12 @@ impl InputDialog {
                     for c in COMMANDS.iter().filter(|c| c.group == group) {
                         let keys = keymap::keys_of(&self.draft.keys, c);
                         let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
-                        let button =
-                            egui::Button::selectable(self.selected.id == c.id, name(c, i18n))
-                                .shortcut_text(keys.join("  "))
-                                .min_size(vec2(ui.available_width(), 0.0));
+                        let button = egui::Button::selectable(
+                            self.selected.id == c.id,
+                            command_name(c, i18n),
+                        )
+                        .shortcut_text(keys.join("  "))
+                        .min_size(vec2(ui.available_width(), 0.0));
                         if with_note(ui.add(button), c, i18n).clicked() {
                             self.selected = c;
                             self.capturing = false;
@@ -137,7 +139,7 @@ impl InputDialog {
         let mut keys = keymap::keys_of(&self.draft.keys, selected);
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label(name(selected, i18n));
+            ui.label(command_name(selected, i18n));
             for (i, key) in keys.clone().into_iter().enumerate() {
                 ui.menu_button(key.label(), |ui| {
                     if ui
@@ -340,7 +342,7 @@ fn assign(
 }
 
 /// 機能の名前。メニューの項目の「…」は付けない。
-fn name(command: &Command, i18n: &I18n) -> String {
+pub fn command_name(command: &Command, i18n: &I18n) -> String {
     i18n.tr(command.label).trim_end_matches('…').to_owned()
 }
 
@@ -355,7 +357,8 @@ fn with_note(r: egui::Response, command: &Command, i18n: &I18n) -> egui::Respons
 /// 機能を選ぶメニュー。
 fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18n) {
     let now = mouse::get(map, id).to_owned();
-    let label = command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| name(c, i18n));
+    let label =
+        command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| command_name(c, i18n));
     ui.menu_button(label, |ui| {
         if ui.radio(now.is_empty(), i18n.tr("input-none")).clicked() {
             mouse::set(map, id, "");
@@ -363,7 +366,7 @@ fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18
         for group in Group::ALL {
             ui.menu_button(i18n.tr(group.label()), |ui| {
                 for c in COMMANDS.iter().filter(|c| c.group == group) {
-                    let r = ui.radio(now == c.id, name(c, i18n));
+                    let r = ui.radio(now == c.id, command_name(c, i18n));
                     if with_note(r, c, i18n).clicked() {
                         mouse::set(map, id, c.id);
                     }
@@ -373,7 +376,7 @@ fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18
     });
 }
 
-fn button_label(b: PointerButton) -> &'static str {
+pub fn button_label(b: PointerButton) -> &'static str {
     match b {
         PointerButton::Primary => "input-button-left",
         PointerButton::Secondary => "input-button-right",
@@ -383,7 +386,7 @@ fn button_label(b: PointerButton) -> &'static str {
     }
 }
 
-fn trigger_label(trigger: Trigger, i18n: &I18n) -> String {
+pub fn trigger_label(trigger: Trigger, i18n: &I18n) -> String {
     let button = |key, b| i18n.tr_args(key, &[("button", &i18n.tr(button_label(b)))]);
     match trigger {
         Trigger::Click(b) => button("input-click-of", b),
@@ -393,7 +396,7 @@ fn trigger_label(trigger: Trigger, i18n: &I18n) -> String {
     }
 }
 
-fn drag_label(d: Option<Drag>) -> &'static str {
+pub fn drag_label(d: Option<Drag>) -> &'static str {
     match d {
         None => "input-none",
         Some(Drag::Scroll) => "input-drag-to-scroll",

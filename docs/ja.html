@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SabiNekoView のヘルプ</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --back: #fbfaf8; --text: #26221e; --soft: #6d645b; --line: #ddd6cd; --link: #9a4a12; --code: #f0ebe4;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --back: #1b1917; --text: #e8e3dc; --soft: #a89e93; --line: #3a3530; --link: #f0a064; --code: #2a2623; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 70rem;
+  display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 0 3rem;
+  background: var(--back); color: var(--text);
+  font: 1rem/1.8 system-ui, "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+}
+header { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+h1 { font-size: 1.7rem; margin: 0 0 1.5rem; }
+h2 { font-size: 1.35rem; margin: 3rem 0 .75rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+main { max-width: 44rem; }
+nav { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: .92rem; }
+nav h2 { font-size: .85rem; margin: 0 0 .5rem; border: 0; color: var(--soft); }
+nav ol { list-style: none; margin: 0; padding: 0; }
+nav a { display: block; padding: .15rem 0; text-decoration: none; }
+a { color: var(--link); }
+nav a:hover { text-decoration: underline; }
+p, ul { margin: .75rem 0; }
+ul { padding-left: 1.4rem; }
+li { margin: .3rem 0; }
+table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .95rem; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 600; font-size: .85rem; }
+th:first-child, td:first-child { width: 55%; }
+code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
+@media (max-width: 50rem) {
+  body { display: block; }
+  nav { position: static; max-height: none; margin-bottom: 1rem; }
+}
+@media print {
+  body { display: block; }
+  nav { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>SabiNekoView のヘルプ</h1>
+<a id="other" href="en.html" lang="en" hidden>English</a>
+</header>
+<nav aria-label="目次">
+<h2>目次</h2>
+<ol>
+<li><a href="#s1">画像を開く</a></li>
+<li><a href="#s2">別の画像へ移る</a></li>
+<li><a href="#s3">見え方を変える</a></li>
+<li><a href="#s4">ファイルを操作する</a></li>
+<li><a href="#s5">壁紙にする</a></li>
+<li><a href="#s6">最初のキーの割り当て</a></li>
+<li><a href="#s7">最初のマウスの割り当て</a></li>
+<li><a href="#s8">起動オプション</a></li>
+<li><a href="#s9">設定の保存場所</a></li>
+<li><a href="#s10">困ったとき</a></li>
+</ol>
+</nav>
+<main>
+<p>SabiNekoView は、フォルダーや書庫の中の画像を、キーやマウスで次々に見ていくためのビューアーです。Windows と Linux で動きます。</p>
+<p>このページのキーやマウスの操作は、最初に決まっている割り当てです。自分で変えたあとの割り当ては、「その他 &gt; キーとマウスの一覧」で見られます。</p>
+<h2 id="s1">画像を開く</h2>
+<p>次のどの方法でも開けます。</p>
+<ul>
+<li>ウィンドウに、画像ファイル、フォルダー、書庫をドロップする。</li>
+<li>「ファイル &gt; 開く」で選ぶ。</li>
+<li>「その他 &gt; 関連付け」で登録しておき、画像ファイルを右クリックして選ぶ。既定のアプリにすれば、ダブルクリックで開けます。</li>
+<li>「ファイル &gt; クリップボードの画像を貼り付け」で、コピーした画像を新しいウィンドウに出す。</li>
+</ul>
+<p>開いたあとは、同じフォルダーの画像へ、→ と ← のキーやホイールで移れます。フォルダーの中身が変わると、一覧にも自動で反映します。</p>
+<h3>対応する形式</h3>
+<table><thead><tr><th>種類</th><th>形式</th></tr></thead><tbody>
+<tr><td>画像</td><td>BMP、GIF、JPEG、PNG、APNG、WebP、JPEG XL、SVG</td></tr>
+<tr><td>書庫</td><td>zip（cbz）、7z（cb7）、tar（cbt）、tar.gz、tar.bz2、tar.xz</td></tr>
+</tbody></table>
+<p>書庫は展開しなくても、1つのフォルダーのように見られます。パスワード付きの書庫と RAR、書庫の中の書庫には対応していません。</p>
+<h2 id="s2">別の画像へ移る</h2>
+<p>「リスト」のメニューにまとまっています。</p>
+<ul>
+<li><strong>前後のファイル、最初と最後のファイル</strong>へ移ります。「前へスキップ」「次へスキップ」は、決まった数だけ飛ばします。</li>
+<li><strong>前と次の画像フォルダー</strong>は、画像のあるフォルダーと書庫を、階層をまたいで探します。<strong>同じ階層の前と次のフォルダー</strong>は、同じ深さのフォルダーだけを順に移ります。</li>
+<li><strong>ジャンプ</strong>では、つまみや番号で行き先を選べます。</li>
+<li><strong>ファイルの並び順</strong>は、名前、更新日時、ファイルサイズ、拡張子、ランダムから選べます。Windows では「エクスプローラー準拠」にすると、開いているエクスプローラーのウィンドウと同じ順になります。</li>
+<li><strong>自動スライド</strong>は、決めた時間ごとに次の画像へ進みます。</li>
+</ul>
+<p>最近開いたファイルとしおりは、「ファイル」のメニューにあります。しおりを付けておくと、書庫の中のページにもすぐに戻れます。</p>
+<p>「表示 &gt; サムネイル」では、フォルダーの画像を小さく並べて、選んで開けます。</p>
+<h2 id="s3">見え方を変える</h2>
+<p>「表示」のメニューにまとまっています。</p>
+<ul>
+<li><strong>表示オプション</strong>で、画像をウィンドウに合わせるか、そのままのサイズで出すか、ウィンドウのほうを画像に合わせるかを選びます。</li>
+<li><strong>フィットオプション</strong>で、全体を収めるか、幅や高さに合わせるかを選びます。</li>
+<li><strong>回転オプション</strong>では、縦長や横長の画像だけを回すこともできます。</li>
+<li><strong>ズーム</strong>は、Ctrl を押しながらホイールを回すか、タッチパッドのピンチでもできます。「ズーム固定」にすると、次の画像も同じ倍率で出します。</li>
+<li>画像がウィンドウより大きいときは、左ドラッグでスクロールします。「ホバースクロール」にすると、カーソルを動かすだけでスクロールします。</li>
+<li><strong>画質</strong>で、拡大と縮小の計算の方式を選べます。よく分からなければ、最初のままで構いません。</li>
+</ul>
+<h3>漫画モード</h3>
+<p>2枚の画像を並べて、本のように見開きで表示します。右から左に読むか、左から右に読むかを選べます。表紙や横長の画像は、1枚だけで出せます。</p>
+<p>見開きの組がずれているときは、「1つだけ進む」か「1つだけ戻る」で直せます。</p>
+<h3>アニメーション</h3>
+<p>GIF、APNG、WebP、JPEG XL のアニメーションを再生します。一時停止すると、1フレームずつ進めたり戻したりできます。</p>
+<h2 id="s4">ファイルを操作する</h2>
+<p>「ファイル」のメニューから、表示中のファイルの名前の変更、移動、コピー、削除ができます。</p>
+<ul>
+<li>移動とコピーの行き先は、10個まで登録できます。登録した行き先への移動とコピーは、キーにも割り当てられます。</li>
+<li>「削除」はごみ箱に入れます。「直接削除」はごみ箱に入れず、元に戻せません。</li>
+<li>書庫の中のファイルは、コピーで取り出せます。名前の変更、移動、削除はできません。</li>
+<li>「他のアプリで開く」には、よく使うアプリを9個まで登録できます。</li>
+<li>「もう1つ起動」では、同じファイルを別のウィンドウで開いたり、今見えている画像だけを新しいウィンドウに送ったりできます。</li>
+</ul>
+<h2 id="s5">壁紙にする</h2>
+<p>「その他 &gt; 壁紙にする」で、表示中の画像を壁紙にします。Linux では、デスクトップによっては置き方を選べません。そのときは、デスクトップの設定で変えてください。</p>
+<p>壁紙の画像は、設定ファイルと同じフォルダーに置きます。「壁紙ファイルを削除」で消せますが、使っている壁紙のファイルを消すと、壁紙が出なくなることがあります。</p>
+<h2 id="s6">最初のキーの割り当て</h2>
+<p>割り当ては「その他 &gt; キー設定」で変えられます。<code>Num</code> の付いたものは、NumLock がオンのときのテンキーです。</p>
+<h3>ファイル</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>開く</td><td>O</td></tr>
+<tr><td>再読み込み</td><td>Shift+R</td></tr>
+<tr><td>名前を変更</td><td>F2</td></tr>
+<tr><td>移動</td><td>F7</td></tr>
+<tr><td>コピー</td><td>F8</td></tr>
+<tr><td>削除</td><td>Delete</td></tr>
+<tr><td>直接削除（ごみ箱に入れない）</td><td>Shift+Delete</td></tr>
+<tr><td>しおりを付ける</td><td>B</td></tr>
+<tr><td>しおりの一覧</td><td>Shift+B</td></tr>
+<tr><td>終了</td><td>Esc</td></tr>
+</tbody></table>
+<h3>他のアプリで開く</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>登録アプリ1で開く</td><td>Ctrl+1</td></tr>
+<tr><td>登録アプリ2で開く</td><td>Ctrl+2</td></tr>
+<tr><td>登録アプリ3で開く</td><td>Ctrl+3</td></tr>
+<tr><td>登録アプリ4で開く</td><td>Ctrl+4</td></tr>
+<tr><td>登録アプリ5で開く</td><td>Ctrl+5</td></tr>
+<tr><td>登録アプリ6で開く</td><td>Ctrl+6</td></tr>
+<tr><td>登録アプリ7で開く</td><td>Ctrl+7</td></tr>
+<tr><td>登録アプリ8で開く</td><td>Ctrl+8</td></tr>
+<tr><td>登録アプリ9で開く</td><td>Ctrl+9</td></tr>
+</tbody></table>
+<h3>編集</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>ファイル名</td><td>Ctrl+N</td></tr>
+<tr><td>フルパス</td><td>Ctrl+Shift+N</td></tr>
+<tr><td>フォルダー名</td><td>Alt+N</td></tr>
+<tr><td>フォルダーのパス</td><td>Shift+Alt+N</td></tr>
+</tbody></table>
+<h3>リスト</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>前のファイル</td><td>BackSpace / Num.</td></tr>
+<tr><td>次のファイル</td><td>Space / Num0</td></tr>
+<tr><td>前へスキップ</td><td>Ctrl+PageUp</td></tr>
+<tr><td>次へスキップ</td><td>Ctrl+PageDown</td></tr>
+<tr><td>最初のファイル</td><td>Ctrl+Home</td></tr>
+<tr><td>最後のファイル</td><td>Ctrl+End</td></tr>
+<tr><td>ランダムなファイルへジャンプ</td><td>Ctrl+M</td></tr>
+<tr><td>前の画像フォルダー</td><td>↑</td></tr>
+<tr><td>次の画像フォルダー</td><td>↓</td></tr>
+<tr><td>同じ階層の前のフォルダー</td><td>Ctrl+↑</td></tr>
+<tr><td>同じ階層の次のフォルダー</td><td>Ctrl+↓</td></tr>
+<tr><td>親フォルダー</td><td>Ctrl+BackSpace</td></tr>
+<tr><td>ジャンプ</td><td>J</td></tr>
+<tr><td>自動スライド</td><td>A</td></tr>
+<tr><td>自動スライド（ダイアログを出さない）</td><td>Shift+A</td></tr>
+<tr><td>ファイルリストを更新</td><td>F5</td></tr>
+</tbody></table>
+<h3>表示</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>全画面表示</td><td>Enter</td></tr>
+<tr><td>ズームイン</td><td>+ / = / ;</td></tr>
+<tr><td>ズームアウト</td><td>-</td></tr>
+<tr><td>ズーム（倍率を指定）</td><td>Shift+Z</td></tr>
+<tr><td>ズーム固定</td><td>Shift+L</td></tr>
+<tr><td>元のサイズで表示</td><td>G</td></tr>
+<tr><td>ウィンドウに合わせる</td><td>F</td></tr>
+<tr><td>ホバースクロール</td><td>Ctrl+H</td></tr>
+<tr><td>画像の情報</td><td>I</td></tr>
+<tr><td>一覧で表示</td><td>T</td></tr>
+<tr><td>画面の下に並べる</td><td>Shift+T</td></tr>
+</tbody></table>
+<h3>ウィンドウ</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>最小化</td><td>M</td></tr>
+<tr><td>キャプション（タイトルバー）</td><td>Ctrl+Shift+C</td></tr>
+<tr><td>メニューバー</td><td>Ctrl+Shift+M</td></tr>
+<tr><td>ツールバー</td><td>Ctrl+Shift+T</td></tr>
+<tr><td>ステータスバー</td><td>Ctrl+Shift+S</td></tr>
+<tr><td>スクロールバー</td><td>Ctrl+Shift+L</td></tr>
+</tbody></table>
+<h3>漫画モード</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>漫画モード</td><td>Ctrl+G</td></tr>
+<tr><td>前のファイル（漫画モードで右から左に読むときは次）</td><td>←</td></tr>
+<tr><td>次のファイル（漫画モードで右から左に読むときは前）</td><td>→</td></tr>
+</tbody></table>
+<h3>アニメーション</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>一時停止</td><td>/</td></tr>
+<tr><td>次のフレーム</td><td>.</td></tr>
+<tr><td>前のフレーム</td><td>,</td></tr>
+</tbody></table>
+<h3>その他</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>設定</td><td>P</td></tr>
+<tr><td>ヘルプ</td><td>F1</td></tr>
+</tbody></table>
+<h3>スクロール</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>左へスクロール（少し）</td><td>Shift+←</td></tr>
+<tr><td>右へスクロール（少し）</td><td>Shift+→</td></tr>
+<tr><td>上へスクロール（少し）</td><td>Shift+↑</td></tr>
+<tr><td>下へスクロール（少し）</td><td>Shift+↓</td></tr>
+<tr><td>左へスクロール（半画面）</td><td>Shift+PageUp</td></tr>
+<tr><td>右へスクロール（半画面）</td><td>Shift+PageDown</td></tr>
+<tr><td>上へスクロール（半画面）</td><td>PageUp</td></tr>
+<tr><td>下へスクロール（半画面）</td><td>PageDown</td></tr>
+<tr><td>左へスクロール（端まで）</td><td>Shift+Home</td></tr>
+<tr><td>右へスクロール（端まで）</td><td>Shift+End</td></tr>
+<tr><td>上へスクロール（端まで）</td><td>Home</td></tr>
+<tr><td>下へスクロール（端まで）</td><td>End</td></tr>
+</tbody></table>
+<h3>位置を指定してスクロール</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>左上</td><td>Num7</td></tr>
+<tr><td>中上</td><td>Num8</td></tr>
+<tr><td>右上</td><td>Num9</td></tr>
+<tr><td>左中</td><td>Num4</td></tr>
+<tr><td>中央</td><td>Num5</td></tr>
+<tr><td>右中</td><td>Num6</td></tr>
+<tr><td>左下</td><td>Num1</td></tr>
+<tr><td>中下</td><td>Num2</td></tr>
+<tr><td>右下</td><td>Num3</td></tr>
+</tbody></table>
+<h3>メニューを出す</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>右クリックメニュー</td><td>Application / Shift+F10</td></tr>
+<tr><td>他のアプリで開く</td><td>X</td></tr>
+<tr><td>表示オプション</td><td>Y</td></tr>
+<tr><td>壁紙にする</td><td>W</td></tr>
+</tbody></table>
+<h2 id="s7">最初のマウスの割り当て</h2>
+<p>割り当ては「その他 &gt; マウス設定」で変えられます。</p>
+<h3>クリックとホイール</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>全画面表示</td><td>左ダブルクリック</td></tr>
+<tr><td>右クリックメニュー</td><td>右クリック</td></tr>
+<tr><td>終了</td><td>中クリック</td></tr>
+<tr><td>終了</td><td>中ダブルクリック</td></tr>
+<tr><td>元のサイズで表示 / ウィンドウに合わせる</td><td>X2クリック</td></tr>
+<tr><td>元のサイズで表示 / ウィンドウに合わせる</td><td>X2ダブルクリック</td></tr>
+<tr><td>前のファイル</td><td>ホイール上回転</td></tr>
+<tr><td>次のファイル</td><td>ホイール下回転</td></tr>
+</tbody></table>
+<h3>左ボタンを押しながら</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>スクロール</td><td>ドラッグ</td></tr>
+<tr><td>上へスクロール（ホイールの量）</td><td>ホイール上回転</td></tr>
+<tr><td>下へスクロール（ホイールの量）</td><td>ホイール下回転</td></tr>
+</tbody></table>
+<h3>右ボタンを押しながら</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>左へスクロール（ホイールの量）</td><td>ホイール上回転</td></tr>
+<tr><td>右へスクロール（ホイールの量）</td><td>ホイール下回転</td></tr>
+</tbody></table>
+<h3>X1ボタンを押しながら</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>ズーム</td><td>ドラッグ</td></tr>
+</tbody></table>
+<h3>いつでも使える操作</h3>
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>ズーム</td><td>Ctrl＋ホイール / タッチパッドのピンチ</td></tr>
+</tbody></table>
+<p>タッチ画面では、左右のスワイプで前後のファイルへ移り、2本指で拡大縮小とスクロールをし、長押しでメニューを出します。</p>
+<h2 id="s8">起動オプション</h2>
+<p>ショートカットやコマンドから起動するときに、付けられます。ファイルの場所と組み合わせて使えます。</p>
+<table><thead><tr><th>オプション</th><th>働き</th></tr></thead><tbody>
+<tr><td><code>/slide</code></td><td>開いてすぐに自動スライドを始める</td></tr>
+<tr><td><code>/getclip</code></td><td>クリップボードの画像を、新しいウィンドウで開く</td></tr>
+<tr><td><code>/blank</code></td><td>何も開かずに起動する</td></tr>
+<tr><td><code>/newwnd</code></td><td>多重起動しない設定でも、別のウィンドウで開く</td></tr>
+<tr><td><code>/user=名前</code></td><td>名前ごとに分けた設定で起動する</td></tr>
+</tbody></table>
+<p>例：<code>sabinekoview /slide "C:\写真"</code></p>
+<p><code>/user=名前</code> を付けると、設定としおりを、実行ファイルと同じフォルダーの <code>user/名前/</code> に保存します。使い道ごとに設定を分けたいときに使えます。</p>
+<h2 id="s9">設定の保存場所</h2>
+<p>設定は、実行ファイルと同じフォルダーの <code>sabinekoview.toml</code> に保存します。しおりは <code>sabinekoview-bookmarks.toml</code> です。レジストリやほかのフォルダーには保存しないので、フォルダーごと移せば、そのまま使えます。</p>
+<p>ただし、関連付けだけは OS に登録します。実行ファイルを移したときは、「その他 &gt; 関連付け」で登録し直してください。使うのをやめるときは、先に「登録を解除」を押してください。</p>
+<h2 id="s10">困ったとき</h2>
+<p><strong>設定が保存されない</strong></p>
+<p>実行ファイルのフォルダーに書き込めないと、設定を保存できません。<code>Program Files</code> などを避けて、書き込めるフォルダーに置いてください。</p>
+<p><strong>設定を最初の状態に戻したい</strong></p>
+<p>アプリを閉じてから、<code>sabinekoview.toml</code> を別の場所に移すか、削除してください。</p>
+<p><strong>起動しない</strong></p>
+<p>実行ファイルと同じフォルダーに <code>sabinekoview-error.log</code> ができていれば、その中に理由が書かれています。</p>
+<p><strong>前後の画像の順番がエクスプローラーと違う</strong></p>
+<p>エクスプローラーから開いたときは、その並び順になります。ほかの方法で開いたときは、「リスト &gt; ファイルの並び順 &gt; エクスプローラー準拠」を選んでください。</p>
+</main>
+<script>document.getElementById("other").hidden = !location.protocol.startsWith("http");</script>
+</body>
+</html>
