@@ -243,6 +243,8 @@ pub struct Settings {
     /// アニメーションの読むのが間に合わないとき、フレームを飛ばして再生の時間を優先する
     /// （オフなら、そのフレームを待って全フレームを表示する）。
     pub anim_keep_time: bool,
+    /// ほかの画像から戻ってきたとき、アニメーションを続きから再生する（オフなら先頭から）。
+    pub anim_resume: bool,
     /// ウィンドウの中の大きさ（論理ピクセル）。
     pub window_width: f32,
     pub window_height: f32,
@@ -486,6 +488,7 @@ impl Default for Settings {
             simple_enlarge_from_percent: 400,
             linear_light_display: false,
             anim_keep_time: false,
+            anim_resume: false,
             window_width: 1024.0,
             window_height: 768.0,
             window_x: None,

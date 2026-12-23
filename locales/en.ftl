@@ -67,6 +67,10 @@ menu-view-anim-keep-time = Skip frames to keep time when behind
 menu-view-anim-keep-time-tip = Off: when decoding falls behind, wait for each frame (show every frame).
     On: skip frames that would be late and keep playback in time.
 status-frame = Frame { $frame } / { $count }
+menu-view-anim-from-start = Start from the first frame on return
+menu-view-anim-resume = Resume where you left off on return
+menu-view-anim-resume-tip = Continues from the frame you were on before moving to another image. Positions are kept until the app is closed.
+    If it was paused, it stays paused.
 menu-view-animation = Animation
 menu-anim-pause = Pause
 menu-anim-next-frame = Next frame

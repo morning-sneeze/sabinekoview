@@ -67,6 +67,10 @@ menu-view-anim-keep-time = 遅れるときはフレームを飛ばして時間�
 menu-view-anim-keep-time-tip = オフ：読むのが間に合わないときは、そのフレームを待ちます（全フレームを表示）。
     オン：間に合わないフレームは飛ばし、再生の時間を合わせます。
 status-frame = フレーム { $frame } / { $count }
+menu-view-anim-from-start = 戻ってきたときは先頭から再生
+menu-view-anim-resume = 戻ってきたときは続きから再生
+menu-view-anim-resume-tip = ほかの画像へ移る前に見ていたフレームから再生します。位置はアプリを閉じるまで覚えます。
+    一時停止していたときは、止めたまま表示します。
 menu-view-animation = アニメーション
 menu-anim-pause = 一時停止
 menu-anim-next-frame = 次のフレーム

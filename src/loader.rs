@@ -146,6 +146,8 @@ pub struct LoadedImage {
     pub stream: Option<AnimStream>,
     /// 今テクスチャに入っているフレームの番号。
     pub shown_frame: usize,
+    /// 表示するときに、`stream` が最初に渡すこのフレームへ替える。
+    pub start_at: Option<usize>,
     /// テクスチャを作ったときの条件（アニメーションで中身を入れ替えるときに使う）。
     pub texture_options: TextureOptions,
     /// 大きい画像の原寸はGPUに送らないので base_level > 0（原寸に近い表示は拡大縮小エンジンが作る）。
@@ -233,6 +235,16 @@ pub struct Request {
     pub prescale: Option<PrescaleFn>,
     /// 大きい画像でも元の画素を残す。false なら、画面用の縮小ができたら手放す。
     pub keep_source: bool,
+    /// アニメーションを、最初でなく途中のフレームから始める。
+    pub start_at: Option<StartAt>,
+}
+
+/// アニメーションを始めるフレーム。
+#[derive(Debug, Clone, Copy)]
+pub struct StartAt {
+    pub frame: usize,
+    /// 最初のフレームがちらっと見えないよう、そのフレームが読めるまで、ここまでは待つ。
+    pub wait: Duration,
 }
 
 impl Request {
@@ -334,6 +346,7 @@ impl Queue {
             options: s.options,
             prescale: None,
             keep_source: true,
+            start_at: None,
         };
         Some((req, Task::Source))
     }
@@ -762,6 +775,7 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
         source: None,
         stream: None,
         shown_frame: 0,
+        start_at: None,
         texture_options: req.options.texture_options,
         base_level,
         prescaled: Some(prescaled),
@@ -860,8 +874,10 @@ fn load(
         req.keep_source || prescaled.is_none() || source.is_drawing() || !is_large(width, height);
     let source = keep.then_some(source);
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
-    let stream = prepared.animation.map(|source| {
-        AnimStream::start(source, ctx.clone(), move |img| {
+    let start_at = req.start_at.filter(|s| animated && s.frame > 0);
+    let first = start_at.map(|s| s.frame);
+    let mut stream = prepared.animation.map(|source| {
+        AnimStream::start(source, ctx.clone(), first, move |img| {
             let opaque = is_opaque(&img);
             build_levels(rotate(img, turns), opaque)
                 .into_iter()
@@ -873,6 +889,9 @@ fn load(
                 .collect()
         })
     });
+    if let (Some(stream), Some(start)) = (&mut stream, start_at) {
+        stream.wait_ready(start.wait);
+    }
     Ok(LoadedImage {
         path: req.path.clone(),
         partner,
@@ -889,6 +908,7 @@ fn load(
         source,
         stream,
         shown_frame: 0,
+        start_at: first,
         texture_options: req.options.texture_options,
         base_level,
         prescaled,
@@ -1029,6 +1049,7 @@ mod tests {
             },
             prescale: None,
             keep_source: false,
+            start_at: None,
         }
     }
 

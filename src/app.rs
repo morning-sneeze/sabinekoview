@@ -27,7 +27,9 @@ use crate::i18n::{I18n, Language};
 use crate::input_dialog::{InputDialog, InputTab};
 use crate::jump::{self, JumpDialog};
 use crate::keymap::{Keymap, Shortcut};
-use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
+use crate::loader::{
+    self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request, StartAt,
+};
 use crate::manga::{Join, Pages};
 use crate::mouse::{self, Drag, Mouse, MouseMap};
 use crate::os_input::{self, Clipboard, OsInput};
@@ -143,6 +145,14 @@ pub fn focus_number(ctx: &egui::Context, response: &egui::Response) {
     state.store(ctx, response.id);
 }
 
+/// アニメーションの、見ていたところ。
+#[derive(Clone, Copy)]
+struct AnimPlace {
+    frame: usize,
+    /// 一時停止していた。
+    paused: bool,
+}
+
 /// 関連付けのダイアログの中身。
 struct AssocDialog {
     status: assoc::Status,
@@ -181,6 +191,9 @@ const PREFETCH_BYTES: u64 = 768 * 1024 * 1024;
 /// ウィンドウの大きさや倍率が変わってから、先読みを読み直すまでの時間（秒）。
 /// 枠をドラッグしている間に何度も読み直さないよう、落ち着くのを待つ。
 const PREFETCH_SETTLE_SECONDS: f64 = 0.2;
+/// アニメーションを続きから再生するとき、そのフレームが読めるまで表示を待つ長さ。
+/// これより遅ければ、先に最初のフレームを見せる。
+const ANIM_SEEK_WAIT: Duration = Duration::from_millis(500);
 /// 続けて送ったとき、途中の画像とみなす範囲（枚数）。
 const ON_THE_WAY_RANGE: usize = 50;
 
@@ -386,6 +399,8 @@ pub struct SabiApp {
     anim_resync: bool,
     /// 表示したフレームの覚え（前へ戻るため）。
     anim_history: History,
+    /// 離れたアニメーションの、見ていたところ（続きから再生するため。閉じるまで覚える）。
+    anim_places: HashMap<PathBuf, AnimPlace>,
 
     /// 拡大縮小エンジン。
     scaler: Scaler,
@@ -556,6 +571,7 @@ impl SabiApp {
             anim_seek: None,
             anim_resync: false,
             anim_history: History::new(HISTORY_BYTES),
+            anim_places: HashMap::new(),
             scaler: Scaler::new(ctx.clone()),
             scaled: None,
             scale_requested: None,
@@ -891,6 +907,7 @@ impl SabiApp {
         }
         // 中身が変わったファイルの先読みは、古いので捨てる。
         self.cache.retain(|p, _| !scan.changed.contains(p));
+        self.anim_places.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
         // 自分で削除・移動して、そのまま表示を続けているものは、もう外さない。
         let keep = !self.settings.leave_when_gone || self.list.is_current_gone();
@@ -1018,6 +1035,7 @@ impl SabiApp {
 
     /// 表示中の画像を片付ける（移った先に画像が無いとき）。
     fn clear_image(&mut self) {
+        self.remember_animation();
         self.pending_path = None;
         self.image = None;
         self.scaled = None;
@@ -1442,8 +1460,19 @@ impl SabiApp {
             watch.check(path.clone());
         }
         let partner = self.list.index.and_then(|i| self.partner_at(i));
-        let cached = self.cache.remove(&path).filter(|img| {
+        let mut cached = self.cache.remove(&path);
+        if let Some(stream) = cached.as_mut().and_then(|img| img.stream.as_mut()) {
+            stream.wait_ready(Duration::ZERO);
+        }
+        let cached = cached.filter(|img| {
             if img.partner != partner {
+                return false;
+            }
+            // 先頭への巻き戻しがまだなら、前に見ていたフレームが見えないよう、読み直す。
+            if img.start_at == Some(0)
+                && img.shown_frame != 0
+                && img.stream.as_ref().is_some_and(|s| !s.has_pending())
+            {
                 return false;
             }
             // 表示領域が変わって縮小が合わなくなり、元の画素も無いものは、粗く見えるので使わずに読む。
@@ -1455,6 +1484,7 @@ impl SabiApp {
             return;
         }
         let req = Request {
+            start_at: self.start_at(&path, ANIM_SEEK_WAIT),
             path,
             partner,
             options: self.load_options(ctx),
@@ -1489,6 +1519,7 @@ impl SabiApp {
                 self.error = Some(self.i18n.tr("clipboard-empty"));
             }
             Err(reason) => {
+                self.remember_animation();
                 self.image = None;
                 let file = path.display().to_string();
                 self.error = Some(
@@ -1501,13 +1532,55 @@ impl SabiApp {
 
     /// 読み込み条件が変わったとき：先読みを捨てて、表示中のファイルを読み直す。
     fn reload_current(&mut self, ctx: &egui::Context) {
+        self.remember_animation();
         self.cache.clear();
         // 読み直している間も、今の画像は表示したままにする。
         self.request_current(ctx);
     }
 
+    /// アニメーションを途中から始めるなら、そのフレーム。
+    fn start_at(&self, path: &Path, wait: Duration) -> Option<StartAt> {
+        let place = self.anim_places.get(path)?;
+        let frame = place.frame;
+        self.settings.anim_resume.then_some(StartAt { frame, wait })
+    }
+
+    /// 表示中のアニメーションの、見ていたところを覚える。
+    fn remember_animation(&mut self) {
+        if let Some(img) = &self.image
+            && img.is_animated()
+        {
+            let place = AnimPlace {
+                frame: self.anim_seek.unwrap_or(img.shown_frame),
+                paused: self.anim_paused,
+            };
+            self.anim_places.insert(img.path.clone(), place);
+        }
+    }
+
+    /// 別の画像に替える前に、見ていたところを覚え、戻ってきたときに出すフレームを用意する。
+    fn leave_animation(&mut self) {
+        self.remember_animation();
+        let Some(img) = &mut self.image else { return };
+        let Some(stream) = &img.stream else { return };
+        let target = if self.settings.anim_resume {
+            // 前へ戻っていたときは、読むスレッドが先に進んでいるので、見ていたところから読み直す。
+            (self.anim_history.has_ahead() || self.anim_seek.is_some())
+                .then(|| self.anim_seek.unwrap_or(img.shown_frame))
+        } else {
+            (!stream.is_untouched()).then_some(0)
+        };
+        if let Some(target) = target {
+            img.stream = Some(stream.restart(target));
+            img.start_at = Some(target);
+        }
+    }
+
     fn show_image(&mut self, ctx: &egui::Context, mut img: LoadedImage) {
         let prescaled = img.prescaled.take();
+        if self.image.as_ref().is_some_and(|old| old.path != img.path) {
+            self.leave_animation();
+        }
         let now = ctx.input(|i| i.time);
         // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
         if img.truncated || self.toast_of_image {
@@ -1520,11 +1593,25 @@ impl SabiApp {
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
         // 一時停止と、表示したフレームの覚えは画像ごと。
-        self.anim_paused = false;
+        let place = self.anim_places.remove(&img.path);
+        self.anim_paused = self.settings.anim_resume && place.is_some_and(|p| p.paused);
         self.anim_step_pending = false;
         self.anim_seek = None;
         self.anim_resync = false;
         self.anim_history.clear();
+        if let Some(target) = img.start_at.take()
+            && let Some(stream) = &mut img.stream
+        {
+            if let Ok(f) = stream.try_next() {
+                self.anim_next = now + f.delay.as_secs_f64();
+                let shown = ShownFrame::from(f);
+                self.anim_history.push(shown.clone());
+                Self::put_frame(&mut img, &mut self.anim_frame, shown);
+            } else {
+                // まだ読めていない：読めしだい、そのフレームに替える。
+                self.anim_seek = Some(target);
+            }
+        }
         if let Some(stream) = &img.stream {
             // 最初のフレーム（戻ってきたときは、最後に出したフレーム）を出した今から数える。
             stream.resume(Instant::now());
@@ -1607,6 +1694,7 @@ impl SabiApp {
             .into_iter()
             .filter(|(p, _)| !self.cache.contains_key(p) && Some(p) != shown)
             .map(|(path, partner)| Request {
+                start_at: self.start_at(&path, Duration::ZERO),
                 path,
                 partner,
                 options,
@@ -1913,15 +2001,15 @@ impl SabiApp {
             loop {
                 match stream.try_next() {
                     Ok(f) => {
-                        let found = f.index == target;
-                        let shown = ShownFrame {
-                            index: f.index,
-                            images: f.images,
-                            delay: f.delay,
-                        };
+                        // ファイルが短くなって、目当てのフレームが無くなっていれば、最初から。
+                        let found =
+                            f.index == target || stream.total().is_some_and(|n| target >= n);
+                        let shown = ShownFrame::from(f);
                         self.anim_history.push(shown.clone());
                         if found {
                             self.anim_seek = None;
+                            self.anim_next = ctx.input(|i| i.time) + shown.delay.as_secs_f64();
+                            self.anim_resync = true;
                             Self::put_frame(img, &mut self.anim_frame, shown);
                             return;
                         }
@@ -1940,11 +2028,7 @@ impl SabiApp {
                 && let Ok(f) = stream.try_next()
             {
                 self.anim_step_pending = false;
-                let shown = ShownFrame {
-                    index: f.index,
-                    images: f.images,
-                    delay: f.delay,
-                };
+                let shown = ShownFrame::from(f);
                 self.anim_history.push(shown.clone());
                 Self::put_frame(img, &mut self.anim_frame, shown);
             }
@@ -2015,11 +2099,7 @@ impl SabiApp {
                 }
             }
         };
-        let shown = ShownFrame {
-            index: frame.index,
-            images: frame.images,
-            delay: frame.delay,
-        };
+        let shown = ShownFrame::from(frame);
         self.anim_history.push(shown.clone());
         Self::put_frame(img, &mut self.anim_frame, shown);
         if keep_time {
@@ -2068,7 +2148,7 @@ impl SabiApp {
                 (0, None) => return,
                 (i, _) => i - 1,
             };
-            img.stream = Some(stream.restart());
+            img.stream = Some(stream.restart(0));
             self.anim_history.clear();
             self.anim_step_pending = false;
             self.anim_seek = Some(target);
@@ -2550,6 +2630,12 @@ impl SabiApp {
             Action::AnimPrevFrame => self.step_animation(ctx, false),
             Action::ToggleAnimKeepTime => {
                 self.settings.anim_keep_time = !self.settings.anim_keep_time
+            }
+            Action::SetAnimResume(on) => {
+                self.settings.anim_resume = on;
+                // 前後の画像は、前の設定で用意したもの。
+                self.cache.retain(|_, img| img.stream.is_none());
+                self.prefetch_neighbors(ctx);
             }
             Action::ToggleAnimate => {
                 self.settings.animate = !self.settings.animate;
@@ -3046,6 +3132,20 @@ impl SabiApp {
                     .clicked()
                 {
                     actions.push(keep);
+                }
+                ui.separator();
+                for (on, key) in [
+                    (false, "menu-view-anim-from-start"),
+                    (true, "menu-view-anim-resume"),
+                ] {
+                    let action = Action::SetAnimResume(on);
+                    let mut item = check(ui, s.anim_resume == on, key, action);
+                    if on {
+                        item = item.on_hover_text(t("menu-view-anim-resume-tip"));
+                    }
+                    if item.clicked() {
+                        actions.push(action);
+                    }
                 }
             }
             Menu::ToolbarOption => {
