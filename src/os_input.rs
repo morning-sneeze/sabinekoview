@@ -3,7 +3,7 @@
 //! - テンキーの数字（NumLock がオンのとき）。egui では、上に並んだ数字キーと同じに見える。
 //! - ウィンドウの枠の上での X1・X2 ボタン（Windows だけ）。
 
-use egui::Key;
+use egui::{Key, Modifiers};
 
 use crate::keymap::Button;
 
@@ -100,6 +100,31 @@ pub fn take() -> Vec<OsInput> {
     Vec::new()
 }
 
+/// 文字の入力欄などでの、切り取り・コピー・貼り付け。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clipboard {
+    Cut,
+    Copy,
+    Paste,
+}
+
+/// 切り取り・コピー・貼り付けのキーか。egui-winit の決め方に合わせてある。
+/// Shift+Delete などの古くからの組み合わせは、Windows だけ（`windows`）。
+pub fn clipboard(key: Key, m: Modifiers, windows: bool) -> Option<Clipboard> {
+    match key {
+        Key::Cut => Some(Clipboard::Cut),
+        Key::Copy => Some(Clipboard::Copy),
+        Key::Paste => Some(Clipboard::Paste),
+        Key::X if m.command_only() => Some(Clipboard::Cut),
+        Key::C if m.command_only() => Some(Clipboard::Copy),
+        Key::V if m.command_only() => Some(Clipboard::Paste),
+        Key::Delete if windows && m.shift => Some(Clipboard::Cut),
+        Key::Insert if windows && m.ctrl => Some(Clipboard::Copy),
+        Key::Insert if windows && m.shift => Some(Clipboard::Paste),
+        _ => None,
+    }
+}
+
 /// 届いたキーが、テンキーで押されたものならテンキーにする。
 pub fn button(key: Key) -> Button {
     let numpad = match key {
@@ -149,4 +174,28 @@ fn is_numpad_down(button: Button) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn is_numpad_down(_button: Button) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_keys() {
+        let (ctrl, shift) = (Modifiers::CTRL | Modifiers::COMMAND, Modifiers::SHIFT);
+        for windows in [false, true] {
+            assert_eq!(clipboard(Key::X, ctrl, windows), Some(Clipboard::Cut));
+            assert_eq!(clipboard(Key::C, ctrl, windows), Some(Clipboard::Copy));
+            assert_eq!(clipboard(Key::V, ctrl, windows), Some(Clipboard::Paste));
+            assert_eq!(clipboard(Key::C, ctrl | shift, windows), None);
+            assert_eq!(clipboard(Key::Delete, Modifiers::NONE, windows), None);
+            let old = |c| windows.then_some(c);
+            assert_eq!(clipboard(Key::Delete, shift, windows), old(Clipboard::Cut));
+            assert_eq!(clipboard(Key::Insert, ctrl, windows), old(Clipboard::Copy));
+            assert_eq!(
+                clipboard(Key::Insert, shift, windows),
+                old(Clipboard::Paste)
+            );
+        }
+    }
 }

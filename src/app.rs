@@ -29,7 +29,7 @@ use crate::keymap::{Keymap, Shortcut};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::manga::{Join, Pages};
 use crate::mouse::{self, Drag, Mouse, MouseMap};
-use crate::os_input::{self, OsInput};
+use crate::os_input::{self, Clipboard, OsInput};
 use crate::os_open;
 use crate::raise;
 use crate::resample::{Method, Params, Region};
@@ -98,6 +98,38 @@ const ACTIVATING_CLICK_SECONDS: f64 = 0.15;
 const HISTORY_LABEL_CHARS: usize = 40;
 /// 一覧の端に着いた音を、続けて鳴らさない間隔（秒）。
 const END_SOUND_INTERVAL_SECONDS: f64 = 0.5;
+
+/// 割り当てに使わなかった切り取り・コピー・貼り付けのキーを、入力欄などが受け取る形に替える。
+fn clipboard_events(ctx: &egui::Context, windows: bool) {
+    let mut paste = false;
+    ctx.input_mut(|i| {
+        i.events.retain_mut(|e| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = *e
+            else {
+                return true;
+            };
+            match os_input::clipboard(key, modifiers, windows) {
+                Some(Clipboard::Cut) => *e = egui::Event::Cut,
+                Some(Clipboard::Copy) => *e = egui::Event::Copy,
+                Some(Clipboard::Paste) => {
+                    paste = true;
+                    return false;
+                }
+                None => {}
+            }
+            true
+        });
+    });
+    // クリップボードの中身は、eframe が読んで次の描画で渡してくる。
+    if paste {
+        ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+    }
+}
 
 /// 数値の欄に入力を向け、中身をすべて選ぶ（そのまま打てば置き換わる）。
 pub fn focus_number(ctx: &egui::Context, response: &egui::Response) {
@@ -2631,6 +2663,7 @@ impl SabiApp {
                 }
             });
         });
+        clipboard_events(ctx, cfg!(windows));
         if capturing {
             // 修飾キーだけのものは飛ばして、組み合わせのキーを待つ。
             let key = pressed.into_iter().find(|k| k.is_usable());
@@ -4418,6 +4451,53 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 入力欄を選んで全体を選択し、キーを1つ押したあとの中身と、アプリへの貼り付けの頼み。
+    fn press_in_text_edit(key: Key, modifiers: Modifiers) -> (String, bool) {
+        let ctx = egui::Context::default();
+        let mut text = "abc".to_owned();
+        let mut paste = false;
+        for step in 0..3 {
+            let mut input = egui::RawInput::default();
+            if step == 2 {
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                clipboard_events(ui.ctx(), true);
+                let response = ui.text_edit_singleline(&mut text);
+                if step == 0 {
+                    focus_number(ui.ctx(), &response);
+                }
+            });
+            output.textures_delta.clear();
+            paste |= output.viewport_output.values().any(|v| {
+                v.commands
+                    .iter()
+                    .any(|c| matches!(c, ViewportCommand::RequestPaste))
+            });
+        }
+        (text, paste)
+    }
+
+    #[test]
+    fn clipboard_keys_work_in_text_edits() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let press = press_in_text_edit;
+        assert_eq!(press(Key::X, ctrl), (String::new(), false));
+        assert_eq!(press(Key::Delete, Modifiers::SHIFT), (String::new(), false));
+        assert_eq!(press(Key::C, ctrl), ("abc".to_owned(), false));
+        assert_eq!(press(Key::V, ctrl), ("abc".to_owned(), true));
+        assert_eq!(
+            press(Key::Insert, Modifiers::SHIFT),
+            ("abc".to_owned(), true)
+        );
+    }
 
     #[test]
     fn prefetch_count_follows_image_size() {

@@ -199,6 +199,9 @@ fn main() -> eframe::Result {
     let mut options = eframe::NativeOptions {
         viewport,
         centered: position.is_none(),
+        // 任せると、Shift+Delete や Ctrl+C などがキーとして届かず、割り当てが効かない。
+        // 文字の入力欄などのための切り取りや貼り付けは、`os_input::clipboard` で補う。
+        clipboard_shortcuts: false,
         ..Default::default()
     };
 

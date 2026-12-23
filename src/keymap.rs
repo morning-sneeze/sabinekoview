@@ -266,6 +266,24 @@ mod tests {
         assert_eq!(map.action(key("Ctrl+Shift+M")), Some(Action::ToggleMenuBar));
     }
 
+    /// 元に戻せない直接の削除は、Shift+Delete だけに割り当てる。
+    #[test]
+    fn only_shift_delete_deletes_forever() {
+        let map = Keymap::new(&KeySettings::new());
+        assert_eq!(map.action(key("Delete")), Some(Action::DeleteFile));
+        assert_eq!(map.action(key("Shift+Delete")), Some(Action::DeleteForever));
+        assert_eq!(
+            map.actions
+                .values()
+                .filter(|a| **a == Action::DeleteForever)
+                .count(),
+            1
+        );
+        for k in ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+Insert", "Shift+Insert"] {
+            assert_eq!(map.action(key(k)), None, "{k}");
+        }
+    }
+
     #[test]
     fn changed_keys_win_and_defaults_are_not_stored() {
         let mut s = KeySettings::new();
