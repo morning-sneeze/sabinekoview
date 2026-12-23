@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light dark;
+  --back: #fbfaf8; --text: #26221e; --soft: #6d645b; --line: #ddd6cd; --link: #9a4a12; --code: #f0ebe4;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --back: #1b1917; --text: #e8e3dc; --soft: #a89e93; --line: #3a3530; --link: #f0a064; --code: #2a2623; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 70rem;
+  display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 0 3rem;
+  background: var(--back); color: var(--text);
+  font: 1rem/1.8 system-ui, "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+}
+header { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+h1 { font-size: 1.7rem; margin: 0 0 1.5rem; }
+h2 { font-size: 1.35rem; margin: 3rem 0 .75rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+main { max-width: 44rem; }
+nav { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: .92rem; }
+nav h2 { font-size: .85rem; margin: 0 0 .5rem; border: 0; color: var(--soft); }
+nav ol { list-style: none; margin: 0; padding: 0; }
+nav a { display: block; padding: .15rem 0; text-decoration: none; }
+a { color: var(--link); }
+nav a:hover { text-decoration: underline; }
+p, ul { margin: .75rem 0; }
+ul { padding-left: 1.4rem; }
+li { margin: .3rem 0; }
+table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .95rem; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 600; font-size: .85rem; }
+th:first-child, td:first-child { width: 55%; }
+code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
+@media (max-width: 50rem) {
+  body { display: block; }
+  nav { position: static; max-height: none; margin-bottom: 1rem; }
+}
+@media print {
+  body { display: block; }
+  nav { display: none; }
+}

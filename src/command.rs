@@ -141,6 +141,10 @@ pub enum Action {
     AnimPrevFrame,
     SetLanguage(LanguageSetting),
     ShowAbout,
+    /// ヘルプをブラウザーで開く。
+    ShowHelp,
+    /// 「キーとマウスの一覧」を出す。
+    ShowInputList,
     ShowSettings,
     /// キーとマウスの設定を、このタブで開く。
     ShowInput(InputTab),
@@ -1233,6 +1237,14 @@ pub static COMMANDS: &[Command] = {
             "wallpaper_remove",
             "command-wallpaper-remove",
             A::RemoveWallpaper,
+            &[],
+        ),
+        c(Group::Other, "help", "menu-help", A::ShowHelp, &["F1"]),
+        c(
+            Group::Other,
+            "input_list",
+            "menu-input-list",
+            A::ShowInputList,
             &[],
         ),
         c(Group::Other, "about", "menu-other-about", A::ShowAbout, &[]),

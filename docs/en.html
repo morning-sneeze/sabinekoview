@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SabiNekoView Help</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --back: #fbfaf8; --text: #26221e; --soft: #6d645b; --line: #ddd6cd; --link: #9a4a12; --code: #f0ebe4;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --back: #1b1917; --text: #e8e3dc; --soft: #a89e93; --line: #3a3530; --link: #f0a064; --code: #2a2623; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 70rem;
+  display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 0 3rem;
+  background: var(--back); color: var(--text);
+  font: 1rem/1.8 system-ui, "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+}
+header { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+h1 { font-size: 1.7rem; margin: 0 0 1.5rem; }
+h2 { font-size: 1.35rem; margin: 3rem 0 .75rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+main { max-width: 44rem; }
+nav { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: .92rem; }
+nav h2 { font-size: .85rem; margin: 0 0 .5rem; border: 0; color: var(--soft); }
+nav ol { list-style: none; margin: 0; padding: 0; }
+nav a { display: block; padding: .15rem 0; text-decoration: none; }
+a { color: var(--link); }
+nav a:hover { text-decoration: underline; }
+p, ul { margin: .75rem 0; }
+ul { padding-left: 1.4rem; }
+li { margin: .3rem 0; }
+table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .95rem; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 600; font-size: .85rem; }
+th:first-child, td:first-child { width: 55%; }
+code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
+@media (max-width: 50rem) {
+  body { display: block; }
+  nav { position: static; max-height: none; margin-bottom: 1rem; }
+}
+@media print {
+  body { display: block; }
+  nav { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>SabiNekoView Help</h1>
+<a id="other" href="ja.html" lang="ja" hidden>日本語</a>
+</header>
+<nav aria-label="Contents">
+<h2>Contents</h2>
+<ol>
+<li><a href="#s1">Opening images</a></li>
+<li><a href="#s2">Moving to other images</a></li>
+<li><a href="#s3">Changing how images are shown</a></li>
+<li><a href="#s4">Working with files</a></li>
+<li><a href="#s5">Setting the wallpaper</a></li>
+<li><a href="#s6">Default keys</a></li>
+<li><a href="#s7">Default mouse actions</a></li>
+<li><a href="#s8">Launch options</a></li>
+<li><a href="#s9">Where the settings are saved</a></li>
+<li><a href="#s10">If something goes wrong</a></li>
+</ol>
+</nav>
+<main>
+<p>SabiNekoView is an image viewer for going through the images in folders and archives with the keyboard and mouse. It runs on Windows and Linux.</p>
+<p>The keys and mouse actions on this page are the ones assigned at first. To see your own assignments after changing them, choose "Other &gt; List of keys and mouse actions".</p>
+<h2 id="s1">Opening images</h2>
+<p>You can open images in any of these ways.</p>
+<ul>
+<li>Drop an image file, a folder or an archive on the window.</li>
+<li>Choose one with "File &gt; Open".</li>
+<li>Register the app with "Other &gt; File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.</li>
+<li>Choose "File &gt; Paste image from clipboard" to show a copied image in a new window.</li>
+</ul>
+<p>After that, the → and ← keys or the wheel move through the images in the same folder. When the contents of the folder change, the list follows by itself.</p>
+<h3>Supported formats</h3>
+<table><thead><tr><th>Kind</th><th>Formats</th></tr></thead><tbody>
+<tr><td>Images</td><td>BMP, GIF, JPEG, PNG, APNG, WebP, JPEG XL, SVG</td></tr>
+<tr><td>Archives</td><td>zip (cbz), 7z (cb7), tar (cbt), tar.gz, tar.bz2, tar.xz</td></tr>
+</tbody></table>
+<p>An archive is shown like a folder, without unpacking it. Archives with a password, RAR, and archives inside archives are not supported.</p>
+<h2 id="s2">Moving to other images</h2>
+<p>These are in the "List" menu.</p>
+<ul>
+<li>Move to the <strong>previous, next, first or last file</strong>. "Skip back" and "Skip forward" pass over a set number of files.</li>
+<li><strong>Previous and next image folder</strong> look for folders and archives with images, across levels. <strong>Previous and next folder at the same level</strong> only go through folders at the same depth.</li>
+<li><strong>Jump</strong> lets you pick a file with a slider or by number.</li>
+<li><strong>Sort files</strong> orders the files by name, date, size or extension, or shuffles them. On Windows, "Same as Explorer" uses the order of the open Explorer window.</li>
+<li><strong>Slideshow</strong> moves to the next image after a set time.</li>
+</ul>
+<p>Recent files and bookmarks are in the "File" menu. A bookmark takes you straight back to a file, even to a page inside an archive.</p>
+<p>"View &gt; Thumbnails" shows the images of the folder as small pictures to choose from.</p>
+<h2 id="s3">Changing how images are shown</h2>
+<p>These are in the "View" menu.</p>
+<ul>
+<li><strong>Display options</strong> choose whether to fit the image to the window, show it at its original size, or fit the window to the image.</li>
+<li><strong>Fit options</strong> choose whether to fit the whole image, its width or its height.</li>
+<li><strong>Rotate options</strong> can also rotate only portrait or only landscape images.</li>
+<li>To <strong>zoom</strong>, you can also hold Ctrl and turn the wheel, or pinch on a touchpad. "Lock zoom" keeps the same ratio for the next images.</li>
+<li>When the image is larger than the window, drag with the left button to scroll. With "Hover scroll", moving the cursor is enough.</li>
+<li><strong>Image quality</strong> chooses how images are enlarged and shrunk. If you are not sure, leave it as it is.</li>
+</ul>
+<h3>Manga mode</h3>
+<p>Shows two images side by side, like an open book. You can read right to left or left to right. Covers and landscape images can be shown alone.</p>
+<p>If the pairs are off by one, use "Forward one page" or "Back one page".</p>
+<h3>Animation</h3>
+<p>GIF, APNG, WebP and JPEG XL animations are played. While paused, you can step through the frames in both directions.</p>
+<h2 id="s4">Working with files</h2>
+<p>The "File" menu can rename, move, copy and delete the current file.</p>
+<ul>
+<li>You can register up to 10 folders for moving and copying, and assign keys to them.</li>
+<li>"Delete" puts the file in the trash. "Delete permanently" does not, and cannot be undone.</li>
+<li>Files inside an archive can be copied out, but not renamed, moved or deleted.</li>
+<li>"Open with another app" holds up to 9 apps that you use often.</li>
+<li>"Open another window" opens the same file in another window, or sends just the image you see to a new window.</li>
+</ul>
+<h2 id="s5">Setting the wallpaper</h2>
+<p>"Other &gt; Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.</p>
+<p>The wallpaper image is kept in the same folder as the settings file. "Delete the wallpaper file" removes it, but if that file is in use, your wallpaper may disappear.</p>
+<h2 id="s6">Default keys</h2>
+<p>Change them with "Other &gt; Keys". <code>Num</code> means the numeric keypad with NumLock on.</p>
+<h3>File</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Open</td><td>O</td></tr>
+<tr><td>Reload</td><td>Shift+R</td></tr>
+<tr><td>Rename</td><td>F2</td></tr>
+<tr><td>Move</td><td>F7</td></tr>
+<tr><td>Copy</td><td>F8</td></tr>
+<tr><td>Delete</td><td>Delete</td></tr>
+<tr><td>Delete permanently (skip the trash)</td><td>Shift+Delete</td></tr>
+<tr><td>Add Bookmark</td><td>B</td></tr>
+<tr><td>Show Bookmarks</td><td>Shift+B</td></tr>
+<tr><td>Exit</td><td>Esc</td></tr>
+</tbody></table>
+<h3>Open with another app</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Open with app 1</td><td>Ctrl+1</td></tr>
+<tr><td>Open with app 2</td><td>Ctrl+2</td></tr>
+<tr><td>Open with app 3</td><td>Ctrl+3</td></tr>
+<tr><td>Open with app 4</td><td>Ctrl+4</td></tr>
+<tr><td>Open with app 5</td><td>Ctrl+5</td></tr>
+<tr><td>Open with app 6</td><td>Ctrl+6</td></tr>
+<tr><td>Open with app 7</td><td>Ctrl+7</td></tr>
+<tr><td>Open with app 8</td><td>Ctrl+8</td></tr>
+<tr><td>Open with app 9</td><td>Ctrl+9</td></tr>
+</tbody></table>
+<h3>Edit</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>File name</td><td>Ctrl+N</td></tr>
+<tr><td>Full path</td><td>Ctrl+Shift+N</td></tr>
+<tr><td>Folder name</td><td>Alt+N</td></tr>
+<tr><td>Folder path</td><td>Shift+Alt+N</td></tr>
+</tbody></table>
+<h3>List</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Previous file</td><td>BackSpace / Num.</td></tr>
+<tr><td>Next file</td><td>Space / Num0</td></tr>
+<tr><td>Skip back</td><td>Ctrl+PageUp</td></tr>
+<tr><td>Skip forward</td><td>Ctrl+PageDown</td></tr>
+<tr><td>First file</td><td>Ctrl+Home</td></tr>
+<tr><td>Last file</td><td>Ctrl+End</td></tr>
+<tr><td>Jump to a random file</td><td>Ctrl+M</td></tr>
+<tr><td>Previous image folder</td><td>↑</td></tr>
+<tr><td>Next image folder</td><td>↓</td></tr>
+<tr><td>Previous folder at the same level</td><td>Ctrl+↑</td></tr>
+<tr><td>Next folder at the same level</td><td>Ctrl+↓</td></tr>
+<tr><td>Parent folder</td><td>Ctrl+BackSpace</td></tr>
+<tr><td>Jump</td><td>J</td></tr>
+<tr><td>Slideshow</td><td>A</td></tr>
+<tr><td>Slideshow (without the dialog)</td><td>Shift+A</td></tr>
+<tr><td>Refresh file list</td><td>F5</td></tr>
+</tbody></table>
+<h3>View</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Full screen</td><td>Enter</td></tr>
+<tr><td>Zoom in</td><td>+ / = / ;</td></tr>
+<tr><td>Zoom out</td><td>-</td></tr>
+<tr><td>Zoom (set ratio)</td><td>Shift+Z</td></tr>
+<tr><td>Lock zoom</td><td>Shift+L</td></tr>
+<tr><td>Original size</td><td>G</td></tr>
+<tr><td>Fit to window</td><td>F</td></tr>
+<tr><td>Hover scroll</td><td>Ctrl+H</td></tr>
+<tr><td>Image information</td><td>I</td></tr>
+<tr><td>Show as a grid</td><td>T</td></tr>
+<tr><td>Show along the bottom</td><td>Shift+T</td></tr>
+</tbody></table>
+<h3>Window</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Minimize</td><td>M</td></tr>
+<tr><td>Caption (title bar)</td><td>Ctrl+Shift+C</td></tr>
+<tr><td>Menu bar</td><td>Ctrl+Shift+M</td></tr>
+<tr><td>Toolbar</td><td>Ctrl+Shift+T</td></tr>
+<tr><td>Status bar</td><td>Ctrl+Shift+S</td></tr>
+<tr><td>Scroll bars</td><td>Ctrl+Shift+L</td></tr>
+</tbody></table>
+<h3>Manga mode</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Manga mode</td><td>Ctrl+G</td></tr>
+<tr><td>Previous file (next when reading manga right to left)</td><td>←</td></tr>
+<tr><td>Next file (previous when reading manga right to left)</td><td>→</td></tr>
+</tbody></table>
+<h3>Animation</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Pause</td><td>/</td></tr>
+<tr><td>Next frame</td><td>.</td></tr>
+<tr><td>Previous frame</td><td>,</td></tr>
+</tbody></table>
+<h3>Other</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Settings</td><td>P</td></tr>
+<tr><td>Help</td><td>F1</td></tr>
+</tbody></table>
+<h3>Scroll</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Scroll left (a little)</td><td>Shift+←</td></tr>
+<tr><td>Scroll right (a little)</td><td>Shift+→</td></tr>
+<tr><td>Scroll up (a little)</td><td>Shift+↑</td></tr>
+<tr><td>Scroll down (a little)</td><td>Shift+↓</td></tr>
+<tr><td>Scroll left (half a screen)</td><td>Shift+PageUp</td></tr>
+<tr><td>Scroll right (half a screen)</td><td>Shift+PageDown</td></tr>
+<tr><td>Scroll up (half a screen)</td><td>PageUp</td></tr>
+<tr><td>Scroll down (half a screen)</td><td>PageDown</td></tr>
+<tr><td>Scroll left (to the edge)</td><td>Shift+Home</td></tr>
+<tr><td>Scroll right (to the edge)</td><td>Shift+End</td></tr>
+<tr><td>Scroll up (to the edge)</td><td>Home</td></tr>
+<tr><td>Scroll down (to the edge)</td><td>End</td></tr>
+</tbody></table>
+<h3>Scroll to a position</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Top left</td><td>Num7</td></tr>
+<tr><td>Top center</td><td>Num8</td></tr>
+<tr><td>Top right</td><td>Num9</td></tr>
+<tr><td>Middle left</td><td>Num4</td></tr>
+<tr><td>Middle center</td><td>Num5</td></tr>
+<tr><td>Middle right</td><td>Num6</td></tr>
+<tr><td>Bottom left</td><td>Num1</td></tr>
+<tr><td>Bottom center</td><td>Num2</td></tr>
+<tr><td>Bottom right</td><td>Num3</td></tr>
+</tbody></table>
+<h3>Show a menu</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Context menu</td><td>Application / Shift+F10</td></tr>
+<tr><td>Open with another app</td><td>X</td></tr>
+<tr><td>Display options</td><td>Y</td></tr>
+<tr><td>Set as wallpaper</td><td>W</td></tr>
+</tbody></table>
+<h2 id="s7">Default mouse actions</h2>
+<p>Change them with "Other &gt; Mouse".</p>
+<h3>Clicks and wheel</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Full screen</td><td>Left double click</td></tr>
+<tr><td>Context menu</td><td>Right click</td></tr>
+<tr><td>Exit</td><td>Middle click</td></tr>
+<tr><td>Exit</td><td>Middle double click</td></tr>
+<tr><td>Original size / fit to window</td><td>X2 click</td></tr>
+<tr><td>Original size / fit to window</td><td>X2 double click</td></tr>
+<tr><td>Previous file</td><td>Wheel up</td></tr>
+<tr><td>Next file</td><td>Wheel down</td></tr>
+</tbody></table>
+<h3>While holding the button: Left</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Scroll</td><td>Drag</td></tr>
+<tr><td>Scroll up (by the wheel amount)</td><td>Wheel up</td></tr>
+<tr><td>Scroll down (by the wheel amount)</td><td>Wheel down</td></tr>
+</tbody></table>
+<h3>While holding the button: Right</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Scroll left (by the wheel amount)</td><td>Wheel up</td></tr>
+<tr><td>Scroll right (by the wheel amount)</td><td>Wheel down</td></tr>
+</tbody></table>
+<h3>While holding the button: X1</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Zoom</td><td>Drag</td></tr>
+</tbody></table>
+<h3>Always available</h3>
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Zoom</td><td>Ctrl + wheel / pinch on a touchpad</td></tr>
+</tbody></table>
+<p>On a touch screen, swipe left or right to change files, use two fingers to zoom and scroll, and press and hold for the menu.</p>
+<h2 id="s8">Launch options</h2>
+<p>You can add these when starting the app from a shortcut or a command, together with the path of a file.</p>
+<table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>/slide</code></td><td>Starts the slideshow at once</td></tr>
+<tr><td><code>/getclip</code></td><td>Opens the image on the clipboard in a new window</td></tr>
+<tr><td><code>/blank</code></td><td>Starts without opening anything</td></tr>
+<tr><td><code>/newwnd</code></td><td>Opens another window even if the settings keep a single one</td></tr>
+<tr><td><code>/user=name</code></td><td>Starts with separate settings for that name</td></tr>
+</tbody></table>
+<p>Example: <code>sabinekoview /slide "C:\Photos"</code></p>
+<p>With <code>/user=name</code>, the settings and bookmarks are saved in <code>user/name/</code> in the folder of the program. Use it to keep different settings for different purposes.</p>
+<h2 id="s9">Where the settings are saved</h2>
+<p>The settings are saved in <code>sabinekoview.toml</code> in the folder of the program, and the bookmarks in <code>sabinekoview-bookmarks.toml</code>. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.</p>
+<p>The one exception is the file association, which is registered with the OS. After moving the program, register it again with "Other &gt; File associations". Before you stop using the app, press "Unregister" there.</p>
+<h2 id="s10">If something goes wrong</h2>
+<p><strong>The settings are not saved</strong></p>
+<p>The settings cannot be saved if the folder of the program is not writable. Keep the program in a folder you can write to, not in <code>Program Files</code> for example.</p>
+<p><strong>You want the original settings back</strong></p>
+<p>Close the app, then move <code>sabinekoview.toml</code> somewhere else or delete it.</p>
+<p><strong>The app does not start</strong></p>
+<p>If there is a file named <code>sabinekoview-error.log</code> in the folder of the program, it contains the reason.</p>
+<p><strong>The order of the images differs from Explorer</strong></p>
+<p>When you open a file from Explorer, the app uses the order of that window. Otherwise, choose "List &gt; Sort files &gt; Same as Explorer".</p>
+</main>
+<script>document.getElementById("other").hidden = !location.protocol.startsWith("http");</script>
+</body>
+</html>

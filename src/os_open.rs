@@ -25,6 +25,20 @@ pub fn open_folder(dir: &Path, on_error: impl FnOnce(String) + Send + 'static) {
     }
 }
 
+/// ファイルを、OS の関連付けで開く。`on_error` は `open_folder` と同じ。
+pub fn open_file(path: &Path, on_error: impl FnOnce(String) + Send + 'static) {
+    #[cfg(windows)]
+    if let Err(e) = shell_open(path.as_os_str()) {
+        on_error(e);
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        run_in_background(command, on_error);
+    }
+}
+
 /// 登録したアプリを起動する。`owner` は、OS が画面を出すときの親（Windows だけ）。
 /// 起動した後の失敗は、わかった時点で `on_error` に渡す。
 #[cfg(not(windows))]

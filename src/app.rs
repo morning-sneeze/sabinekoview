@@ -26,6 +26,7 @@ use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
 use crate::folder_watch::{self, FolderWatch, Scan};
 use crate::fonts;
+use crate::help::{self, ListDialog, ListOutcome};
 use crate::history;
 use crate::i18n::{I18n, Language};
 use crate::input_dialog::{InputDialog, InputTab};
@@ -540,6 +541,8 @@ pub struct SabiApp {
     /// 全画面で始めるときの覆い（first_paint.rs）を外すまでに、全画面で描いた回数。外したら None。
     covered_frames: Option<u32>,
     about_open: bool,
+    list_dialog: Option<ListDialog>,
+    help_error: Arc<Mutex<Option<String>>>,
     /// 設定のフォルダーを開けなかった理由（バージョン情報に出す）。別のスレッドから書く。
     about_error: Arc<Mutex<Option<String>>>,
     settings_dialog: Option<SettingsDialog>,
@@ -689,6 +692,8 @@ impl SabiApp {
             fullscreen_on_start: settings_fullscreen_on_start,
             covered_frames: (cfg!(windows) && settings_fullscreen_on_start).then_some(0),
             about_open: false,
+            list_dialog: None,
+            help_error: Arc::default(),
             about_error: Arc::default(),
             settings_dialog: None,
             title: String::new(),
@@ -2804,6 +2809,8 @@ impl SabiApp {
                     self.input_dialog = None;
                 } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
+                } else if self.list_dialog.is_some() {
+                    self.list_dialog = None;
                 } else if self.assoc_dialog.is_some() {
                     self.assoc_dialog = None;
                 } else if self.zoom_dialog.is_some() {
@@ -2912,6 +2919,8 @@ impl SabiApp {
                 self.settings.language = lang;
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
+            Action::ShowHelp => self.open_help(ctx),
+            Action::ShowInputList => self.list_dialog = Some(ListDialog::new()),
             Action::ShowAbout => {
                 self.about_open = true;
                 *self.about_error.lock().unwrap() = None;
@@ -2942,6 +2951,7 @@ impl SabiApp {
             || self.bookmarks_dialog.is_some()
             || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
+            || self.list_dialog.is_some()
             || self.settings_dialog.is_some()
             || self.input_dialog.is_some()
     }
@@ -3648,6 +3658,8 @@ impl SabiApp {
                     ("menu-other-keys", Action::ShowInput(InputTab::Keys)),
                     ("menu-other-mouse", Action::ShowInput(InputTab::Mouse)),
                     ("menu-other-assoc", Action::ShowAssoc),
+                    ("menu-help", Action::ShowHelp),
+                    ("menu-input-list", Action::ShowInputList),
                     ("menu-other-about", Action::ShowAbout),
                 ] {
                     if ui.add(button(key, action)).clicked() {
@@ -4616,6 +4628,48 @@ impl SabiApp {
         }
     }
 
+    /// 「キーとマウスの一覧」。
+    fn list_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.list_dialog else {
+            return;
+        };
+        let change = match dialog.show(ctx, &self.settings.input, &self.i18n) {
+            ListOutcome::Open => return,
+            ListOutcome::Close => None,
+            ListOutcome::ChangeKeys => Some(InputTab::Keys),
+            ListOutcome::ChangeMouse => Some(InputTab::Mouse),
+        };
+        self.list_dialog = None;
+        if let Some(tab) = change {
+            self.apply(ctx, Action::ShowInput(tab));
+        }
+    }
+
+    fn open_help(&mut self, ctx: &egui::Context) {
+        let dir = self.settings_path.as_deref().and_then(Path::parent);
+        let language = Language::resolve(self.settings.language, self.os_locale.as_deref());
+        let error = self.help_error.clone();
+        let repaint = ctx.clone();
+        let result = help::write_page(language, dir).map(|path| {
+            os_open::open_file(&path, move |e| {
+                *error.lock().unwrap() = Some(e);
+                repaint.request_repaint();
+            });
+        });
+        if let Err(e) = result {
+            *self.help_error.lock().unwrap() = Some(e);
+        }
+    }
+
+    /// ヘルプを開けなかったと分かったら、知らせる。
+    fn follow_help(&mut self, ctx: &egui::Context) {
+        let error = self.help_error.lock().unwrap().take();
+        if let Some(e) = error {
+            let text = self.i18n.tr_args("help-error", &[("reason", &e)]);
+            self.show_toast(ctx, text);
+        }
+    }
+
     fn about_window(&mut self, ctx: &egui::Context) {
         let text = self.i18n.tr_args(
             "about-text",
@@ -4670,6 +4724,7 @@ impl eframe::App for SabiApp {
         self.owner = files::owner_window(frame);
         self.follow_file_ops(ctx);
         self.follow_output(ctx);
+        self.follow_help(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -4791,6 +4846,7 @@ impl eframe::App for SabiApp {
             self.open_initial(&ctx, &p);
         }
         self.about_window(&ctx);
+        self.list_window(&ctx);
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);
