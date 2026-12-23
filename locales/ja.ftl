@@ -620,3 +620,16 @@ exif-copyright = 著作権
 exif-description = 説明
 exif-location = 場所（緯度, 経度）
 exif-altitude = 高度
+
+menu-bookmarks = しおり
+menu-bookmark-add = しおりを付ける
+menu-bookmark-list = しおりの一覧…
+bookmark-added = しおりを付けました：{ $name }
+bookmark-moved = しおりの先頭に移しました：{ $name }
+bookmark-error = しおりを保存できませんでした：{ $reason }
+bookmarks-title = しおり
+bookmarks-empty = しおりはまだありません。画像を開いて、「ファイル > しおり > しおりを付ける」で付けられます。
+bookmarks-missing = 見つかりません
+bookmarks-open = 開く
+bookmarks-rename = 名前を変更
+bookmarks-remove = 外す

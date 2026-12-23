@@ -37,7 +37,11 @@ pub fn name(file: &Path) -> String {
 
 /// `name` が長ければ真ん中を省く（番号や拡張子の付く終わりは残す）。
 pub fn short_name(file: &Path, max_chars: usize) -> String {
-    let name: Vec<char> = name(file).chars().collect();
+    short(&name(file), max_chars)
+}
+
+pub fn short(name: &str, max_chars: usize) -> String {
+    let name: Vec<char> = name.chars().collect();
     if name.len() <= max_chars {
         return name.into_iter().collect();
     }

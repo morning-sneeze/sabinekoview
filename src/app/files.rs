@@ -297,6 +297,11 @@ impl SabiApp {
                 if job.kind != Kind::Copy {
                     self.remove_from_list(ctx, &job.path);
                 }
+                if job.kind == Kind::Move
+                    && let Some(name) = job.path.file_name()
+                {
+                    self.move_bookmark(ctx, &job.path, &job.dir.join(name));
+                }
                 let key = match job.kind {
                     Kind::Move => "files-moved",
                     Kind::Copy => "files-copied",
@@ -351,6 +356,7 @@ impl SabiApp {
         self.cache.remove(path);
         history::rename(&mut self.history, path, &new);
         self.sync_history();
+        self.move_bookmark(ctx, path, &new);
         if self.files.renamed.0 != self.list.dir {
             self.files.renamed = (self.list.dir.clone(), Arc::default());
         }
@@ -362,6 +368,12 @@ impl SabiApp {
             self.rename_shown(ctx, Some(path), &new);
         }
         Ok(())
+    }
+
+    fn move_bookmark(&mut self, ctx: &egui::Context, old: &Path, new: &Path) {
+        if let Err(e) = self.bookmarks.follow(old, new) {
+            self.show_bookmark_error(ctx, &e);
+        }
     }
 
     /// 並べ方の条件に入れる、名前を変えたファイルの覚え。

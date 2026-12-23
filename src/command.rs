@@ -60,6 +60,12 @@ pub enum Action {
     /// 履歴の、この番号のフォルダーを開く。
     OpenHistory(usize),
     ClearHistory,
+    /// 表示中のファイルに、しおりを付ける。
+    AddBookmark,
+    /// しおりの一覧を出す。
+    ShowBookmarks,
+    /// この番号のしおりを開く。
+    OpenBookmark(usize),
     /// 表示中のファイルを読み直す。
     Reload,
     /// 一覧を読み直す。
@@ -253,6 +259,7 @@ pub enum Menu {
     List,
     Other,
     History,
+    Bookmarks,
     Zoom,
     DisplayOption,
     FitOption,
@@ -284,6 +291,7 @@ impl Menu {
             Menu::List => "menu-list",
             Menu::Other => "menu-other",
             Menu::History => "menu-file-history",
+            Menu::Bookmarks => "menu-bookmarks",
             Menu::Zoom => "menu-view-zoom",
             Menu::Quality => "menu-view-quality",
             Menu::Bars => "menu-view-bars",
@@ -438,6 +446,20 @@ pub static COMMANDS: &[Command] = {
             "menu-paste-image",
             A::PasteImage,
             &[],
+        ),
+        c(
+            Group::File,
+            "add_bookmark",
+            "menu-bookmark-add",
+            A::AddBookmark,
+            &["B"],
+        ),
+        c(
+            Group::File,
+            "bookmarks",
+            "menu-bookmark-list",
+            A::ShowBookmarks,
+            &["Shift+B"],
         ),
         c(Group::File, "exit", "menu-file-exit", A::Exit, &["Escape"]),
         c(
@@ -1350,6 +1372,13 @@ pub static COMMANDS: &[Command] = {
             "popup_history",
             "menu-file-history",
             A::Popup(Menu::History),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_bookmarks",
+            "menu-bookmarks",
+            A::Popup(Menu::Bookmarks),
             &[],
         ),
         c(

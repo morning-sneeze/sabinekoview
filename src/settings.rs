@@ -622,6 +622,21 @@ fn retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     f()
 }
 
+pub fn read_file(path: &Path) -> std::io::Result<String> {
+    retry(|| std::fs::read_to_string(path))
+}
+
+/// 書きかけで壊れないよう、一時ファイルに書いてから置き換える。
+pub fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+    let result =
+        retry(|| std::fs::write(&tmp, text)).and_then(|()| retry(|| std::fs::rename(&tmp, path)));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// 設定を保存する係。動いている間は裏のスレッドで保存し、終わるときは済むまで待つ。
 pub struct Saver {
     path: PathBuf,
@@ -671,7 +686,7 @@ impl Saver {
 impl Settings {
     /// 読み込む。ファイルが無い・壊れている場合は既定値を返す（壊れていたらその旨も返す）。
     pub fn load_from(path: &Path) -> (Self, Option<String>) {
-        match retry(|| std::fs::read_to_string(path)) {
+        match read_file(path) {
             Ok(text) => match toml::from_str::<Settings>(&text) {
                 Ok(s) => (s, None),
                 Err(e) => (Settings::default(), Some(e.to_string())),
@@ -693,14 +708,7 @@ impl Settings {
         if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
             return Ok(()); // 変わっていない。
         }
-        // 書きかけで壊れないよう、一時ファイルに書いてから置き換える。
-        let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-        let result = retry(|| std::fs::write(&tmp, &text))
-            .and_then(|()| retry(|| std::fs::rename(&tmp, path)));
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result
+        replace_file(path, &text)
     }
 }
 
