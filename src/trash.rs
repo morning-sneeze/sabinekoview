@@ -159,7 +159,7 @@ fn reserve(files: &Path, info: &Path, path: &Path) -> io::Result<(File, PathBuf,
 }
 
 /// URL と同じ書き方で、英数字と一部の記号のほかを %XX にする。
-fn encode(path: &OsStr) -> String {
+pub fn encode(path: &OsStr) -> String {
     let mut out = String::new();
     for &b in path.as_bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {

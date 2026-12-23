@@ -39,6 +39,8 @@ mod mouse;
 mod os_input;
 mod os_open;
 mod pick;
+#[cfg(target_os = "linux")]
+mod portal;
 mod raise;
 mod resample;
 mod scaler;
@@ -59,6 +61,7 @@ mod touch;
 mod trash;
 mod view;
 mod view_order;
+mod wallpaper;
 mod webp_anim;
 mod window_pos;
 

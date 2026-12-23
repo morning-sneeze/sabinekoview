@@ -2522,6 +2522,8 @@ impl SabiApp {
             | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
             Action::NewWindow(what) => self.new_window(ctx, what),
+            Action::SetWallpaper(placement) => self.set_wallpaper(ctx, placement),
+            Action::RemoveWallpaper => self.remove_wallpaper(ctx),
             Action::ShowSlide if self.slide.is_some() => self.stop_slide(ctx),
             Action::ShowSlide => {
                 if self.list.current().is_some() && self.slide_dialog.is_none() {
@@ -3637,7 +3639,9 @@ impl SabiApp {
                     actions.push(natural);
                 }
             }
+            Menu::Wallpaper => self.wallpaper_items(ui, actions),
             Menu::Other => {
+                self.submenu(ui, Menu::Wallpaper, actions);
                 self.submenu(ui, Menu::Language, actions);
                 for (key, action) in [
                     ("menu-other-settings", Action::ShowSettings),

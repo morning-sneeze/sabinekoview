@@ -6,6 +6,7 @@ use crate::input_dialog::InputTab;
 use crate::resample::Method;
 use crate::settings::{LanguageSetting, Settings, ThumbSize};
 use crate::view::{DisplayMode, FitOption, RotateOption};
+use crate::wallpaper::Placement;
 
 /// メニューやキーから起こす操作。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -144,6 +145,10 @@ pub enum Action {
     /// キーとマウスの設定を、このタブで開く。
     ShowInput(InputTab),
     ShowAssoc,
+    /// 表示中の画像を壁紙にする。
+    SetWallpaper(Placement),
+    /// 壁紙のために置いた画像を消す。
+    RemoveWallpaper,
     Exit,
 }
 
@@ -279,6 +284,8 @@ pub enum Menu {
     View,
     List,
     Other,
+    /// 「壁紙にする」。
+    Wallpaper,
     History,
     Bookmarks,
     Zoom,
@@ -312,6 +319,7 @@ impl Menu {
             Menu::View => "menu-view",
             Menu::List => "menu-list",
             Menu::Other => "menu-other",
+            Menu::Wallpaper => "menu-wallpaper",
             Menu::History => "menu-file-history",
             Menu::Bookmarks => "menu-bookmarks",
             Menu::Zoom => "menu-view-zoom",
@@ -1178,6 +1186,55 @@ pub static COMMANDS: &[Command] = {
             A::ShowInput(InputTab::Mouse),
             &[],
         ),
+        c(
+            Group::Other,
+            "wallpaper_center",
+            "command-wallpaper-center",
+            A::SetWallpaper(Placement::Center),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_tile",
+            "command-wallpaper-tile",
+            A::SetWallpaper(Placement::Tile),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_stretch",
+            "command-wallpaper-stretch",
+            A::SetWallpaper(Placement::Stretch),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_fill",
+            "command-wallpaper-fill",
+            A::SetWallpaper(Placement::Fill),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_fit",
+            "command-wallpaper-fit",
+            A::SetWallpaper(Placement::Fit),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_span",
+            "command-wallpaper-span",
+            A::SetWallpaper(Placement::Span),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "wallpaper_remove",
+            "command-wallpaper-remove",
+            A::RemoveWallpaper,
+            &[],
+        ),
         c(Group::Other, "about", "menu-other-about", A::ShowAbout, &[]),
         c(
             Group::Scroll,
@@ -1500,6 +1557,13 @@ pub static COMMANDS: &[Command] = {
             "menu-sort",
             A::Popup(Menu::Sort),
             &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_wallpaper",
+            "menu-wallpaper",
+            A::Popup(Menu::Wallpaper),
+            &["W"],
         ),
         c(
             Group::Popup,

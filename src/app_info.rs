@@ -20,6 +20,12 @@ pub fn bookmarks_file_name() -> String {
     format!("{APP_ID}-bookmarks.toml")
 }
 
+/// 壁紙にする画像の名前（設定ファイルと同じフォルダに置く）。
+/// 同じ名前のまま中身を替えても気づかないデスクトップがあるので、2つを交互に使う。
+pub fn wallpaper_file_names() -> [String; 2] {
+    [1, 2].map(|n| format!("{APP_ID}-wallpaper-{n}.png"))
+}
+
 /// 前の名前のときの設定ファイル。新しい名前のファイルが無ければ、これを読んで引き継ぐ
 /// （保存は新しい名前で行う）。
 pub const OLD_SETTINGS_FILE_NAMES: &[&str] = &["sabiview.toml"];
