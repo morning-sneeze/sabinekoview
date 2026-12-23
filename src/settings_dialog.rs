@@ -10,7 +10,7 @@ use egui::{Vec2, vec2};
 
 use crate::fonts;
 use crate::i18n::I18n;
-use crate::settings::{Corner, Settings, ZoomStepMode};
+use crate::settings::{Corner, EndAction, Settings, ZoomStepMode};
 use crate::view::{self, DisplayMode};
 
 /// 画面の中の、項目のまとまり。
@@ -20,15 +20,19 @@ enum Tab {
     Background,
     FileName,
     Window,
+    Move,
+    List,
     Font,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [
+    const ALL: [Tab; 7] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
         Tab::Window,
+        Tab::Move,
+        Tab::List,
         Tab::Font,
     ];
 
@@ -38,6 +42,8 @@ impl Tab {
             Tab::Background => "settings-tab-background",
             Tab::FileName => "settings-tab-filename",
             Tab::Window => "settings-tab-window",
+            Tab::Move => "settings-tab-move",
+            Tab::List => "settings-tab-list",
             Tab::Font => "settings-tab-font",
         }
     }
@@ -84,7 +90,15 @@ macro_rules! for_each_field {
             start_x,
             start_y,
             start_width,
-            start_height
+            start_height,
+            skip_count,
+            end_action,
+            end_sound,
+            next_when_gone,
+            watch_folder,
+            list_hidden,
+            list_system,
+            list_protected
         )
     };
 }
@@ -208,6 +222,8 @@ impl SettingsDialog {
                         Tab::Background => self.background_tab(ui, i18n),
                         Tab::FileName => self.filename_tab(ui, i18n),
                         Tab::Window => self.window_tab(ui, i18n, current),
+                        Tab::Move => self.move_tab(ui, i18n),
+                        Tab::List => self.list_tab(ui, i18n),
                         Tab::Font => self.font_tab(ui, i18n),
                     });
                 });
@@ -447,6 +463,46 @@ impl SettingsDialog {
                 }
             });
         });
+    }
+
+    fn move_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        with_hint(ui, &t("settings-skip-note"), |ui| {
+            row(ui, &t("settings-skip-count"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.skip_count)
+                        .range(1..=9999)
+                        .speed(0.1),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-end"));
+        for (action, key) in EndAction::ALL {
+            ui.radio_value(&mut d.end_action, action, t(key));
+        }
+        ui.checkbox(&mut d.end_sound, t("settings-end-sound"));
+    }
+
+    fn list_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        with_hint(ui, &t("settings-watch-note"), |ui| {
+            ui.checkbox(&mut d.watch_folder, t("settings-watch"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-gone"));
+        ui.radio_value(&mut d.next_when_gone, false, t("settings-gone-keep"));
+        ui.radio_value(&mut d.next_when_gone, true, t("settings-gone-next"));
+        ui.add_space(8.0);
+        ui.strong(t("settings-list-include"));
+        ui.checkbox(&mut d.list_hidden, t("settings-list-hidden"));
+        // この2つの属性は Windows にだけある。
+        if cfg!(windows) {
+            ui.checkbox(&mut d.list_system, t("settings-list-system"));
+            ui.checkbox(&mut d.list_protected, t("settings-list-protected"));
+        }
     }
 
     fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {

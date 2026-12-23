@@ -12,6 +12,7 @@ mod file_list;
 // Linux では使わないが、計算の部分のテストはどちらでも行う。
 #[cfg_attr(not(windows), allow(dead_code))]
 mod first_paint;
+mod folder_watch;
 mod fonts;
 mod gpu;
 mod i18n;
@@ -23,6 +24,7 @@ mod scaler;
 mod scrollbar;
 mod settings;
 mod settings_dialog;
+mod sound;
 mod toolbar;
 mod view;
 mod webp_anim;

@@ -15,8 +15,9 @@ use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
 use crate::assoc;
-use crate::file_list::{FileList, IMAGE_EXTENSIONS};
+use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated};
 use crate::first_paint::FirstPaint;
+use crate::folder_watch::{self, FolderWatch, Scan};
 use crate::fonts;
 use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
@@ -24,8 +25,9 @@ use crate::os_open;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
-use crate::settings::{self, Corner, LanguageSetting, Saver, Settings, ZoomStepMode};
+use crate::settings::{self, Corner, EndAction, LanguageSetting, Saver, Settings, ZoomStepMode};
 use crate::settings_dialog::SettingsDialog;
+use crate::sound;
 use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 
@@ -67,6 +69,9 @@ const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
+/// 一覧の端に着いた音を、続けて鳴らさない間隔（秒）。
+const END_SOUND_INTERVAL_SECONDS: f64 = 0.5;
+
 /// 関連付けのダイアログの中身。
 struct AssocDialog {
     status: assoc::Status,
@@ -100,6 +105,16 @@ enum Action {
     Prev,
     First,
     Last,
+    SkipNext,
+    SkipPrev,
+    RandomFile,
+    /// 表示中のファイルを読み直す。
+    Reload,
+    /// 一覧を読み直す。
+    RefreshList,
+    SetSort(SortKey),
+    ToggleSortReverse,
+    ToggleSortNatural,
     ZoomIn,
     ZoomOut,
     ToggleOriginalFit,
@@ -420,6 +435,16 @@ pub struct SabiApp {
     prescale_mark: (Option<Params>, f64),
 
     list: FileList,
+    /// フォルダーを見張る係。最初の画像を出してから作る（起動を遅らせないため）。
+    folder_watch: Option<FolderWatch>,
+    /// ランダムに並べるときの種。
+    random_seed: u64,
+    /// ウィンドウが手前にあったか（手前に来たときに、見張れない場所の一覧を読み直す）。
+    was_focused: bool,
+    /// 一覧の端に着いたときのダイアログ（開いていれば、+1 は最後、-1 は最初）。
+    end_dialog: Option<isize>,
+    /// 端に着いた音を、最後に鳴らした時刻（egui の時計で秒）。
+    end_sound_at: f64,
     image: Option<LoadedImage>,
     view: ViewState,
     checker: TextureHandle,
@@ -529,6 +554,11 @@ impl SabiApp {
             source_requested: None,
             prescale_mark: (None, 0.0),
             list: FileList::default(),
+            folder_watch: None,
+            random_seed: random_number(),
+            was_focused: true,
+            end_dialog: None,
+            end_sound_at: f64::NEG_INFINITY,
             image: None,
             view: ViewState::default(),
             checker,
@@ -620,15 +650,176 @@ impl SabiApp {
     }
 
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
-        match FileList::open(path) {
+        match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
                 self.list = list;
+                self.end_dialog = None;
                 self.request_current(ctx);
             }
             _ => {
                 let p = path.display().to_string();
                 self.error = Some(self.i18n.tr_args("error-not-image", &[("path", &p)]));
             }
+        }
+    }
+
+    fn list_rules(&self) -> ListRules {
+        self.settings.list_rules(self.random_seed)
+    }
+
+    /// 今のフォルダーと条件で見張り、変わっていたら一覧に反映する。
+    fn follow_folder(&mut self, ctx: &egui::Context) {
+        if self.folder_watch.is_none() {
+            // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから始める。
+            if self.list.dir.as_os_str().is_empty() || self.is_waiting() {
+                return;
+            }
+            let repaint = ctx.clone();
+            self.folder_watch = Some(FolderWatch::new(move || repaint.request_repaint()));
+        }
+        let target = folder_watch::Target {
+            dir: self.list.dir.clone(),
+            rules: self.list_rules(),
+            watch: self.settings.watch_folder,
+        };
+        let Some(watch) = &mut self.folder_watch else {
+            return;
+        };
+        watch.set_target(target);
+        // 見張れない場所（一部のネットワークの場所など）では、ウィンドウが手前に来たときに読み直す。
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.was_focused && !watch.is_watching() {
+            watch.rescan();
+        }
+        self.was_focused = focused;
+        while let Some(scan) = self.folder_watch.as_ref().and_then(FolderWatch::try_recv) {
+            self.apply_scan(ctx, scan);
+        }
+    }
+
+    /// 読み直した一覧に替える。
+    fn apply_scan(&mut self, ctx: &egui::Context, scan: Scan) {
+        let entries = match scan.entries {
+            Ok(entries) => entries,
+            // フォルダーごと無くなった。
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return, // 一時的に読めないなど。今の一覧のままにする。
+        };
+        // 中身が変わったファイルの先読みは、古いので捨てる。
+        self.cache.retain(|p, _| !scan.changed.contains(p));
+        let old = self.list.current().map(Path::to_path_buf);
+        let keep = !self.settings.next_when_gone;
+        let rules = &scan.target.rules;
+        match self.list.update(entries, rules, &scan.renames, keep) {
+            Updated::Kept => {
+                // 書いている途中で開いて読めなかった（途中までだった）ものは、読み直す。
+                let incomplete =
+                    self.error.is_some() || self.image.as_ref().is_some_and(|img| img.truncated);
+                if incomplete && old.is_some_and(|p| scan.changed.contains(&p)) {
+                    self.request_current(ctx);
+                }
+            }
+            Updated::Renamed(new) => self.rename_shown(ctx, old.as_deref(), &new),
+            Updated::Moved if self.list.current().is_some() => self.request_current(ctx),
+            Updated::Moved => {
+                // 1つも無くなった。
+                self.pending_path = None;
+                self.image = None;
+                self.scaled = None;
+                self.error = None;
+            }
+        }
+        self.prefetch_neighbors(ctx);
+        ctx.request_repaint();
+    }
+
+    /// 表示中のファイルの名前が変わった。読み直さずに、覚えている場所だけを直す。
+    fn rename_shown(&mut self, ctx: &egui::Context, old: Option<&Path>, new: &Path) {
+        match &mut self.image {
+            Some(img) if Some(img.path.as_path()) == old && self.pending_path.is_none() => {
+                img.path = new.to_path_buf();
+                if let Some(scaled) = &mut self.scaled {
+                    scaled.key.path = new.to_path_buf();
+                }
+                // 頼んである仕事は、前の名前のものなので頼み直す。
+                self.scale_requested = None;
+                self.source_requested = None;
+            }
+            _ => self.request_current(ctx),
+        }
+    }
+
+    /// 一覧の最後（`direction` が +1）か最初（-1）に着いていて、それ以上進めない。
+    fn reached_end(&mut self, ctx: &egui::Context, direction: isize) {
+        if self.list.current().is_none() || self.end_dialog.is_some() {
+            return;
+        }
+        if self.settings.end_sound {
+            // キーを押し続けたとき、鳴り続けないようにする。
+            let now = ctx.input(|i| i.time);
+            if now - self.end_sound_at > END_SOUND_INTERVAL_SECONDS {
+                self.end_sound_at = now;
+                sound::beep();
+            }
+        }
+        match self.settings.end_action {
+            EndAction::Dialog => self.end_dialog = Some(direction),
+            EndAction::Stay => {}
+            EndAction::Loop => self.go_to_other_end(ctx, direction),
+        }
+    }
+
+    /// 反対の端のファイルに移る。
+    fn go_to_other_end(&mut self, ctx: &egui::Context, direction: isize) {
+        let moved = if direction > 0 {
+            self.list.go_first()
+        } else {
+            self.list.go_last()
+        };
+        if moved {
+            self.request_current(ctx);
+        }
+    }
+
+    /// 一覧の端に着いたときのダイアログ。
+    fn end_window(&mut self, ctx: &egui::Context) {
+        let Some(direction) = self.end_dialog else {
+            return;
+        };
+        let t = |k: &str| self.i18n.tr(k);
+        let (title, text, other) = if direction > 0 {
+            ("end-title-last", "end-text-last", "end-go-first")
+        } else {
+            ("end-title-first", "end-text-first", "end-go-last")
+        };
+        let mut open = true;
+        let mut go = false;
+        let mut close = false;
+        egui::Window::new(t(title))
+            .id(egui::Id::unique("end-dialog"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(dialog_frame(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(t(text));
+                ui.add_space(DIALOG_SPACING);
+                ui.horizontal(|ui| {
+                    let size = Vec2::new(DIALOG_BUTTON_WIDTH, 0.0);
+                    let first = egui::Button::new(t(other)).min_size(size);
+                    go = ui.add(first.shortcut_text("Enter")).clicked();
+                    let cancel = egui::Button::new(t("button-close")).min_size(size);
+                    close = ui.add(cancel.shortcut_text("Esc")).clicked();
+                });
+            });
+        go |= ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        if go || close || !open {
+            self.end_dialog = None;
+        }
+        if go {
+            self.go_to_other_end(ctx, direction);
         }
     }
 
@@ -771,7 +962,7 @@ impl SabiApp {
             .map_or(0, |img| img.width as u64 * img.height as u64 * 4);
         let neighbors: Vec<PathBuf> = neighbor_offsets(self.direction, prefetch_range(bytes))
             .filter_map(|d| i.checked_add_signed(d))
-            .filter_map(|j| self.list.files.get(j).cloned())
+            .filter_map(|j| self.list.path_at(j).map(Path::to_path_buf))
             .collect();
         let old: Vec<_> = self
             .cache
@@ -1050,7 +1241,7 @@ impl SabiApp {
         let near = |p: &Path| {
             let lo = target.saturating_sub(ON_THE_WAY_RANGE);
             let hi = (target + ON_THE_WAY_RANGE + 1).min(self.list.len());
-            (lo..hi).find(|&j| self.list.files[j] == p)
+            (lo..hi).find(|&j| self.list.path_at(j) == Some(p))
         };
         let Some(at) = near(path) else { return false };
         match near(&shown.path) {
@@ -1065,7 +1256,7 @@ impl SabiApp {
         self.list.index.is_some_and(|i| {
             neighbor_offsets(self.direction, PREFETCH_RANGE)
                 .filter_map(|d| i.checked_add_signed(d))
-                .any(|j| self.list.files.get(j).is_some_and(|p| p == path))
+                .any(|j| self.list.path_at(j) == Some(path))
         })
     }
 
@@ -1338,22 +1529,52 @@ impl SabiApp {
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Next | Action::Prev | Action::First | Action::Last => {
-                self.direction = if matches!(action, Action::Prev | Action::First) {
-                    -1
-                } else {
-                    1
+            Action::Next
+            | Action::Prev
+            | Action::First
+            | Action::Last
+            | Action::SkipNext
+            | Action::SkipPrev
+            | Action::RandomFile => {
+                let skip = self.settings.skip_count.max(1) as isize;
+                // 進む向きと、端で止まったときに知らせるか。
+                let (direction, moved, tells_end) = match action {
+                    Action::Next => (1, self.list.step(1), true),
+                    Action::Prev => (-1, self.list.step(-1), true),
+                    Action::SkipNext => (1, self.list.step(skip), true),
+                    Action::SkipPrev => (-1, self.list.step(-skip), true),
+                    Action::First => (-1, self.list.go_first(), false),
+                    Action::Last => (1, self.list.go_last(), false),
+                    _ => (1, self.list.go_random(random_number()), false),
                 };
-                let moved = match action {
-                    Action::Next => self.list.step(1),
-                    Action::Prev => self.list.step(-1),
-                    Action::First => self.list.go_first(),
-                    _ => self.list.go_last(),
-                };
+                self.direction = direction;
                 if moved {
+                    self.end_dialog = None;
+                    self.request_current(ctx);
+                } else if tells_end {
+                    self.reached_end(ctx, direction);
+                }
+            }
+            Action::Reload => {
+                if let Some(path) = self.list.current().map(Path::to_path_buf) {
+                    self.cache.remove(&path);
                     self.request_current(ctx);
                 }
             }
+            Action::RefreshList => {
+                if let Some(watch) = &self.folder_watch {
+                    watch.rescan();
+                }
+            }
+            Action::SetSort(sort) => {
+                self.settings.sort = sort;
+                if sort == SortKey::Random {
+                    // 選ぶたびに並べ直す。
+                    self.random_seed = random_number();
+                }
+            }
+            Action::ToggleSortReverse => self.settings.sort_reverse = !self.settings.sort_reverse,
+            Action::ToggleSortNatural => self.settings.sort_natural = !self.settings.sort_natural,
             Action::ZoomIn | Action::ZoomOut => {
                 if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
                     let up = action == Action::ZoomIn;
@@ -1450,7 +1671,9 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.settings_dialog.is_some() {
+                if self.end_dialog.is_some() {
+                    self.end_dialog = None;
+                } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
                 } else if self.assoc_dialog.is_some() {
                     self.assoc_dialog = None;
@@ -1586,6 +1809,10 @@ impl SabiApp {
             (none, Key::Backspace, Action::Prev),
             (ctrl, Key::Home, Action::First),
             (ctrl, Key::End, Action::Last),
+            (ctrl, Key::PageUp, Action::SkipPrev),
+            (ctrl, Key::PageDown, Action::SkipNext),
+            (ctrl, Key::M, Action::RandomFile),
+            (none, Key::F5, Action::RefreshList),
             // スクロール
             (shift, Key::ArrowLeft, Action::Scroll(Left, Small)),
             (shift, Key::ArrowRight, Action::Scroll(Right, Small)),
@@ -1620,6 +1847,7 @@ impl SabiApp {
             (ctrl_shift, Key::T, Action::ToggleToolbar),
             (ctrl_shift, Key::L, Action::ToggleScrollBars),
             // ファイル
+            (shift, Key::R, Action::Reload),
             (none, Key::Escape, Action::Exit),
         ];
         // egui は余分な Shift・Alt を無視して照合するので、修飾キーの多い割り当てから試す
@@ -1631,6 +1859,7 @@ impl SabiApp {
         let mut actions = Vec::new();
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
         let typing = self.zoom_dialog.is_some()
+            || self.end_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.settings_dialog.is_some();
         ctx.input_mut(|i| {
@@ -1645,7 +1874,7 @@ impl SabiApp {
                 let presses = i.count_and_consume_key(*m, *k);
                 // 描画が遅れてキー入力がたまっても、前後への移動は押した回数だけ進める。
                 let n = match a {
-                    Action::Next | Action::Prev => presses,
+                    Action::Next | Action::Prev | Action::SkipNext | Action::SkipPrev => presses,
                     _ => presses.min(1),
                 };
                 actions.extend(std::iter::repeat_n(*a, n));
@@ -1658,6 +1887,14 @@ impl SabiApp {
         let t = |k: &str| self.i18n.tr(k);
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t("menu-file"), |ui| {
+                let reload = egui::Button::new(t("menu-file-reload")).shortcut_text("Shift+R");
+                if ui
+                    .add_enabled(self.list.current().is_some(), reload)
+                    .clicked()
+                {
+                    actions.push(Action::Reload);
+                }
+                ui.separator();
                 if ui
                     .add(egui::Button::new(t("menu-file-exit")).shortcut_text("Esc"))
                     .clicked()
@@ -1939,9 +2176,15 @@ impl SabiApp {
                 for (key, action, shortcut) in [
                     ("menu-list-prev", Action::Prev, "BackSpace"),
                     ("menu-list-next", Action::Next, "Space"),
+                    ("menu-list-skip-prev", Action::SkipPrev, "Ctrl+PageUp"),
+                    ("menu-list-skip-next", Action::SkipNext, "Ctrl+PageDown"),
                     ("menu-list-first", Action::First, "Ctrl+Home"),
                     ("menu-list-last", Action::Last, "Ctrl+End"),
+                    ("menu-list-refresh", Action::RefreshList, "F5"),
                 ] {
+                    if action == Action::RefreshList {
+                        ui.separator();
+                    }
                     if ui
                         .add(egui::Button::new(t(key)).shortcut_text(shortcut))
                         .clicked()
@@ -1949,6 +2192,31 @@ impl SabiApp {
                         actions.push(action);
                     }
                 }
+                ui.menu_button(t("menu-sort"), |ui| {
+                    let s = &self.settings;
+                    for (sort, key) in SortKey::ALL {
+                        if ui.radio(s.sort == sort, t(key)).clicked() {
+                            actions.push(Action::SetSort(sort));
+                        }
+                    }
+                    ui.separator();
+                    for (value, key, action) in [
+                        (
+                            s.sort_reverse,
+                            "menu-sort-reverse",
+                            Action::ToggleSortReverse,
+                        ),
+                        (
+                            s.sort_natural,
+                            "menu-sort-natural",
+                            Action::ToggleSortNatural,
+                        ),
+                    ] {
+                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
             });
             ui.menu_button(t("menu-other"), |ui| {
                 ui.menu_button(t("menu-other-language"), |ui| {
@@ -2154,6 +2422,9 @@ impl SabiApp {
                 }
                 if let Some(i) = self.list.index {
                     ui.label(format!("{} / {}", i + 1, self.list.len()));
+                    if self.list.is_current_gone() {
+                        ui.colored_label(WARN_COLOR, self.i18n.tr("status-gone"));
+                    }
                     ui.separator();
                 }
                 if let Some(scale) = self.current_scale() {
@@ -2796,10 +3067,11 @@ impl eframe::App for SabiApp {
         }
 
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
-        let (moves, mut actions): (Vec<_>, Vec<_>) = self
-            .keyboard_actions(&ctx)
-            .into_iter()
-            .partition(|a| matches!(a, Action::Next | Action::Prev));
+        let (moves, mut actions): (Vec<_>, Vec<_>) =
+            self.keyboard_actions(&ctx).into_iter().partition(|a| {
+                use Action::{Next, Prev, SkipNext, SkipPrev};
+                matches!(a, Next | Prev | SkipNext | SkipPrev)
+            });
         for a in moves {
             self.apply(&ctx, a);
         }
@@ -2862,6 +3134,7 @@ impl eframe::App for SabiApp {
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);
+        self.end_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
@@ -2870,6 +3143,7 @@ impl eframe::App for SabiApp {
         self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
         self.load_all_fonts(&ctx);
+        self.follow_folder(&ctx);
         self.update_title(&ctx);
         self.save_when_settled(&ctx);
         self.hide_idle_cursor(&ctx);
@@ -2951,6 +3225,13 @@ fn make_checker(ctx: &egui::Context, a: [u8; 3], b: [u8; 3]) -> TextureHandle {
 pub fn snap_rect(r: Rect, ppp: f32) -> Rect {
     let s = |v: f32| (v * ppp).round() / ppp;
     Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))
+}
+
+/// その場かぎりの乱数（並べ替えや、ファイルを選ぶのに使う）。
+fn random_number() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    // RandomState は、作るたびに違う種を持つ。
+    RandomState::new().hash_one(0)
 }
 
 fn human_size(bytes: u64) -> String {

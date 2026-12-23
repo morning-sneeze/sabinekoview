@@ -1,7 +1,11 @@
 //! フォルダー内の画像ファイルの一覧と並び順。
 
 use std::cmp::Ordering;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
 
 /// 段階1で読める形式の拡張子（小文字）。
 pub const IMAGE_EXTENSIONS: &[&str] = &[
@@ -15,9 +19,177 @@ pub fn is_image_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 並び順（シート No.84）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SortKey {
+    Name,
+    Modified,
+    Size,
+    Extension,
+    Random,
+}
+
+impl SortKey {
+    pub const ALL: [(SortKey, &'static str); 5] = [
+        (SortKey::Name, "menu-sort-name"),
+        (SortKey::Modified, "menu-sort-modified"),
+        (SortKey::Size, "menu-sort-size"),
+        (SortKey::Extension, "menu-sort-extension"),
+        (SortKey::Random, "menu-sort-random"),
+    ];
+}
+
+/// 一覧に入れるファイルと、並べ方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListRules {
+    pub sort: SortKey,
+    pub reverse: bool,
+    /// 名前の数字の並びを数として比べる。
+    pub natural: bool,
+    /// 隠しファイル（Linux では . で始まる名前）/ システムファイル / 両方の属性を持つ
+    /// 「保護されたオペレーティング システム ファイル」も入れる。
+    pub hidden: bool,
+    pub system: bool,
+    pub protected: bool,
+    /// ランダムに並べるときの種。同じ種なら、一覧を更新しても順番が変わらない。
+    pub seed: u64,
+}
+
+impl Default for ListRules {
+    fn default() -> Self {
+        Self {
+            sort: SortKey::Name,
+            reverse: false,
+            natural: true,
+            hidden: false,
+            system: false,
+            protected: false,
+            seed: 0,
+        }
+    }
+}
+
+impl ListRules {
+    fn allows(&self, hidden: bool, system: bool) -> bool {
+        match (hidden, system) {
+            (true, true) => self.protected,
+            (true, false) => self.hidden,
+            (false, true) => self.system,
+            (false, false) => true,
+        }
+    }
+}
+
+/// 一覧の1つのファイル。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// 更新日時と大きさ。Linux では、その順に並べるときだけ調べる（1つずつ問い合わせが要るため）。
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+impl Entry {
+    /// `path` を調べて作る。無くなっていれば、日時と大きさは空にする。
+    fn of(path: &Path) -> Self {
+        let meta = path.metadata().ok();
+        Self {
+            path: path.to_path_buf(),
+            modified: meta.as_ref().and_then(|m| m.modified().ok()),
+            size: meta.map_or(0, |m| m.len()),
+        }
+    }
+}
+
+/// 比べるために、先に作っておく名前の形。Windows の比較の関数には UTF-16 で渡す。
+#[cfg(windows)]
+type Name = Vec<u16>;
+#[cfg(not(windows))]
+type Name = String;
+
+fn name_of(path: &Path) -> Name {
+    let name = path.file_name().unwrap_or_default();
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        name.encode_wide().chain([0]).collect()
+    }
+    #[cfg(not(windows))]
+    name.to_string_lossy().into_owned()
+}
+
+/// 数字を数として比べる。Windows ではエクスプローラーと同じ関数を使う。
+#[cfg(windows)]
+fn cmp_natural(a: &Name, b: &Name) -> Ordering {
+    use windows::Win32::UI::Shell::StrCmpLogicalW;
+    use windows::core::PCWSTR;
+    // SAFETY: どちらも 0 で終わる UTF-16 で、呼び出しの間有効。
+    unsafe { StrCmpLogicalW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr())) }.cmp(&0)
+}
+#[cfg(not(windows))]
+fn cmp_natural(a: &Name, b: &Name) -> Ordering {
+    natural_cmp(a, b)
+}
+
+/// 数字も1文字ずつ比べる（英字の大文字小文字は区別しない）。
+fn cmp_plain(a: &Name, b: &Name) -> Ordering {
+    #[cfg(windows)]
+    let lower = |s: &Name| String::from_utf16_lossy(s).to_lowercase();
+    #[cfg(not(windows))]
+    let lower = |s: &Name| s.to_lowercase();
+    lower(a).cmp(&lower(b))
+}
+
+/// 決まった順に並べる。日時などが同じものは、名前の順にする。
+fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
+    let extension = |e: &Entry| {
+        let ext = e.path.extension().unwrap_or_default();
+        ext.to_string_lossy().to_lowercase()
+    };
+    let shuffled = |name: &Name| {
+        let mut h = DefaultHasher::new();
+        (rules.seed, name).hash(&mut h);
+        h.finish()
+    };
+    let mut keyed: Vec<_> = std::mem::take(entries)
+        .into_iter()
+        .map(|e| {
+            let name = name_of(&e.path);
+            let ext = (rules.sort == SortKey::Extension).then(|| extension(&e));
+            let random = (rules.sort == SortKey::Random).then(|| shuffled(&name));
+            (ext, random, name, e)
+        })
+        .collect();
+    keyed.sort_by(|(ext_a, rnd_a, name_a, a), (ext_b, rnd_b, name_b, b)| {
+        let first = match rules.sort {
+            SortKey::Name => Ordering::Equal,
+            SortKey::Modified => a.modified.cmp(&b.modified),
+            SortKey::Size => a.size.cmp(&b.size),
+            SortKey::Extension => ext_a.cmp(ext_b),
+            SortKey::Random => rnd_a.cmp(rnd_b),
+        };
+        let by_name = || {
+            if rules.natural {
+                cmp_natural(name_a, name_b)
+            } else {
+                cmp_plain(name_a, name_b)
+            }
+        };
+        let order = first.then_with(by_name).then_with(|| name_a.cmp(name_b));
+        if rules.reverse {
+            order.reverse()
+        } else {
+            order
+        }
+    });
+    entries.extend(keyed.into_iter().map(|(.., e)| e));
+}
+
 /// 名前の自然順の比較（数字の並びは数として比べ、英字の大文字小文字は区別しない）。
-/// 段階2で、WindowsはStrCmpLogicalW（エクスプローラーと同じ並び）に置き換える予定。
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+/// エクスプローラーと同じく、記号、数字、文字の順にする。Windows では StrCmpLogicalW を使う。
+#[cfg_attr(windows, allow(dead_code))]
+fn natural_cmp(a: &str, b: &str) -> Ordering {
     let mut ai = a.chars().peekable();
     let mut bi = b.chars().peekable();
     loop {
@@ -42,7 +214,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             (Some(ca), Some(cb)) => {
                 let la = ca.to_lowercase();
                 let lb = cb.to_lowercase();
-                let ord = la.cmp(lb);
+                let ord = char_class(ca).cmp(&char_class(cb)).then_with(|| la.cmp(lb));
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -53,6 +225,17 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// 記号（ASCII）、数字、文字の順。
+#[cfg_attr(windows, allow(dead_code))]
+fn char_class(c: char) -> u8 {
+    match c {
+        '0'..='9' => 1,
+        _ if c.is_ascii() && !c.is_ascii_alphabetic() => 0,
+        _ => 2,
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
 fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     let mut s = String::new();
     while let Some(c) = it.peek().copied() {
@@ -65,34 +248,85 @@ fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     s
 }
 
-/// フォルダー内の画像ファイルを自然順で並べて返す。
-pub fn list_images(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+/// フォルダー内の画像ファイルを、決まった順に並べて返す。
+pub fn scan(dir: &Path, rules: &ListRules) -> std::io::Result<Vec<Entry>> {
+    let mut entries: Vec<Entry> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .map(|e| e.path())
-        .filter(|p| is_image_path(p))
+        .filter_map(|e| entry_of(&e, rules))
         .collect();
-    files.sort_by(|a, b| {
-        natural_cmp(
-            &a.file_name().unwrap_or_default().to_string_lossy(),
-            &b.file_name().unwrap_or_default().to_string_lossy(),
-        )
+    sort(&mut entries, rules);
+    Ok(entries)
+}
+
+/// 一覧に入れるものなら返す。
+fn entry_of(e: &std::fs::DirEntry, rules: &ListRules) -> Option<Entry> {
+    let path = e.path();
+    if !is_image_path(&path) {
+        return None;
+    }
+    let kind = e.file_type().ok()?;
+    // シンボリックリンクは、指す先がファイルなら入れる。
+    if !(kind.is_file() || kind.is_symlink() && path.is_file()) {
+        return None;
+    }
+    #[cfg(windows)]
+    let (hidden, system, needs_meta) = {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN: u32 = 0x2;
+        const SYSTEM: u32 = 0x4;
+        // Windows では、一覧を読むときに属性も一緒に届いているので速い。
+        let attributes = e.metadata().map_or(0, |m| m.file_attributes());
+        (attributes & HIDDEN != 0, attributes & SYSTEM != 0, true)
+    };
+    #[cfg(not(windows))]
+    let (hidden, system, needs_meta) = (
+        e.file_name().as_encoded_bytes().starts_with(b"."),
+        false,
+        matches!(rules.sort, SortKey::Modified | SortKey::Size),
+    );
+    if !rules.allows(hidden, system) {
+        return None;
+    }
+    let meta = needs_meta.then(|| {
+        if kind.is_symlink() {
+            path.metadata()
+        } else {
+            e.metadata()
+        }
     });
-    Ok(files)
+    let meta = meta.and_then(Result::ok);
+    Some(Entry {
+        path,
+        modified: meta.as_ref().and_then(|m| m.modified().ok()),
+        size: meta.map_or(0, |m| m.len()),
+    })
+}
+
+/// 一覧を更新したときの、表示中のファイルの扱い。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Updated {
+    /// そのまま表示を続ける。
+    Kept,
+    /// 名前が変わった（新しい名前のファイルを指している）。
+    Renamed(PathBuf),
+    /// 無くなったので、別のファイルに移った（1つも無ければ、位置も無くなる）。
+    Moved,
 }
 
 /// 表示中のフォルダーと、その中での位置。
 #[derive(Debug, Default, Clone)]
 pub struct FileList {
-    pub files: Vec<PathBuf>,
+    pub dir: PathBuf,
+    entries: Vec<Entry>,
     pub index: Option<usize>,
+    /// 無くなったのに、表示中なので一覧に残しているファイル。ほかのファイルに移ったら外す。
+    gone: Option<PathBuf>,
 }
 
 impl FileList {
     /// ファイルかフォルダーを受け取り、そのフォルダーの一覧を作る。
     /// フォルダーを渡した場合は先頭のファイルを選ぶ。
-    pub fn open(path: &Path) -> std::io::Result<Self> {
+    pub fn open(path: &Path, rules: &ListRules) -> std::io::Result<Self> {
         let (dir, target) = if path.is_dir() {
             (path.to_path_buf(), None)
         } else {
@@ -106,40 +340,101 @@ impl FileList {
         } else {
             dir
         };
-        let mut files = list_images(&dir)?;
+        let mut entries = scan(&dir, rules)?;
         let index = match target {
-            Some(t) => match files.iter().position(|f| same_file(f, t)) {
+            Some(t) => match position_of(&entries, t) {
                 Some(i) => Some(i),
-                None => {
-                    // 拡張子が一覧の対象外でも、指定されたファイルは開いてみる。
-                    files.insert(0, t.to_path_buf());
-                    Some(0)
-                }
+                // 拡張子などが一覧の対象外でも、指定されたファイルは開いてみる。
+                None => insert(&mut entries, Entry::of(t), rules),
             },
-            None if files.is_empty() => None,
+            None if entries.is_empty() => None,
             None => Some(0),
         };
-        Ok(Self { files, index })
+        Ok(Self {
+            dir,
+            entries,
+            index,
+            gone: None,
+        })
+    }
+
+    /// 読み直した一覧に置き換える。`renames` は、その間に変わった名前（古い順に、前と後）。
+    /// 表示中のファイルが無くなったら、`keep_missing` ならそのまま表示を続け、違えば次のファイルに移る。
+    pub fn update(
+        &mut self,
+        mut entries: Vec<Entry>,
+        rules: &ListRules,
+        renames: &[(PathBuf, PathBuf)],
+        keep_missing: bool,
+    ) -> Updated {
+        let find = |entries: &[Entry], p: &Path| entries.iter().position(|e| e.path == p);
+        self.gone = None;
+        let Some(current) = self.index.and_then(|i| self.entries.get(i)).cloned() else {
+            self.index = (!entries.is_empty()).then_some(0);
+            self.entries = entries;
+            return if self.index.is_some() {
+                Updated::Moved
+            } else {
+                Updated::Kept
+            };
+        };
+        let mut renamed = current.path.clone();
+        for (from, to) in renames {
+            if *from == renamed {
+                renamed = to.clone();
+            }
+        }
+        let result;
+        if let Some(i) = find(&entries, &current.path) {
+            self.index = Some(i);
+            result = Updated::Kept;
+        } else if let Some(i) = find(&entries, &renamed) {
+            self.index = Some(i);
+            result = Updated::Renamed(renamed);
+        } else if current.path.is_file() {
+            // 一覧の対象外の（指定して開いた）ファイル。
+            self.index = insert(&mut entries, current, rules);
+            result = Updated::Kept;
+        } else {
+            let path = current.path.clone();
+            // 無くなったファイルがあった場所を求める。
+            let at = insert(&mut entries, current, rules).unwrap_or(0);
+            if keep_missing {
+                self.gone = Some(path);
+                self.index = Some(at);
+                result = Updated::Kept;
+            } else {
+                entries.remove(at);
+                self.index = (!entries.is_empty()).then(|| at.min(entries.len() - 1));
+                result = Updated::Moved;
+            }
+        }
+        self.entries = entries;
+        result
+    }
+
+    /// 表示中のファイルが、もう無くなっているか。
+    pub fn is_current_gone(&self) -> bool {
+        self.gone.is_some()
+    }
+
+    pub fn path_at(&self, i: usize) -> Option<&Path> {
+        self.entries.get(i).map(|e| e.path.as_path())
     }
 
     pub fn current(&self) -> Option<&Path> {
-        self.index
-            .and_then(|i| self.files.get(i))
-            .map(PathBuf::as_path)
+        self.index.and_then(|i| self.path_at(i))
     }
 
     pub fn len(&self) -> usize {
-        self.files.len()
+        self.entries.len()
     }
 
     /// 位置を `delta` だけ動かす。端で止まる。動いたら true。
     pub fn step(&mut self, delta: isize) -> bool {
         let Some(i) = self.index else { return false };
-        let n = self.files.len() as isize;
-        let j = (i as isize + delta).clamp(0, n - 1) as usize;
-        let moved = j != i;
-        self.index = Some(j);
-        moved
+        let n = self.entries.len() as isize;
+        self.go_to((i as isize).saturating_add(delta).clamp(0, n - 1) as usize)
     }
 
     pub fn go_first(&mut self) -> bool {
@@ -147,31 +442,71 @@ impl FileList {
     }
 
     pub fn go_last(&mut self) -> bool {
-        self.go_to(self.files.len().saturating_sub(1))
+        self.go_to(self.entries.len().saturating_sub(1))
     }
 
-    fn go_to(&mut self, j: usize) -> bool {
-        if self.files.is_empty() || self.index == Some(j) {
+    /// 今のファイルとは別の、`random` で決まるファイルに移る。
+    pub fn go_random(&mut self, random: u64) -> bool {
+        let (Some(i), n) = (self.index, self.entries.len()) else {
             return false;
+        };
+        if n < 2 {
+            return false;
+        }
+        // 今の位置を除いた n-1 個から選ぶ。
+        let j = (random % (n as u64 - 1)) as usize;
+        self.go_to(if j >= i { j + 1 } else { j })
+    }
+
+    pub fn go_to(&mut self, mut j: usize) -> bool {
+        if j >= self.entries.len() || self.index == Some(j) {
+            return false;
+        }
+        // 無くなったファイルから離れたら、一覧からも外す。
+        if self.gone.take().is_some()
+            && let Some(i) = self.index
+        {
+            self.entries.remove(i);
+            j -= usize::from(j > i);
         }
         self.index = Some(j);
         true
     }
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
+/// 並び順に合う場所に入れて、その位置を返す。
+fn insert(entries: &mut Vec<Entry>, entry: Entry, rules: &ListRules) -> Option<usize> {
+    let path = entry.path.clone();
+    entries.push(entry);
+    sort(entries, rules);
+    entries.iter().position(|e| e.path == path)
+}
+
+/// 一覧の中で、`target` にあたるファイルの位置。
+fn position_of(entries: &[Entry], target: &Path) -> Option<usize> {
+    if let Some(i) = entries.iter().position(|e| e.path == target) {
+        return Some(i);
     }
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
-    }
+    // Windows の短い名前（ABCDEF~1.JPG）や大文字小文字の違いなど、書き方が違うとき。
+    // 1つずつ OS に問い合わせると、ファイルが多いフォルダーで遅いので、本当の名前を1回だけ調べる。
+    let real = target.canonicalize().ok()?;
+    let name = real.file_name()?;
+    entries
+        .iter()
+        .position(|e| e.path.file_name() == Some(name))
+        .filter(|&i| entries[i].path.canonicalize().is_ok_and(|p| p == real))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_come_first() {
+        let mut v = vec!["a", "1", "_", "あ", "~", "=2"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["=2", "_", "~", "1", "a", "あ"]);
+    }
 
     #[test]
     fn natural_order() {
@@ -223,11 +558,11 @@ mod tests {
         }
         std::fs::create_dir(dir.path().join("sub.png")).unwrap();
 
-        let mut list = FileList::open(&dir.path().join("2.jpg")).unwrap();
+        let mut list = FileList::open(&dir.path().join("2.jpg"), &ListRules::default()).unwrap();
         let names: Vec<_> = list
-            .files
+            .entries
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|e| e.path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["1.png", "2.jpg", "3.png", "10.png"]);
         assert_eq!(list.index, Some(1));
@@ -239,7 +574,7 @@ mod tests {
         assert!(list.go_first());
         assert!(!list.step(-1), "stops at the start");
 
-        let from_dir = FileList::open(dir.path()).unwrap();
+        let from_dir = FileList::open(dir.path(), &ListRules::default()).unwrap();
         assert_eq!(from_dir.index, Some(0));
     }
 
@@ -249,8 +584,163 @@ mod tests {
         let odd = dir.path().join("pic.dat");
         std::fs::write(&odd, b"").unwrap();
         std::fs::write(dir.path().join("a.png"), b"").unwrap();
-        let list = FileList::open(&odd).unwrap();
+        let list = FileList::open(&odd, &ListRules::default()).unwrap();
         assert_eq!(list.current(), Some(odd.as_path()));
         assert_eq!(list.len(), 2);
+    }
+
+    fn names(entries: &[Entry]) -> Vec<String> {
+        let name = |e: &Entry| e.path.file_name().unwrap().to_string_lossy().into_owned();
+        entries.iter().map(name).collect()
+    }
+
+    fn folder(files: &[(&str, usize)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size) in files {
+            std::fs::write(dir.path().join(name), vec![0; *size]).unwrap();
+        }
+        dir
+    }
+
+    /// どの OS でも同じになる並び（Windows では StrCmpLogicalW が並べる）。
+    #[test]
+    fn sort_keys() {
+        let dir = folder(&[("b10.png", 1), ("b2.jpg", 3), ("A1.webp", 2), ("_c.gif", 4)]);
+        for (i, name) in ["b2.jpg", "_c.gif", "b10.png", "A1.webp"]
+            .iter()
+            .enumerate()
+        {
+            let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(dir.path().join(name));
+            file.unwrap().set_modified(time).unwrap();
+        }
+        let list = |rules: ListRules| names(&scan(dir.path(), &rules).unwrap());
+        let by = |sort| ListRules {
+            sort,
+            ..Default::default()
+        };
+        assert_eq!(
+            list(by(SortKey::Name)),
+            ["_c.gif", "A1.webp", "b2.jpg", "b10.png"]
+        );
+        let plain = ListRules {
+            natural: false,
+            ..by(SortKey::Name)
+        };
+        assert_eq!(list(plain), ["_c.gif", "A1.webp", "b10.png", "b2.jpg"]);
+        assert_eq!(
+            list(by(SortKey::Size)),
+            ["b10.png", "A1.webp", "b2.jpg", "_c.gif"]
+        );
+        assert_eq!(
+            list(by(SortKey::Modified)),
+            ["b2.jpg", "_c.gif", "b10.png", "A1.webp"]
+        );
+        assert_eq!(
+            list(by(SortKey::Extension)),
+            ["_c.gif", "b2.jpg", "b10.png", "A1.webp"]
+        );
+        let reversed = ListRules {
+            reverse: true,
+            ..by(SortKey::Size)
+        };
+        assert_eq!(list(reversed), ["_c.gif", "b2.jpg", "A1.webp", "b10.png"]);
+    }
+
+    #[test]
+    fn random_order_is_stable_for_a_seed() {
+        let files: Vec<_> = (0..30).map(|i| format!("{i}.png")).collect();
+        let files: Vec<_> = files.iter().map(|n| (n.as_str(), 0)).collect();
+        let dir = folder(&files);
+        let list = |seed| {
+            let rules = ListRules {
+                sort: SortKey::Random,
+                seed,
+                ..Default::default()
+            };
+            names(&scan(dir.path(), &rules).unwrap())
+        };
+        assert_eq!(list(1), list(1));
+        assert_ne!(list(1), list(2));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn hidden_files() {
+        let dir = folder(&[(".h.png", 0), ("a.png", 0)]);
+        assert_eq!(
+            names(&scan(dir.path(), &ListRules::default()).unwrap()),
+            ["a.png"]
+        );
+        let rules = ListRules {
+            hidden: true,
+            ..Default::default()
+        };
+        assert_eq!(scan(dir.path(), &rules).unwrap().len(), 2);
+        // 指定して開いた隠しファイルは、一覧を更新しても残る。
+        let rules = ListRules::default();
+        let mut list = FileList::open(&dir.path().join(".h.png"), &rules).unwrap();
+        assert_eq!(list.len(), 2);
+        let update = list.update(scan(dir.path(), &rules).unwrap(), &rules, &[], false);
+        assert_eq!(update, Updated::Kept);
+        assert!(list.current().unwrap().ends_with(".h.png"));
+    }
+
+    #[test]
+    fn updates_keep_the_place() {
+        let dir = folder(&[("1.png", 0), ("3.png", 0), ("5.png", 0)]);
+        let rules = ListRules::default();
+        let path = |n: &str| dir.path().join(n);
+        let mut list = FileList::open(&path("3.png"), &rules).unwrap();
+
+        // 増えても、同じファイルを指し続ける。
+        std::fs::write(path("2.png"), b"").unwrap();
+        let now = || scan(dir.path(), &rules).unwrap();
+        assert_eq!(list.update(now(), &rules, &[], false), Updated::Kept);
+        assert_eq!(list.index, Some(2));
+
+        // 名前が変わったら、付いていく。
+        std::fs::rename(path("3.png"), path("9.png")).unwrap();
+        let renames = [(path("3.png"), path("9.png"))];
+        let renamed = Updated::Renamed(path("9.png"));
+        assert_eq!(list.update(now(), &rules, &renames, false), renamed);
+        assert_eq!(list.index, Some(3));
+
+        // 無くなったら、次のファイル（最後なら、前のファイル）に移る。
+        std::fs::remove_file(path("9.png")).unwrap();
+        assert_eq!(list.update(now(), &rules, &[], false), Updated::Moved);
+        assert_eq!(list.current(), Some(path("5.png").as_path()));
+
+        // 表示を続ける設定なら、離れるまで一覧に残す。
+        assert!(list.step(-1));
+        std::fs::remove_file(path("2.png")).unwrap();
+        assert_eq!(list.update(now(), &rules, &[], true), Updated::Kept);
+        assert!(list.is_current_gone());
+        assert_eq!(names(&list.entries), ["1.png", "2.png", "5.png"]);
+        assert!(list.step(1));
+        assert_eq!(list.current(), Some(path("5.png").as_path()));
+        assert_eq!((list.len(), list.is_current_gone()), (2, false));
+
+        // すべて無くなり、また増えたとき。
+        std::fs::remove_file(path("1.png")).unwrap();
+        std::fs::remove_file(path("5.png")).unwrap();
+        assert_eq!(list.update(now(), &rules, &[], false), Updated::Moved);
+        assert_eq!(list.current(), None);
+        std::fs::write(path("7.png"), b"").unwrap();
+        assert_eq!(list.update(now(), &rules, &[], false), Updated::Moved);
+        assert_eq!(list.current(), Some(path("7.png").as_path()));
+    }
+
+    #[test]
+    fn random_jump_never_stays() {
+        let dir = folder(&[("1.png", 0), ("2.png", 0), ("3.png", 0)]);
+        let mut list = FileList::open(&dir.path().join("2.png"), &ListRules::default()).unwrap();
+        for r in 0..10 {
+            let before = list.index;
+            assert!(list.go_random(r));
+            assert_ne!(list.index, before);
+        }
     }
 }
