@@ -249,7 +249,7 @@ pub struct Settings {
     pub hover_scroll: bool,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
     pub explorer_order: bool,
-    /// 多重起動を許可する。外すと、動いているウィンドウで開く。
+    /// 多重起動を許可する。外すと（既定）、動いているウィンドウで開く。
     pub allow_multiple: bool,
     /// 動いているウィンドウで開いたとき / ファイルをドロップしたとき、ウィンドウを手前に出す。
     pub activate_on_handover: bool,
@@ -440,7 +440,7 @@ impl Default for Settings {
             hover_scroll: false,
             open_last_file: false,
             explorer_order: true,
-            allow_multiple: true,
+            allow_multiple: false,
             activate_on_handover: true,
             activate_on_drop: true,
             last_file: None,
@@ -600,7 +600,7 @@ mod tests {
         let (loaded, err) = Settings::load_from(&path);
         assert!(err.is_none());
         assert_eq!(loaded, s);
-        assert_eq!(Settings::saved_allow_multiple(&path), Some(true));
+        assert_eq!(Settings::saved_allow_multiple(&path), Some(false));
         let missing = dir.path().join("none.toml");
         assert_eq!(Settings::saved_allow_multiple(&missing), None);
     }

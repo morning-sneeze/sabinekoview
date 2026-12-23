@@ -7,7 +7,7 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, row, with_hint};
+use crate::settings_dialog::{Outcome, buttons, page, row, with_hint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputTab {
@@ -17,15 +17,18 @@ pub enum InputTab {
 }
 
 impl InputTab {
-    const ALL: [(InputTab, &'static str); 3] = [
-        (InputTab::Keys, "input-tab-keys"),
-        (InputTab::Mouse, "input-tab-mouse"),
-        (InputTab::MouseOptions, "input-tab-mouse-options"),
-    ];
+    const ALL: [InputTab; 3] = [InputTab::Keys, InputTab::Mouse, InputTab::MouseOptions];
+
+    fn key(self) -> &'static str {
+        match self {
+            InputTab::Keys => "input-tab-keys",
+            InputTab::Mouse => "input-tab-mouse",
+            InputTab::MouseOptions => "input-tab-mouse-options",
+        }
+    }
 }
 
-const CONTENT_WIDTH: f32 = 440.0;
-const CONTENT_HEIGHT: f32 = 380.0;
+const CONTENT_SIZE: Vec2 = vec2(460.0, 440.0);
 /// 選んだ機能のキーを直す欄の高さ。
 const EDITOR_HEIGHT: f32 = 84.0;
 
@@ -81,11 +84,11 @@ impl InputDialog {
             .frame(crate::app::dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_max_width(CONTENT_WIDTH);
-                ui.horizontal(|ui| {
-                    for (tab, key) in InputTab::ALL {
+                ui.set_max_width(CONTENT_SIZE.x);
+                ui.horizontal_wrapped(|ui| {
+                    for tab in InputTab::ALL {
                         if ui
-                            .selectable_value(&mut self.tab, tab, i18n.tr(key))
+                            .selectable_value(&mut self.tab, tab, i18n.tr(tab.key()))
                             .clicked()
                         {
                             self.capturing = false;
@@ -93,13 +96,11 @@ impl InputDialog {
                     }
                 });
                 ui.separator();
-                ui.allocate_ui(vec2(CONTENT_WIDTH, CONTENT_HEIGHT), |ui| {
-                    ui.set_min_size(vec2(CONTENT_WIDTH, CONTENT_HEIGHT));
-                    ui.vertical(|ui| match self.tab {
-                        InputTab::Keys => self.keys_tab(ui, i18n),
-                        InputTab::Mouse => self.mouse_tab(ui, i18n),
-                        InputTab::MouseOptions => self.options_tab(ui, i18n),
-                    });
+                let tab = self.tab;
+                page(ui, tab.key(), CONTENT_SIZE, |ui, height| match tab {
+                    InputTab::Keys => self.keys_tab(ui, i18n, height),
+                    InputTab::Mouse => self.mouse_tab(ui, i18n),
+                    InputTab::MouseOptions => self.options_tab(ui, i18n),
                 });
                 ui.separator();
                 outcome = buttons(ui, i18n);
@@ -108,11 +109,11 @@ impl InputDialog {
         (outcome, &self.draft)
     }
 
-    fn keys_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+    fn keys_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, height: f32) {
         let t = |k: &str| i18n.tr(k);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
-            .max_height(CONTENT_HEIGHT - EDITOR_HEIGHT)
+            .max_height(height - EDITOR_HEIGHT)
             .show(ui, |ui| {
                 for group in Group::ALL {
                     ui.strong(t(group.label()));
