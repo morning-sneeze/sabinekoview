@@ -176,6 +176,8 @@ pub fn on_white([r, g, b, a]: [u8; 4]) -> [u8; 3] {
 
 #[cfg(windows)]
 mod os {
+    use std::time::Duration;
+
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
         CoUninitialize,
@@ -226,7 +228,24 @@ mod os {
     }
 
     /// 壁紙をなくし、背景の色だけにする。
+    ///
+    /// SetWallpaper の変更は、エクスプローラーが少し後で順に反映する。壁紙にした直後に外しても順番が
+    /// 入れ替わらないように、外すときも SetWallpaper を使い、反映されるまで待つ。
     pub fn clear() -> std::result::Result<(), Failure> {
+        // SAFETY: with_desktop が COM を使い始めている。
+        with_desktop(|desktop| unsafe { desktop.SetWallpaper(PCWSTR::null(), w!("")) })
+            .or_else(|_| clear_directly())?;
+        for _ in 0..50 {
+            if current()?.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(Failure::CannotRemove)
+    }
+
+    /// 空の場所を SetWallpaper が受け付けないときの、もう1つのなくし方。
+    fn clear_directly() -> std::result::Result<(), Failure> {
         // SAFETY: 空の文字列を渡すと壁紙がなくなる決まり。文字列は書き換えられない。
         unsafe {
             SystemParametersInfoW(
@@ -322,58 +341,6 @@ mod os {
             assert_eq!(files(other.path()).count(), 0);
             assert_eq!(current().unwrap().len(), 1);
             assert_eq!(remove(dir.path()), Ok(Done::Removed));
-        }
-
-        /// 壁紙のなくし方を比べるための、一時的な試験。
-        #[test]
-        #[ignore = "changes the real wallpaper"]
-        fn probe() {
-            use windows::Win32::UI::WindowsAndMessaging::SPI_GETDESKWALLPAPER;
-            let dir = tempfile::tempdir().unwrap();
-            let image = RgbaImage::from_pixel(64, 48, image::Rgba([9, 0, 0, 255]));
-            let show = |what: &str| {
-                for wait in [0, 500, 2000] {
-                    std::thread::sleep(std::time::Duration::from_millis(wait));
-                    let mut buf = [0u16; 512];
-                    let got = unsafe {
-                        SystemParametersInfoW(
-                            SPI_GETDESKWALLPAPER,
-                            512,
-                            Some(buf.as_mut_ptr().cast()),
-                            Default::default(),
-                        )
-                    };
-                    let spi = String::from_utf16_lossy(&buf);
-                    let spi = spi.trim_end_matches('\0');
-                    let status = with_desktop(|d| unsafe { d.GetStatus() });
-                    let all =
-                        with_desktop(|d| unsafe { Ok(take(d.GetWallpaper(PCWSTR::null())?)) });
-                    println!(
-                        "{what} +{wait}: current {:?} all {all:?} spi {got:?} {spi:?} status {status:?}",
-                        current()
-                    );
-                }
-            };
-            show("start");
-            let again = || println!("set {:?}", set(&image, dir.path(), Placement::Fill, 0));
-            again();
-            show("set");
-            println!("spi clear {:?}", clear());
-            show("spi clear");
-            again();
-            show("set 2");
-            let r = with_desktop(|d| unsafe { d.SetWallpaper(PCWSTR::null(), w!("")) });
-            println!("empty {r:?}");
-            show("empty");
-            again();
-            let r = with_desktop(|d| unsafe { d.Enable(false) });
-            println!("disable {r:?}");
-            show("disable");
-            again();
-            show("set 4");
-            let explorer = std::process::Command::new("tasklist").output().unwrap();
-            let list = String::from_utf8_lossy(&explorer.stdout).to_lowercase();
-            println!("explorer running: {}", list.contains("explorer.exe"));
         }
 
         /// `super::set` は OS に伝えるだけの方なので、画像を書くところから行う方を使う。
