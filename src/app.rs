@@ -25,14 +25,17 @@ use crate::i18n::{I18n, Language};
 use crate::jump::{self, JumpDialog};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::os_open;
+use crate::raise;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
 use crate::settings::{self, Corner, EndAction, LanguageSetting, Saver, Settings, ZoomStepMode};
 use crate::settings_dialog::SettingsDialog;
+use crate::single_instance::{Handover, Inbox};
 use crate::sound;
 use crate::toolbar::{self, Icon, Item};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
+use crate::view_order::ViewOrder;
 
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
@@ -372,6 +375,14 @@ impl ScaleRules {
     }
 }
 
+/// どこから開かれたか。
+pub struct Origin {
+    /// 起動したときに渡されたファイルと、そのとき手前にあったウィンドウ。
+    pub handover: Handover,
+    /// 多重起動を許可しないときの、受け取り口。
+    pub inbox: Option<Inbox>,
+}
+
 type FontSet = (egui::FontDefinitions, fonts::FontReport);
 
 /// ウィンドウとGPUの準備を待つ間に、並行して進めておく仕事。
@@ -458,6 +469,12 @@ pub struct SabiApp {
     list: FileList,
     /// フォルダーを見張る係。最初の画像を出してから作る（起動を遅らせないため）。
     folder_watch: Option<FolderWatch>,
+    inbox: Option<Inbox>,
+    /// エクスプローラーから開いたファイルと、そのとき手前にあったウィンドウ。並び順を読み始めたら None。
+    from_explorer: Option<(PathBuf, u64)>,
+    view_order_rx: Option<Receiver<ViewOrder>>,
+    /// 今のフォルダーの、エクスプローラーでの並び順。
+    view_order: Option<Arc<ViewOrder>>,
     /// ランダムに並べるときの種。
     random_seed: u64,
     /// ウィンドウが手前にあったか（手前に来たときに、見張れない場所の一覧を読み直す）。
@@ -526,6 +543,7 @@ impl SabiApp {
         warnings: Vec<String>,
         initial_path: Option<PathBuf>,
         startup: Startup,
+        origin: Origin,
     ) -> Self {
         let ctx = &cc.egui_ctx;
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
@@ -581,6 +599,10 @@ impl SabiApp {
             prescale_mark: (None, 0.0),
             list: FileList::default(),
             folder_watch: None,
+            inbox: origin.inbox,
+            from_explorer: None,
+            view_order_rx: None,
+            view_order: None,
             random_seed: random_number(),
             was_focused: true,
             end_dialog: None,
@@ -620,6 +642,11 @@ impl SabiApp {
         app.translate_startup_warnings();
         // 最初の画像は、GPUのテクスチャの上限が分かる最初の描画のときに開く。
         app.initial_path = initial_path;
+        let Handover { path, foreground } = origin.handover;
+        app.from_explorer = path.map(|p| (p, foreground));
+        if let Some(inbox) = &app.inbox {
+            inbox.wake(ctx.clone());
+        }
         app
     }
 
@@ -679,7 +706,69 @@ impl SabiApp {
         }
     }
 
+    /// 後から起動したものから渡されたファイルを開く。
+    fn poll_inbox(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.inbox.is_none() {
+            return;
+        }
+        // 最初の描画で表示領域が決まり、起動時のファイルを開くまで待つ。
+        if self.image_area == Rect::NOTHING || self.initial_path.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        while let Some(h) = self.inbox.as_ref().and_then(Inbox::try_recv) {
+            if self.settings.activate_on_handover {
+                raise::to_front(ctx, frame);
+            }
+            if let Some(path) = h.path {
+                self.open_path(ctx, &path);
+                self.from_explorer = Some((path, h.foreground));
+            }
+        }
+    }
+
+    /// エクスプローラーから開いたときは、その並び順を裏で読む。
+    fn follow_explorer(&mut self, ctx: &egui::Context) {
+        if let Some(order) = self
+            .view_order_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.view_order_rx = None;
+            if order.dir == self.list.dir {
+                self.view_order = Some(Arc::new(order));
+            }
+        }
+        // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから始める。
+        if self.is_waiting() || self.list.current().is_none() {
+            return;
+        }
+        let Some((path, foreground)) = self.from_explorer.take() else {
+            return;
+        };
+        if !cfg!(windows) || !self.settings.explorer_order || !path.is_file() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if let Some(order) = crate::view_order::read(&path, foreground) {
+                let _ = tx.send(order);
+                ctx.request_repaint();
+            }
+        });
+        self.view_order_rx = Some(rx);
+    }
+
+    /// 起動時のファイルを開く。
+    fn open_initial(&mut self, ctx: &egui::Context, path: &Path) {
+        let from_explorer = self.from_explorer.take();
+        self.open_path(ctx, path);
+        self.from_explorer = from_explorer;
+    }
+
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        self.forget_explorer();
         match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
                 self.remember_folder();
@@ -696,7 +785,17 @@ impl SabiApp {
     }
 
     fn list_rules(&self) -> ListRules {
-        self.settings.list_rules(self.random_seed)
+        ListRules {
+            view_order: self.view_order.clone(),
+            ..self.settings.list_rules(self.random_seed)
+        }
+    }
+
+    /// ほかの場所を開いたときや、並び順を選んだとき：エクスプローラーの並び順をやめる。
+    fn forget_explorer(&mut self) {
+        self.from_explorer = None;
+        self.view_order = None;
+        self.view_order_rx = None;
     }
 
     /// 今のフォルダーと条件で見張り、変わっていたら一覧に反映する。
@@ -800,7 +899,8 @@ impl SabiApp {
         self.folder_search = Some(folder_nav::Search::start(
             self.list.dir.clone(),
             folder_move,
-            self.list_rules(),
+            // ほかのフォルダーには、エクスプローラーの並び順は使えない。
+            self.settings.list_rules(self.random_seed),
             at_last,
             move || repaint.request_repaint(),
         ));
@@ -819,6 +919,7 @@ impl SabiApp {
         if self.settings.history_folder_moves {
             self.remember_folder();
         }
+        self.forget_explorer();
         self.list = list;
         self.direction = 1;
         if self.list.current().is_some() {
@@ -1763,14 +1864,21 @@ impl SabiApp {
                 }
             }
             Action::SetSort(sort) => {
+                self.forget_explorer();
                 self.settings.sort = sort;
                 if sort == SortKey::Random {
                     // 選ぶたびに並べ直す。
                     self.random_seed = random_number();
                 }
             }
-            Action::ToggleSortReverse => self.settings.sort_reverse = !self.settings.sort_reverse,
-            Action::ToggleSortNatural => self.settings.sort_natural = !self.settings.sort_natural,
+            Action::ToggleSortReverse => {
+                self.forget_explorer();
+                self.settings.sort_reverse = !self.settings.sort_reverse;
+            }
+            Action::ToggleSortNatural => {
+                self.forget_explorer();
+                self.settings.sort_natural = !self.settings.sort_natural;
+            }
             Action::ZoomIn | Action::ZoomOut => {
                 if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
                     let up = action == Action::ZoomIn;
@@ -2451,8 +2559,13 @@ impl SabiApp {
                 }
                 ui.menu_button(t("menu-sort"), |ui| {
                     let s = &self.settings;
+                    // エクスプローラーから開いたときだけ。ほかを選ぶと、そちらに変わる。
+                    let explorer = self.view_order.is_some();
+                    if explorer {
+                        let _ = ui.radio(true, t("menu-sort-explorer"));
+                    }
                     for (sort, key) in SortKey::ALL {
-                        if ui.radio(s.sort == sort, t(key)).clicked() {
+                        if ui.radio(s.sort == sort && !explorer, t(key)).clicked() {
                             actions.push(Action::SetSort(sort));
                         }
                     }
@@ -3301,7 +3414,12 @@ impl SabiApp {
 }
 
 impl eframe::App for SabiApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// 最小化しているときは ui が呼ばれないので、その間にも要ることはここで行う。
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.poll_inbox(ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_loader(&ctx);
         self.poll_scaler();
@@ -3317,6 +3435,9 @@ impl eframe::App for SabiApp {
                 .find(|p| !p.as_os_str().is_empty())
         });
         if let Some(path) = dropped {
+            if self.settings.activate_on_drop {
+                raise::to_front(&ctx, frame);
+            }
             self.open_path(&ctx, &path);
         }
 
@@ -3356,7 +3477,7 @@ impl eframe::App for SabiApp {
         if self.loader.is_preloaded()
             && let Some(p) = self.initial_path.take()
         {
-            self.open_path(&ctx, &p);
+            self.open_initial(&ctx, &p);
         }
         if let Some(sharp) = sharp
             && self
@@ -3394,7 +3515,7 @@ impl eframe::App for SabiApp {
         }
         // まだ読み終えていなければ、ここで頼む。
         if let Some(p) = self.initial_path.take() {
-            self.open_path(&ctx, &p);
+            self.open_initial(&ctx, &p);
         }
         self.about_window(&ctx);
         self.zoom_window(&ctx);
@@ -3410,6 +3531,7 @@ impl eframe::App for SabiApp {
         self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
         self.load_all_fonts(&ctx);
+        self.follow_explorer(&ctx);
         self.follow_folder(&ctx);
         self.update_title(&ctx);
         self.save_when_settled(&ctx);
@@ -3417,6 +3539,8 @@ impl eframe::App for SabiApp {
     }
 
     fn on_exit(&mut self) {
+        // これから渡されるものは開けないので、先に断るようにする。
+        self.inbox = None;
         self.remember_folder();
         let last = self.list.current().map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);

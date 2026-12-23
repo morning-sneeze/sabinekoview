@@ -3,9 +3,12 @@
 use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+
+use crate::view_order::ViewOrder;
 
 /// 段階1で読める形式の拡張子（小文字）。
 pub const IMAGE_EXTENSIONS: &[&str] = &[
@@ -41,7 +44,7 @@ impl SortKey {
 }
 
 /// 一覧に入れるファイルと、並べ方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRules {
     pub sort: SortKey,
     pub reverse: bool,
@@ -54,6 +57,8 @@ pub struct ListRules {
     pub protected: bool,
     /// ランダムに並べるときの種。同じ種なら、一覧を更新しても順番が変わらない。
     pub seed: u64,
+    /// エクスプローラーでの並び順。あれば、ほかの並べ方より優先する。
+    pub view_order: Option<Arc<ViewOrder>>,
 }
 
 impl Default for ListRules {
@@ -66,6 +71,7 @@ impl Default for ListRules {
             system: false,
             protected: false,
             seed: 0,
+            view_order: None,
         }
     }
 }
@@ -158,24 +164,28 @@ fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
             let name = name_of(&e.path);
             let ext = (rules.sort == SortKey::Extension).then(|| extension(&e));
             let random = (rules.sort == SortKey::Random).then(|| shuffled(&name));
-            (ext, random, name, e)
+            let place = rules.view_order.as_ref().map(|o| o.position(&e.path));
+            (place, (ext, random), name, e)
         })
         .collect();
-    keyed.sort_by(|(ext_a, rnd_a, name_a, a), (ext_b, rnd_b, name_b, b)| {
-        let first = match rules.sort {
-            SortKey::Name => Ordering::Equal,
-            SortKey::Modified => a.modified.cmp(&b.modified),
-            SortKey::Size => a.size.cmp(&b.size),
-            SortKey::Extension => ext_a.cmp(ext_b),
-            SortKey::Random => rnd_a.cmp(rnd_b),
-        };
-        let order = first.then_with(|| cmp_name_keys(name_a, name_b, rules));
-        if rules.reverse {
-            order.reverse()
-        } else {
-            order
-        }
-    });
+    keyed.sort_by(
+        |(place_a, (ext_a, rnd_a), name_a, a), (place_b, (ext_b, rnd_b), name_b, b)| {
+            let first = match rules.sort {
+                SortKey::Name => Ordering::Equal,
+                SortKey::Modified => a.modified.cmp(&b.modified),
+                SortKey::Size => a.size.cmp(&b.size),
+                SortKey::Extension => ext_a.cmp(ext_b),
+                SortKey::Random => rnd_a.cmp(rnd_b),
+            };
+            let order = first.then_with(|| cmp_name_keys(name_a, name_b, rules));
+            let order = if rules.reverse {
+                order.reverse()
+            } else {
+                order
+            };
+            place_a.cmp(place_b).then(order)
+        },
+    );
     entries.extend(keyed.into_iter().map(|(.., e)| e));
 }
 
@@ -666,6 +676,21 @@ mod tests {
             ..by(SortKey::Size)
         };
         assert_eq!(list(reversed), ["_c.gif", "b2.jpg", "A1.webp", "b10.png"]);
+    }
+
+    #[test]
+    fn explorer_order_comes_first() {
+        let dir = folder(&[("1.png", 0), ("2.png", 0), ("3.png", 0), ("4.png", 0)]);
+        let names_in_view = ["3.png", "x.txt", "1.png"].map(String::from);
+        let order = ViewOrder::new(dir.path().to_path_buf(), names_in_view);
+        let rules = ListRules {
+            reverse: true,
+            view_order: Some(Arc::new(order)),
+            ..Default::default()
+        };
+        // エクスプローラーに出ていないものは、設定の並び順で後ろに付ける。
+        let list = names(&scan(dir.path(), &rules).unwrap());
+        assert_eq!(list, ["3.png", "1.png", "4.png", "2.png"]);
     }
 
     #[test]

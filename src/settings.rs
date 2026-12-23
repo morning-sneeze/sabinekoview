@@ -157,6 +157,13 @@ pub struct Settings {
     pub save_history: bool,
     /// 起動時に、前回終わったときのファイルを開く。
     pub open_last_file: bool,
+    /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
+    pub explorer_order: bool,
+    /// 多重起動を許可する。外すと、動いているウィンドウで開く。
+    pub allow_multiple: bool,
+    /// 動いているウィンドウで開いたとき / ファイルをドロップしたとき、ウィンドウを手前に出す。
+    pub activate_on_handover: bool,
+    pub activate_on_drop: bool,
     /// 前回終わったときのファイル（`open_last_file` のときだけ保存する）。
     pub last_file: Option<PathBuf>,
     /// 最近開いたフォルダーの、最後に開いていたファイル（`save_history` のときだけ保存する）。
@@ -225,6 +232,7 @@ impl Settings {
             system: self.list_system,
             protected: self.list_protected,
             seed,
+            view_order: None,
         }
     }
 
@@ -337,6 +345,10 @@ impl Default for Settings {
             history_folder_moves: false,
             save_history: true,
             open_last_file: false,
+            explorer_order: true,
+            allow_multiple: true,
+            activate_on_handover: true,
+            activate_on_drop: true,
             last_file: None,
             history: Vec::new(),
         }
