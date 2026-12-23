@@ -12,9 +12,9 @@ use std::time::SystemTime;
 use egui::{Align, Key, Modifiers, Sense, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::app::WARN_COLOR;
 use crate::help::Topic;
 use crate::i18n::I18n;
+use crate::theme;
 use crate::{archive, dialog, history, settings, source};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +146,8 @@ fn read(file: &Path) -> io::Result<Vec<Bookmark>> {
 const LIST_SIZE: Vec2 = vec2(560.0, 300.0);
 const ROW_HEIGHT: f32 = 24.0;
 const NAME_WIDTH: f32 = 270.0;
+/// 選んだ行の右の端の、印のための場所。
+const MARK_WIDTH: f32 = 20.0;
 const PLACE_CHARS: usize = 40;
 const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
 const SPACING: f32 = 8.0;
@@ -302,6 +304,7 @@ impl BookmarksDialog {
         if selected {
             ui.painter()
                 .rect_filled(rect, 4.0, visuals.selection.bg_fill);
+            theme::mark_selected(ui.painter(), rect);
         } else if response.hovered() {
             let fill = visuals.widgets.hovered.weak_bg_fill;
             ui.painter().rect_filled(rect, 4.0, fill);
@@ -309,18 +312,19 @@ impl BookmarksDialog {
         let missing = self.found.get(&item.path) == Some(&false);
         let on_disk = archive::guess_container(&item.path).unwrap_or(&item.path);
         let place = history::shorten(on_disk.parent().unwrap_or(on_disk), PLACE_CHARS);
+        let warn = theme::palette().warn;
         let (place, place_color) = match missing {
-            true => (i18n.tr("bookmarks-missing"), WARN_COLOR),
+            true => (i18n.tr("bookmarks-missing"), warn),
             false if selected => (place, visuals.strong_text_color()),
             false => (place, visuals.weak_text_color()),
         };
         let name_color = match (missing, selected) {
-            (true, _) => WARN_COLOR,
+            (true, _) => warn,
             (_, true) => visuals.strong_text_color(),
             _ => visuals.text_color(),
         };
         let inner = rect.shrink2(vec2(6.0, 0.0));
-        let (name_rect, place_rect) = inner.split_left_right_at_x(inner.left() + NAME_WIDTH);
+        let (name_rect, mut place_rect) = inner.split_left_right_at_x(inner.left() + NAME_WIDTH);
         let text = |text: &str, color, rect: egui::Rect| {
             let font = egui::TextStyle::Body.resolve(ui.style());
             let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
@@ -330,6 +334,15 @@ impl BookmarksDialog {
             ui.painter().galley(at.min, galley, color);
         };
         text(&item.name, name_color, name_rect);
+        if missing {
+            let size = 14.0;
+            let center = place_rect.left_center() + vec2(size / 2.0, 0.0);
+            theme::warn_mark(ui.painter(), center, size, warn);
+            place_rect.min.x += size + 4.0;
+        }
+        if selected {
+            place_rect.max.x -= MARK_WIDTH;
+        }
         text(&place, place_color, place_rect);
         response.on_hover_text(item.path.display().to_string());
     }

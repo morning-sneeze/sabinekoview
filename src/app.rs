@@ -56,6 +56,7 @@ use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
 use crate::source;
+use crate::theme::{self, ThemeSetting};
 use crate::toolbar::{self, Icon, Item};
 use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
@@ -71,10 +72,8 @@ mod select;
 pub use output::ShownImage;
 mod thumbs;
 
-/// 画像のまわりの背景色。
-pub const BACKGROUND: Color32 = Color32::from_gray(24);
-/// 注意の文字の色。
-pub const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
+/// 画像に重ねる知らせの文字の色。地は、どの配色でも黒。
+const TOAST_COLOR: Color32 = Color32::from_rgb(0xf0, 0xc0, 0x50);
 /// 一時的な知らせを出しておく秒数。
 const TOAST_SECONDS: f64 = 4.0;
 /// 書庫を開くとき、画面を止めて待つ時間。これより長くかかるなら、裏で続ける。
@@ -328,6 +327,7 @@ type FontSet = (egui::FontDefinitions, fonts::FontReport);
 
 /// ウィンドウとGPUの準備を待つ間に、並行して進めておく仕事。
 pub struct Startup {
+    theme: theme::Follower,
     fonts: std::thread::JoinHandle<FontSet>,
     preload: Option<Preload>,
     /// GPU の準備ができる前の、仮の表示。
@@ -341,6 +341,7 @@ impl Startup {
     /// `picture` は、最初の画像の画素の送り先（仮の表示をするとき）。
     pub fn begin(
         settings: &Settings,
+        theme: theme::Follower,
         settings_dir: Option<&Path>,
         initial_path: Option<&Path>,
         first_paint: Option<FirstPaint>,
@@ -349,6 +350,7 @@ impl Startup {
         let user_font = settings.user_font();
         let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
+            theme,
             fonts: std::thread::spawn(move || fonts::quick_font_definitions(&user_font)),
             // 漫画モードでは、つなげる相手が決まってから読む。
             preload: initial_path
@@ -413,6 +415,7 @@ pub struct SabiApp {
     /// 最後に見た設定と、変わったのを保存する時刻（egui の時計で秒）。
     last_settings: Settings,
     save_at: Option<f64>,
+    theme: theme::Follower,
     i18n: I18n,
     os_locale: Option<String>,
 
@@ -596,11 +599,8 @@ impl SabiApp {
         let keymap = Keymap::new(&settings.input.keys);
         let mouse_map = MouseMap::new(&settings.input.mouse);
         let allow_multiple = settings.allow_multiple;
-        // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
-        ctx.set_theme(egui::ThemePreference::Dark);
-        ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
-        #[cfg(windows)]
-        crate::dark_menu::allow();
+        let mut theme = startup.theme;
+        theme.begin(ctx);
 
         let (defs, report) = startup
             .fonts
@@ -632,9 +632,12 @@ impl SabiApp {
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
             save_at: None,
-            join: settings.manga.join(settings.rotate),
+            join: settings
+                .manga
+                .join(settings.rotate, theme::palette().canvas),
             settings,
             settings_path,
+            theme,
             i18n,
             os_locale,
             loader: Loader::new(ctx.clone(), startup.preload),
@@ -1576,7 +1579,8 @@ impl SabiApp {
 
     /// 今の設定での、見開きのつなげ方。漫画モードでなければ None。
     fn join_now(&self) -> Option<Join> {
-        self.settings.manga.join(self.settings.rotate)
+        let fill = theme::palette().canvas;
+        self.settings.manga.join(self.settings.rotate, fill)
     }
 
     /// `i` 番目のファイルと見開きにする、次のファイル。
@@ -3021,6 +3025,10 @@ impl SabiApp {
                 self.settings.language = lang;
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
+            Action::SetTheme(theme) => {
+                self.settings.theme = theme;
+                self.theme.set(ctx, theme);
+            }
             Action::ShowHelp => self.open_help(ctx, None),
             Action::ShowInputList => self.list_dialog = Some(ListDialog::new()),
             Action::ShowAbout => {
@@ -3182,6 +3190,7 @@ impl SabiApp {
 
     fn menu_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::MenuBar::new().ui(ui, |ui| {
+            theme::menu_bar_colors(ui);
             for menu in Menu::TOP {
                 self.submenu(ui, menu, actions);
             }
@@ -3221,6 +3230,7 @@ impl SabiApp {
 
     /// メニューの中身。メニューバーと右クリックメニューで同じものを使う。
     fn menu_items(&self, ui: &mut egui::Ui, menu: Menu, actions: &mut Vec<Action>) {
+        theme::menu_colors(ui);
         let t = |k: &str| self.i18n.tr(k);
         let s = &self.settings;
         // 項目。キーがあれば右に添える。
@@ -3235,7 +3245,7 @@ impl SabiApp {
         // オン・オフの項目。
         let check = |ui: &mut egui::Ui, on: bool, key: &str, action: Action| {
             let text = self.with_key(t(key), action);
-            ui.checkbox(&mut on.clone(), text)
+            theme::menu_choice(ui, |ui| ui.checkbox(&mut on.clone(), text))
         };
         match menu {
             Menu::Root => {
@@ -3356,7 +3366,9 @@ impl SabiApp {
                 }
                 ui.separator();
                 for (size, key) in ThumbSize::ALL {
-                    if ui.radio(s.thumbnails.size == size, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.thumbnails.size == size, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetThumbSize(size));
                     }
                 }
@@ -3413,7 +3425,8 @@ impl SabiApp {
                         Unit::Square(n) => format!("{n} × {n}"),
                         Unit::Custom => t("select-unit-custom"),
                     };
-                    if ui.radio(s.select.unit == unit, text).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.select.unit == unit, text)).clicked()
+                    {
                         actions.push(Action::SetSelectUnit(unit));
                     }
                 }
@@ -3632,14 +3645,18 @@ impl SabiApp {
             }
             Menu::DisplayOption => {
                 for (mode, key) in DisplayMode::ALL {
-                    if ui.radio(s.display_mode == mode, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.display_mode == mode, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetDisplayMode(mode));
                     }
                 }
             }
             Menu::FitOption => {
                 for (option, key) in FitOption::ALL {
-                    if ui.radio(s.fit_option == option, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.fit_option == option, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetFitOption(option));
                     }
                 }
@@ -3651,7 +3668,7 @@ impl SabiApp {
             }
             Menu::RotateOption => {
                 for (rotate, key) in RotateOption::ALL {
-                    if ui.radio(s.rotate == rotate, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.rotate == rotate, t(key))).clicked() {
                         actions.push(Action::SetRotate(rotate));
                     }
                 }
@@ -3675,7 +3692,9 @@ impl SabiApp {
                     (true, "menu-manga-right-to-left"),
                     (false, "menu-manga-left-to-right"),
                 ] {
-                    if ui.radio(s.manga.right_to_left == on, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.manga.right_to_left == on, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetRightToLeft(on));
                     }
                 }
@@ -3697,9 +3716,12 @@ impl SabiApp {
             Menu::Method => {
                 for (slot, key) in MethodSlot::ALL {
                     ui.menu_button(t(key), |ui| {
+                        theme::menu_colors(ui);
                         let current = slot.get(s);
                         for m in Method::ALL {
-                            if ui.radio(current == m, m.label()).clicked() {
+                            if theme::menu_choice(ui, |ui| ui.radio(current == m, m.label()))
+                                .clicked()
+                            {
                                 actions.push(Action::SetMethod(slot, m));
                             }
                         }
@@ -3887,7 +3909,9 @@ impl SabiApp {
                     actions.push(Action::SortLikeExplorer);
                 }
                 for (sort, key) in SortKey::ALL {
-                    if ui.radio(s.sort == sort && !explorer, t(key)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.sort == sort && !explorer, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetSort(sort));
                     }
                 }
@@ -3907,6 +3931,7 @@ impl SabiApp {
             Menu::Wallpaper => self.wallpaper_items(ui, actions),
             Menu::Other => {
                 self.submenu(ui, Menu::Wallpaper, actions);
+                self.submenu(ui, Menu::Theme, actions);
                 self.submenu(ui, Menu::Language, actions);
                 for (key, action) in [
                     ("menu-other-settings", Action::ShowSettings),
@@ -3922,17 +3947,24 @@ impl SabiApp {
                     }
                 }
             }
+            Menu::Theme => {
+                for (setting, key) in ThemeSetting::ALL {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.theme == setting, t(key))).clicked() {
+                        actions.push(Action::SetTheme(setting));
+                    }
+                }
+            }
             Menu::Language => {
                 let auto = LanguageSetting::Auto;
-                if ui.radio(s.language == auto, t("language-auto")).clicked() {
+                if theme::menu_choice(ui, |ui| ui.radio(s.language == auto, t("language-auto")))
+                    .clicked()
+                {
                     actions.push(Action::SetLanguage(auto));
                 }
                 for lang in Language::ALL {
                     let setting = lang.as_setting();
-                    if ui
-                        .radio(s.language == setting, lang.native_name())
-                        .clicked()
-                    {
+                    let on = s.language == setting;
+                    if theme::menu_choice(ui, |ui| ui.radio(on, lang.native_name())).clicked() {
                         actions.push(Action::SetLanguage(setting));
                     }
                 }
@@ -4112,7 +4144,7 @@ impl SabiApp {
                 if let Some(i) = self.list.index {
                     ui.label(format!("{} / {}", self.shown_number(i), self.list.len()));
                     if self.list.is_current_gone() {
-                        ui.colored_label(WARN_COLOR, self.i18n.tr("status-gone"));
+                        theme::warn_label(ui, self.i18n.tr("status-gone"));
                     }
                     ui.separator();
                 }
@@ -4148,7 +4180,7 @@ impl SabiApp {
                 ui.label(format!("{} ms", img.load_time.as_millis()));
                 if img.truncated {
                     ui.separator();
-                    ui.colored_label(WARN_COLOR, self.i18n.tr("warn-truncated"));
+                    theme::warn_label(ui, self.i18n.tr("warn-truncated"));
                 }
             }
             if self.pending_path.is_some() {
@@ -4171,7 +4203,7 @@ impl SabiApp {
             }
             for w in &self.warnings {
                 ui.separator();
-                ui.colored_label(WARN_COLOR, w);
+                theme::warn_label(ui, w);
             }
         });
     }
@@ -4411,7 +4443,7 @@ impl SabiApp {
         self.pane = pane;
         let response = ui.allocate_rect(whole, Sense::click_and_drag());
         let painter = ui.painter_at(whole);
-        painter.rect_filled(whole, 0.0, BACKGROUND);
+        painter.rect_filled(whole, 0.0, theme::palette().canvas);
 
         self.mouse_input(ui, &response, actions);
 
@@ -4422,7 +4454,7 @@ impl SabiApp {
             if self.error.is_none() && loading {
                 return; // 最初の画像を読んでいる間は、案内の文字を出さない。
             }
-            let color = Color32::from_gray(160);
+            let color = theme::palette().canvas_text;
             // ファイルを重ねている間は、真ん中に別の案内が出る。
             let covered = self.drop_state(ui.ctx()) != drop_zone::State::Idle;
             match self.error.clone() {
@@ -4501,7 +4533,7 @@ impl SabiApp {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
         let galley =
-            painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), WARN_COLOR);
+            painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), TOAST_COLOR);
         let pad = vec2(12.0, 6.0);
         let size = galley.size() + pad * 2.0;
         let bg = Rect::from_center_size(
@@ -4509,7 +4541,7 @@ impl SabiApp {
             size,
         );
         painter.rect_filled(bg, 6.0, Color32::from_black_alpha(200));
-        painter.galley(bg.min + pad, galley, WARN_COLOR);
+        painter.galley(bg.min + pad, galley, TOAST_COLOR);
     }
 
     /// キャプション：ファイル名（またはフルパス）と状態タグ（シート No.148・No.183）。
@@ -4836,7 +4868,7 @@ impl SabiApp {
                     }
                 }
                 if dialog.status.other_exe {
-                    ui.colored_label(WARN_COLOR, t("assoc-other-exe"));
+                    theme::warn_label(ui, t("assoc-other-exe"));
                     fix_exe = ui.button(t("assoc-fix-exe")).clicked();
                 }
                 match &dialog.message {
@@ -4844,7 +4876,7 @@ impl SabiApp {
                         ui.label(text);
                     }
                     Some(Err(text)) => {
-                        ui.colored_label(WARN_COLOR, text);
+                        theme::warn_label(ui, text);
                     }
                     None => {}
                 }
@@ -4992,7 +5024,7 @@ impl SabiApp {
                         let text = self
                             .i18n
                             .tr_args("about-open-folder-error", &[("reason", e)]);
-                        ui.colored_label(WARN_COLOR, text);
+                        theme::warn_label(ui, text);
                     }
                     ui.add_space(DIALOG_SPACING);
                 }
@@ -5008,6 +5040,9 @@ impl eframe::App for SabiApp {
         self.follow_allow_multiple(ctx);
         self.poll_inbox(ctx, frame);
         self.owner = files::owner_window(frame);
+        self.theme.follow(ctx);
+        #[cfg(windows)]
+        self.theme.paint_title_bar(self.owner);
         self.follow_file_ops(ctx);
         self.follow_output(ctx);
         self.follow_edit(ctx);
@@ -5108,7 +5143,7 @@ impl eframe::App for SabiApp {
         if self.is_strip_shown() {
             egui::Panel::bottom("thumbnails")
                 .resizable(false)
-                .frame(egui::Frame::NONE.fill(BACKGROUND))
+                .frame(egui::Frame::NONE.fill(theme::palette().canvas))
                 .exact_size(self.settings.strip_height())
                 .show(ui, |ui| self.thumb_strip(ui, &mut actions));
         }

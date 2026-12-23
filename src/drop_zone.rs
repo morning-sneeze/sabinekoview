@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 
-use crate::app::WARN_COLOR;
+use crate::theme;
 
 const CORNER: u8 = 6;
 /// ダイアログの中の受け皿の高さ（論理ピクセル）。
@@ -37,11 +37,11 @@ impl State {
         }
     }
 
-    fn color(self, visuals: &egui::Visuals) -> Color32 {
+    fn color(self) -> Color32 {
         match self {
-            Self::Idle => Color32::from_gray(160),
-            Self::Accept => visuals.selection.bg_fill.gamma_multiply(2.0),
-            Self::Reject => WARN_COLOR,
+            Self::Idle => theme::palette().canvas_text,
+            Self::Accept => theme::palette().accent,
+            Self::Reject => theme::palette().warn,
         }
     }
 }
@@ -54,7 +54,7 @@ pub fn hovered(ctx: &egui::Context) -> Option<PathBuf> {
 /// ダイアログの中の受け皿。幅は `width`、高さはいつも同じ。
 pub fn zone(ui: &mut egui::Ui, width: f32, state: State, text: String) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, ZONE_HEIGHT), egui::Sense::hover());
-    let color = state.color(ui.visuals());
+    let color = state.color();
     outline(ui.painter(), rect.shrink(1.0), state, color);
     let text_color = match state {
         State::Idle => color,
@@ -73,6 +73,7 @@ pub fn zone(ui: &mut egui::Ui, width: f32, state: State, text: String) {
 /// 画像が無いときの、画面の真ん中の受け皿。
 pub fn empty_view(painter: &Painter, area: Rect, text: String, color: Color32) {
     let size = label_size(painter, &text, LARGE_FONT_SIZE) + vec2(4.0, 3.0) * PADDING;
+    theme::draw_cat(painter, area);
     // 狭いウィンドウでは、枠が切れないように文字だけにする。
     let rect = Rect::from_center_size(area.center(), size);
     if area.contains_rect(rect) {
@@ -86,7 +87,7 @@ pub fn overlay(painter: &Painter, area: Rect, visuals: &egui::Visuals, state: St
     if state == State::Idle {
         return;
     }
-    let color = state.color(visuals);
+    let color = state.color();
     let area = area.shrink(4.0);
     outline(painter, area, state, color);
     let size = label_size(painter, &text, LARGE_FONT_SIZE) + vec2(2.0, 1.5) * PADDING;

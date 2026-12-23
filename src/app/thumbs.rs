@@ -115,6 +115,8 @@ impl SabiApp {
         let painter = ui.painter();
         if marked {
             painter.rect_filled(rect, CORNER, visuals.selection.bg_fill);
+            let line = egui::Stroke::new(2.0, theme::palette().accent);
+            painter.rect_stroke(rect, CORNER, line, egui::StrokeKind::Inside);
         } else if hovered {
             painter.rect_filled(rect, CORNER, visuals.widgets.hovered.weak_bg_fill);
         }
@@ -134,7 +136,7 @@ impl SabiApp {
                     egui::Align2::CENTER_CENTER,
                     "×",
                     egui::FontId::proportional(20.0),
-                    Color32::from_gray(110),
+                    theme::palette().canvas_text,
                 );
             }
             None => {}
@@ -197,7 +199,7 @@ impl SabiApp {
     pub(super) fn thumb_grid(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
         let area = ui.max_rect();
-        ui.painter().rect_filled(area, 0.0, BACKGROUND);
+        ui.painter().rect_filled(area, 0.0, theme::palette().canvas);
         self.prepare_thumbs(&ctx);
         let total = self.list.len();
         let current = self.list.current().map(Path::to_path_buf);

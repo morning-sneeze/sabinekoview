@@ -1,6 +1,8 @@
 //! 色の調整、シャープ、ぼかしのダイアログ（シート No.65〜No.67・No.70・No.72）。画像を見ながら決める。
 
-use egui::{Color32, Context, DragValue, Rect, Sense, Shape, Slider, Stroke, Ui, pos2, vec2};
+use egui::{
+    Color32, Context, DragValue, Rect, Sense, Shape, Slider, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::adjust::{
@@ -345,11 +347,10 @@ impl AdjustDialog {
             });
         });
         ui.add_space(SPACING);
+        let palette = crate::theme::palette();
         let color = match (l.each, l.channel) {
-            (false, _) => Color32::from_gray(170),
-            (true, 0) => Color32::from_rgb(224, 92, 92),
-            (true, 1) => Color32::from_rgb(92, 184, 92),
-            (true, _) => Color32::from_rgb(98, 142, 240),
+            (false, _) => palette.graph,
+            (true, i) => palette.channels[i],
         };
         let counts = histogram.map(|h| match l.each {
             true => h.0[l.channel],
@@ -476,6 +477,8 @@ fn graph(ui: &mut Ui, counts: Option<&[u64; 256]>, color: Color32) {
     let inner = rect.shrink2(vec2(HANDLE, 0.0));
     let painter = ui.painter();
     painter.rect_filled(inner, 0.0, ui.visuals().extreme_bg_color);
+    let line = ui.visuals().window_stroke;
+    painter.rect_stroke(inner, 0.0, line, StrokeKind::Outside);
     let Some(counts) = counts else { return };
     let most = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
     for (i, count) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
@@ -506,6 +509,9 @@ fn gradient(ui: &mut Ui) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     ui.painter().add(Shape::mesh(mesh));
+    let line = ui.visuals().window_stroke;
+    ui.painter()
+        .rect_stroke(inner, 0.0, line, StrokeKind::Outside);
 }
 
 /// ドラッグで動かす三角のつまみ（0〜255）。動かしたら、その番号。`crossing` なら、左右を入れ替えられる。

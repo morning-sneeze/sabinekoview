@@ -111,7 +111,8 @@ impl JumpDialog {
         let open = dialog::show(ctx, i18n, t("jump-title"), Some(Topic::Jump), |ui| {
             ui.horizontal_top(|ui| {
                 let (rect, _) = ui.allocate_exact_size(PREVIEW, egui::Sense::hover());
-                ui.painter().rect_filled(rect, 4.0, crate::app::BACKGROUND);
+                ui.painter()
+                    .rect_filled(rect, 4.0, crate::theme::palette().canvas);
                 if *show_preview && let Some(p) = &self.preview {
                     if let Some(tex) = &p.texture {
                         // 次の見本ができるまでは、前の見本を出しておく（ちらつかせない）。
@@ -124,7 +125,7 @@ impl JumpDialog {
                             egui::Align2::CENTER_CENTER,
                             t("jump-no-preview"),
                             egui::FontId::proportional(13.0),
-                            egui::Color32::from_gray(160),
+                            crate::theme::palette().canvas_text,
                         );
                     }
                 }

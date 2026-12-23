@@ -90,6 +90,17 @@ If the pairs are off by one, use "Forward one page" or "Back one page".
 
 GIF, APNG, WebP and JPEG XL animations are played. While paused, you can step through the frames in both directions.
 
+### {=menu-other-theme} {#theme}
+
+"Other > Theme" changes the colors of the window. In every theme, text and marks stand out clearly from their background, and selected items have a mark as well as a color.
+
+| Item | Description |
+| --- | --- |
+| {=theme-os} | Switches between "{=theme-light}" and "{=theme-dark}" to match the system. If the system setting is unknown, "{=theme-dark}" is used. |
+| {=theme-light} | Light colors. |
+| {=theme-dark} | Dark gray colors. This is the default. |
+| {=theme-sabineko} | Dark colors based on the black and brown of a tortoiseshell cat. The cat peeks in when no image is open, and selected items have a paw mark. |
+
 ## Working with files {#files}
 
 The "File" menu can rename, move, copy and delete the current file.

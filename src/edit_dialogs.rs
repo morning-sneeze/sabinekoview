@@ -212,7 +212,7 @@ impl NewDialog {
             row(ui, &t("new-memory"), |ui| {
                 ui.label(human_size(u64::from(d.width) * u64::from(d.height) * 4));
                 if !usable(d) {
-                    ui.colored_label(crate::app::WARN_COLOR, t("new-too-large"));
+                    crate::theme::warn_label(ui, t("new-too-large"));
                 }
             });
             ui.add_space(SPACING);

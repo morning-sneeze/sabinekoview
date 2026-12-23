@@ -20,6 +20,7 @@ use crate::save::SaveSettings;
 use crate::select::SelectSettings;
 use crate::size_dialogs::SizeSettings;
 use crate::slide::SlideSettings;
+use crate::theme::ThemeSetting;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
 /// サムネイルの大きさ。
@@ -219,6 +220,8 @@ pub enum LanguageSetting {
 #[serde(default)]
 pub struct Settings {
     pub language: LanguageSetting,
+    /// 配色。
+    pub theme: ThemeSetting,
     /// 画面の文字に使うフォントファイル。空ならOSのフォントから選ぶ。
     pub font_file: Option<PathBuf>,
     /// 画面の文字に使う OS のフォントの名前（ファイルが無いとき）。空なら決まった順で選ぶ。
@@ -489,6 +492,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: LanguageSetting::Auto,
+            theme: ThemeSetting::default(),
             font_file: None,
             font_family: None,
             display_mode: DisplayMode::FitLargeOnly,
@@ -712,7 +716,10 @@ impl Settings {
     pub fn load_from(path: &Path) -> (Self, Option<String>) {
         match read_file(path) {
             Ok(text) => match toml::from_str::<Settings>(&text) {
-                Ok(s) => (s, None),
+                Ok(mut s) => {
+                    s.manga.drop_old_fill_color();
+                    (s, None)
+                }
                 Err(e) => (Settings::default(), Some(e.to_string())),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
@@ -746,6 +753,7 @@ mod tests {
         let path = dir.path().join("s.toml");
         let s = Settings {
             language: LanguageSetting::En,
+            theme: ThemeSetting::SabiNeko,
             font_file: Some(PathBuf::from("/fonts/a.ttf")),
             display_mode: DisplayMode::Original,
             window_width: 800.0,

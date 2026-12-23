@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Vec2, vec2};
 
-use crate::app::WARN_COLOR;
 use crate::command::Transfer;
 use crate::dialog;
 use crate::drop_zone::{self, State};
@@ -14,6 +13,7 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::settings::{REGISTERED_FOLDERS, TransferSettings};
 use crate::source;
+use crate::theme;
 
 const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
 const NAME_WIDTH: f32 = 280.0;
@@ -115,7 +115,7 @@ impl RenameDialog {
                 });
             });
             if let Some(error) = &self.error {
-                ui.colored_label(WARN_COLOR, error);
+                theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
             ui.horizontal(|ui| {
@@ -298,7 +298,7 @@ impl TransferDialog {
             }
             if let Some(error) = &self.error {
                 ui.set_max_width(ui.min_rect().width());
-                ui.colored_label(WARN_COLOR, error);
+                theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
             ui.horizontal(|ui| {
@@ -453,7 +453,7 @@ impl Confirm {
                     } else {
                         "confirm-delete-note"
                     };
-                    ui.colored_label(WARN_COLOR, t(note));
+                    theme::warn_label(ui, t(note));
                 }
                 Confirm::Overwrite { details, .. } => {
                     ui.label(i18n.tr_args("confirm-overwrite-text", &args));
@@ -500,7 +500,7 @@ impl Confirm {
                     m.request_focus(chosen.id);
                     m.set_focus_lock_filter(chosen.id, filter);
                 });
-                let stroke = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
+                let stroke = egui::Stroke::new(2.0, theme::palette().accent);
                 let kind = egui::StrokeKind::Outside;
                 ui.painter()
                     .rect_stroke(chosen.rect.expand(1.0), 4.0, stroke, kind);
