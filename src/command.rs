@@ -64,6 +64,7 @@ pub enum Action {
     /// 漫画モードで、右から左に読む（false なら左から右）。
     SetRightToLeft(bool),
     ToggleSingleLandscape,
+    ToggleSingleFirst,
     ToggleZoomLock,
     ToggleCenterImage,
     ShowZoomDialog,
@@ -116,6 +117,7 @@ impl Action {
             Action::Folder(FolderMove::NextSibling | FolderMove::PrevSibling) => {
                 Some("menu-list-sibling-note")
             }
+            Action::ToggleSingleFirst => Some("menu-manga-single-first-note"),
             _ => None,
         }
     }
@@ -625,6 +627,13 @@ pub static COMMANDS: &[Command] = {
             "single_landscape",
             "menu-manga-single-landscape",
             A::ToggleSingleLandscape,
+            &[],
+        ),
+        c(
+            Group::Manga,
+            "single_first",
+            "menu-manga-single-first",
+            A::ToggleSingleFirst,
             &[],
         ),
         c(

@@ -91,6 +91,9 @@ menu-manga-one-forward = 1つだけ進む
 menu-manga-right-to-left = 右から左に読む
 menu-manga-left-to-right = 左から右に読む
 menu-manga-single-landscape = 横長画像は単ページ
+menu-manga-single-first = 最初の1枚は単ページ
+menu-manga-single-first-note = 表紙で始まるフォルダーで、見開きの組が合います。
+    途中で組がずれているときは、「1つだけ進む」で直せます。
 command-left-file = 前のファイル（漫画モードで右から左に読むときは次）
 command-right-file = 次のファイル（漫画モードで右から左に読むときは前）
 command-reading-left-small = 左へスクロール（少し。右から左に読むときは逆）

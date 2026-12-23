@@ -2105,6 +2105,10 @@ impl SabiApp {
                 self.settings.manga.right_to_left = on;
                 self.view.reset_keep_zoom();
             }
+            Action::ToggleSingleFirst => {
+                let manga = &mut self.settings.manga;
+                manga.single_first = !manga.single_first;
+            }
             Action::ToggleSingleLandscape => {
                 let manga = &mut self.settings.manga;
                 manga.single_landscape = !manga.single_landscape;
@@ -2743,6 +2747,14 @@ impl SabiApp {
                 let on = s.manga.single_landscape;
                 if check(ui, on, "menu-manga-single-landscape", single).clicked() {
                     actions.push(single);
+                }
+                let first = Action::ToggleSingleFirst;
+                let on = s.manga.single_first;
+                if check(ui, on, "menu-manga-single-first", first)
+                    .on_hover_text(t("menu-manga-single-first-note"))
+                    .clicked()
+                {
+                    actions.push(first);
                 }
             }
             Menu::Method => {

@@ -46,6 +46,8 @@ pub struct MangaSettings {
     pub right_to_left: bool,
     /// 横長の画像は、つなげずに1枚で出す。
     pub single_landscape: bool,
+    /// 一覧の最初の画像（表紙）は、つなげずに1枚で出す。
+    pub single_first: bool,
     /// つなげる前に、1枚ずつ回転オプションの処理をする（外すと、つなげたあと）。
     pub rotate_first: bool,
     pub heights: Heights,
@@ -63,6 +65,7 @@ impl Default for MangaSettings {
             on: false,
             right_to_left: true,
             single_landscape: true,
+            single_first: true,
             rotate_first: true,
             heights: Heights::Fill,
             // 画像の周りと同じ色。
@@ -90,6 +93,7 @@ impl MangaSettings {
         self.on.then_some(Join {
             right_to_left: self.right_to_left,
             single_landscape: self.single_landscape,
+            single_first: self.single_first,
             rotate_first: self.rotate_first,
             rotate,
             heights: self.heights,
@@ -105,6 +109,7 @@ impl MangaSettings {
 pub struct Join {
     right_to_left: bool,
     single_landscape: bool,
+    single_first: bool,
     pub rotate_first: bool,
     rotate: RotateOption,
     heights: Heights,
@@ -287,6 +292,9 @@ impl Pages {
 
     /// `i` 番目と次のファイルを、見開きにするか。
     pub fn is_spread(&mut self, list: &FileList, i: usize, join: &Join) -> bool {
+        if i == 0 && join.single_first {
+            return false;
+        }
         let (Some(a), Some(b)) = (list.path_at(i), list.path_at(i + 1)) else {
             return false;
         };
@@ -315,7 +323,8 @@ impl Pages {
     /// 最後のファイルを出すときの位置。先頭から2枚ずつめくったときに、最後が見開きになるなら、その左右の先のほう。
     pub fn last(&mut self, list: &FileList, join: &Join) -> usize {
         let n = list.len();
-        if n >= 2 && n.is_multiple_of(2) && self.is_spread(list, n - 2, join) {
+        let in_pairs = n - n.min(usize::from(join.single_first));
+        if in_pairs >= 2 && in_pairs.is_multiple_of(2) && self.is_spread(list, n - 2, join) {
             n - 2
         } else {
             n.saturating_sub(1)
@@ -398,6 +407,7 @@ mod tests {
     fn join() -> Join {
         let s = MangaSettings {
             on: true,
+            single_first: false,
             ..Default::default()
         };
         s.join(RotateOption::None).unwrap()
@@ -424,15 +434,19 @@ mod tests {
     }
 
     fn walk(pages: &str, start: usize, forward: bool) -> Vec<usize> {
+        walk_with(&join(), pages, start, forward)
+    }
+
+    fn walk_with(join: &Join, pages: &str, start: usize, forward: bool) -> Vec<usize> {
         let (_dir, list) = folder(pages);
         let mut p = Pages::default();
         let mut at = start;
         let mut out = vec![at];
         loop {
             let next = if forward {
-                p.next(&list, at, &join())
+                p.next(&list, at, join)
             } else {
-                p.prev(&list, at, &join())
+                p.prev(&list, at, join)
             };
             let Some(next) = next else { return out };
             at = next;
@@ -460,6 +474,25 @@ mod tests {
         assert_eq!(last("ppp"), 2);
         assert_eq!(last("pppl"), 3);
         assert_eq!(last("p"), 0);
+    }
+
+    #[test]
+    fn first_page_can_stay_alone() {
+        let mut j = join();
+        j.single_first = true;
+        let walk = |pages: &str, start: usize, forward: bool| walk_with(&j, pages, start, forward);
+        assert_eq!(walk("ppppp", 0, true), [0, 1, 3]);
+        assert_eq!(walk("pppp", 0, true), [0, 1, 3]);
+        assert_eq!(walk("ppppp", 3, false), [3, 1, 0]);
+        assert_eq!(walk("lpppp", 0, true), [0, 1, 3]);
+        assert_eq!(walk("pplppp", 0, true), [0, 1, 2, 3, 5]);
+        // 「1つだけ進む」でずらしたあとも、2枚ずつ進み、最初まで戻れる。
+        assert_eq!(walk("pppppp", 2, true), [2, 4]);
+        assert_eq!(walk("pppppp", 4, false), [4, 2, 1, 0]);
+        for (pages, last) in [("p", 0), ("pp", 1), ("ppp", 1), ("pppp", 3), ("ppl", 2)] {
+            let (_dir, list) = folder(pages);
+            assert_eq!(Pages::default().last(&list, &j), last, "{pages}");
+        }
     }
 
     #[test]
