@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Vec2, vec2};
 
-use crate::app::{WARN_COLOR, dialog_frame};
+use crate::app::WARN_COLOR;
 use crate::command::Transfer;
+use crate::dialog;
 use crate::drop_zone::{self, State};
 use crate::file_ops::{self, BadName, Failure, Job};
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::settings::{REGISTERED_FOLDERS, TransferSettings};
 use crate::source;
@@ -20,20 +22,6 @@ const FOLDER_WIDTH: f32 = 360.0;
 /// 確認の文の幅。長い名前は、ここで折り返す。
 const CONFIRM_WIDTH: f32 = 400.0;
 const SPACING: f32 = 8.0;
-
-/// 中央に出す、大きさの変わらないダイアログ。× で閉じたら false。
-fn window(ctx: &egui::Context, title: String, add: impl FnOnce(&mut egui::Ui)) -> bool {
-    let mut open = true;
-    egui::Window::new(title)
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .auto_sized()
-        .frame(dialog_frame(ctx))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, add);
-    open
-}
 
 fn button(ui: &mut egui::Ui, enabled: bool, text: String) -> bool {
     let button = egui::Button::new(text).min_size(BUTTON_SIZE);
@@ -110,7 +98,7 @@ impl RenameDialog {
         let t = |k: &str| i18n.tr(k);
         let mut ok = false;
         let mut cancel = false;
-        let open = window(ctx, t("rename-title"), |ui| {
+        let open = dialog::show(ctx, i18n, t("rename-title"), None, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(t("rename-name"));
@@ -235,7 +223,7 @@ impl TransferDialog {
         let mut browse = false;
         let mut close = false;
         let enabled = !self.busy;
-        let open = window(ctx, t(title), |ui| {
+        let open = dialog::show(ctx, i18n, t(title), Some(Topic::Transfer), |ui| {
             let name = name_of(&self.path);
             ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate())
                 .on_hover_text(&name);
@@ -448,7 +436,7 @@ impl Confirm {
         let mut cancel = false;
         // チェックの欄をキーで選んでいるときの Enter は、チェックの切り替えに使う。
         let mut enter_checks = false;
-        let open = window(ctx, t(title), |ui| {
+        let open = dialog::show(ctx, i18n, t(title), None, |ui| {
             ui.set_max_width(CONFIRM_WIDTH);
             match self {
                 Confirm::Delete { dont_ask, .. } if trash => {

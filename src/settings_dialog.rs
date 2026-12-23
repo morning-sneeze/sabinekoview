@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Vec2, vec2};
 
+use crate::dialog;
 use crate::fonts;
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::manga::Heights;
 use crate::resample::Method;
@@ -53,6 +55,20 @@ impl Tab {
             Tab::Files => "settings-tab-files",
             Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
+        }
+    }
+
+    fn topic(self) -> Topic {
+        match self {
+            Tab::View => Topic::SettingsView,
+            Tab::Background => Topic::SettingsBackground,
+            Tab::FileName => Topic::SettingsFileName,
+            Tab::Window => Topic::SettingsWindow,
+            Tab::Move => Topic::SettingsMove,
+            Tab::List => Topic::SettingsList,
+            Tab::Files => Topic::SettingsFiles,
+            Tab::Manga => Topic::SettingsManga,
+            Tab::Font => Topic::SettingsFont,
         }
     }
 }
@@ -235,16 +251,14 @@ impl SettingsDialog {
             }
         }
         let t = |k: &str| i18n.tr(k);
-        let mut open = true;
+
         let mut outcome = Outcome::default();
-        egui::Window::new(t("settings-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(crate::app::dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let open = dialog::show(
+            ctx,
+            i18n,
+            t("settings-title"),
+            Some(self.tab.topic()),
+            |ui| {
                 let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
                 let mut tab = self.tab;
                 tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
@@ -261,7 +275,8 @@ impl SettingsDialog {
                 self.tab = tab;
                 ui.separator();
                 outcome = buttons(ui, i18n);
-            });
+            },
+        );
         if !open {
             outcome.close = true;
         }

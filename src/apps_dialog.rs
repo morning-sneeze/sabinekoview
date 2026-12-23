@@ -6,8 +6,10 @@ use egui::{Vec2, vec2};
 
 use crate::apps::{self, APPS, App, Send, WindowState};
 use crate::archive::is_archive_path;
+use crate::dialog;
 use crate::drop_zone::{self, State};
 use crate::file_list::is_image_path;
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::settings_dialog::{Outcome, buttons, row, tabbed, with_hint};
 
@@ -62,28 +64,20 @@ impl AppsDialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> Outcome {
-        let mut open = true;
         let mut outcome = Outcome::default();
-        egui::Window::new(i18n.tr("apps-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(crate::app::dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                let tabs: Vec<_> = self.draft.iter().enumerate().map(list_item).collect();
-                let mut selected = self.selected;
-                let clicked = tabbed(ui, &tabs, &mut selected, CONTENT_SIZE, |ui, i, _| {
-                    self.fields(ui, i18n, i);
-                });
-                // クリックでなければ、順番を入れ替えて選ぶものが動いたのかもしれない。
-                if clicked {
-                    self.selected = selected;
-                }
-                ui.separator();
-                outcome = buttons(ui, i18n);
+        let open = dialog::show(ctx, i18n, i18n.tr("apps-title"), Some(Topic::Apps), |ui| {
+            let tabs: Vec<_> = self.draft.iter().enumerate().map(list_item).collect();
+            let mut selected = self.selected;
+            let clicked = tabbed(ui, &tabs, &mut selected, CONTENT_SIZE, |ui, i, _| {
+                self.fields(ui, i18n, i);
             });
+            // クリックでなければ、順番を入れ替えて選ぶものが動いたのかもしれない。
+            if clicked {
+                self.selected = selected;
+            }
+            ui.separator();
+            outcome = buttons(ui, i18n);
+        });
         outcome.close |= !open;
         outcome
     }

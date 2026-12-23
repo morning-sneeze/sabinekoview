@@ -10,6 +10,8 @@ use super::os::Choice;
 use super::{Copies, dpi_of, flatten, natural_size, place};
 use super::{Job, Paper, Placed, PrintSettings, Printer, Rect, SizeMode, Unit};
 use crate::app::ShownImage;
+use crate::dialog;
+use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::Source;
@@ -135,16 +137,14 @@ impl PrintDialog {
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> Outcome {
         self.poll();
         self.choice.poll();
-        let mut open = true;
+
         let mut outcome = Outcome::Open;
-        egui::Window::new(i18n.tr("print-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(crate::app::dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let open = dialog::show(
+            ctx,
+            i18n,
+            i18n.tr("print-title"),
+            Some(Topic::Print),
+            |ui| {
                 let gaps = 8.0 + ui.spacing().item_spacing.x * 2.0;
                 ui.set_max_width(CONTROLS_WIDTH + gaps + PREVIEW_SIZE.x);
                 let room = ui.ctx().content_rect().height() - 130.0;
@@ -176,7 +176,8 @@ impl PrintDialog {
                         outcome = Outcome::Close;
                     }
                 });
-            });
+            },
+        );
         if open { outcome } else { Outcome::Close }
     }
 

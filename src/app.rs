@@ -20,13 +20,14 @@ use crate::bookmarks::{self, Bookmarks, BookmarksDialog};
 use crate::command::{
     Action, Menu, MethodSlot, NameKind, NewWindow, ScrollAmount, ScrollDir, Transfer,
 };
+use crate::dialog;
 use crate::drop_zone;
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated, is_image_path};
 use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
 use crate::folder_watch::{self, FolderWatch, Scan};
 use crate::fonts;
-use crate::help::{self, ListDialog, ListOutcome};
+use crate::help::{self, ListDialog, ListOutcome, Topic};
 use crate::history;
 use crate::i18n::{I18n, Language};
 use crate::input_dialog::{InputDialog, InputTab};
@@ -2914,7 +2915,7 @@ impl SabiApp {
                 self.settings.language = lang;
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
-            Action::ShowHelp => self.open_help(ctx),
+            Action::ShowHelp => self.open_help(ctx, None),
             Action::ShowInputList => self.list_dialog = Some(ListDialog::new()),
             Action::ShowAbout => {
                 self.about_open = true;
@@ -4484,18 +4485,16 @@ impl SabiApp {
         };
         let t = |k: &str| self.i18n.tr(k);
         let args = [("app", app_info::APP_NAME)];
-        let mut open = true;
+
         // 登録したい形式。`assoc::EXTENSIONS` と同じ順。
         let mut wanted = dialog.status.registered.clone();
         let mut fix_exe = false;
-        egui::Window::new(t("assoc-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let open = dialog::show(
+            ctx,
+            &self.i18n,
+            t("assoc-title"),
+            Some(Topic::Assoc),
+            |ui| {
                 ui.set_max_width(ASSOC_DIALOG_WIDTH);
                 ui.label(self.i18n.tr_args("assoc-step1", &args));
                 ui.add_space(DIALOG_SPACING);
@@ -4569,7 +4568,8 @@ impl SabiApp {
                         }
                     }
                 }
-            });
+            },
+        );
         if fix_exe || wanted != dialog.status.registered {
             let extensions: Vec<&str> = assoc::EXTENSIONS
                 .iter()
@@ -4631,12 +4631,13 @@ impl SabiApp {
         }
     }
 
-    fn open_help(&mut self, ctx: &egui::Context) {
+    /// ヘルプを開く。`topic` があれば、その箇所を出す。
+    fn open_help(&mut self, ctx: &egui::Context, topic: Option<Topic>) {
         let dir = self.settings_path.as_deref().and_then(Path::parent);
         let language = Language::resolve(self.settings.language, self.os_locale.as_deref());
         let error = self.help_error.clone();
         let repaint = ctx.clone();
-        let result = help::write_page(language, dir).map(|path| {
+        let result = help::write_page(language, dir, topic).map(|path| {
             os_open::open_file(&path, move |e| {
                 *error.lock().unwrap() = Some(e);
                 repaint.request_repaint();
@@ -4843,6 +4844,9 @@ impl eframe::App for SabiApp {
         self.bookmarks_window(&ctx);
         self.slide_window(&ctx);
         self.file_windows(&ctx, frame);
+        if let Some(topic) = dialog::take_help(&ctx) {
+            self.open_help(&ctx, Some(topic));
+        }
 
         for a in actions {
             self.apply(&ctx, a);
