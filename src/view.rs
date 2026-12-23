@@ -300,6 +300,36 @@ impl ViewState {
     }
 }
 
+/// ホバースクロール：カーソルの位置 `at` に対応する部分が見えるように、画像の位置を決める。
+/// `margin` は表示領域の端の余白（割合）で、そこでは端まで見せる。スクロールできる量が少なくて
+/// 動きが `min_ratio` 倍より遅くなる向きは、カーソルの動いた分 `moved` の `min_ratio` 倍だけ動かす。
+pub fn hover_pan(
+    pan: Vec2,
+    at: Pos2,
+    moved: Vec2,
+    size: Vec2,
+    area: Rect,
+    margin: f32,
+    min_ratio: f32,
+) -> Vec2 {
+    let axis = |pan: f32, at: f32, moved: f32, size: f32, start: f32, len: f32| {
+        let over = size - len;
+        if over <= 0.0 {
+            return pan;
+        }
+        let usable = (len * (1.0 - margin * 2.0)).max(1.0);
+        if over / usable < min_ratio {
+            return pan - moved * min_ratio;
+        }
+        let t = ((at - start - (len - usable) / 2.0) / usable).clamp(0.0, 1.0);
+        over * (0.5 - t)
+    };
+    vec2(
+        axis(pan.x, at.x, moved.x, size.x, area.left(), area.width()),
+        axis(pan.y, at.y, moved.y, size.y, area.top(), area.height()),
+    )
+}
+
 fn clamp_pan(pan: Vec2, size: Vec2, area: Vec2) -> Vec2 {
     let limit = |s: f32, a: f32| ((s - a) / 2.0).max(0.0);
     let lx = limit(size.x, area.x);
@@ -407,6 +437,39 @@ mod tests {
         );
         assert_eq!(r, rect(350.0, 275.0, 450.0, 325.0));
         assert_eq!(v.pan, Vec2::ZERO);
+    }
+
+    #[test]
+    fn hover_shows_the_part_under_the_cursor() {
+        let area = rect(0.0, 0.0, 100.0, 100.0);
+        let size = vec2(300.0, 50.0);
+        let pan = |x: f32, margin: f32| {
+            hover_pan(
+                Vec2::ZERO,
+                pos2(x, 10.0),
+                Vec2::ZERO,
+                size,
+                area,
+                margin,
+                0.0,
+            )
+        };
+        assert_eq!(pan(0.0, 0.0), vec2(100.0, 0.0));
+        assert_eq!(pan(50.0, 0.0), Vec2::ZERO);
+        assert_eq!(pan(100.0, 0.0), vec2(-100.0, 0.0));
+        // 余白の中では、端まで見せる。
+        assert_eq!(pan(10.0, 0.1), vec2(100.0, 0.0));
+        // スクロールできる量が少ないときは、動いた分だけ動かす。
+        let small = hover_pan(
+            vec2(3.0, 0.0),
+            pos2(60.0, 0.0),
+            vec2(2.0, 0.0),
+            vec2(110.0, 50.0),
+            area,
+            0.0,
+            1.0,
+        );
+        assert_eq!(small, vec2(1.0, 0.0));
     }
 
     #[test]

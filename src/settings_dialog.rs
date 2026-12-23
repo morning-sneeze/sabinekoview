@@ -138,8 +138,9 @@ pub struct SettingsDialog {
 
 const LABEL_WIDTH: f32 = 160.0;
 const BUTTON_WIDTH: f32 = 72.0;
-const CONTENT_WIDTH: f32 = 440.0;
-const CONTENT_HEIGHT: f32 = 320.0;
+/// 画面のうち、タブの中身を除いた高さ（題名、タブ、ボタンと余白）。
+const DIALOG_FRAME_HEIGHT: f32 = 150.0;
+const CONTENT_SIZE: Vec2 = vec2(620.0, 390.0);
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -230,25 +231,23 @@ impl SettingsDialog {
             .frame(crate::app::dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_max_width(CONTENT_WIDTH);
-                ui.horizontal(|ui| {
+                ui.set_max_width(CONTENT_SIZE.x);
+                ui.horizontal_wrapped(|ui| {
                     for tab in Tab::ALL {
                         ui.selectable_value(&mut self.tab, tab, t(tab.key()));
                     }
                 });
                 ui.separator();
-                ui.allocate_ui(vec2(CONTENT_WIDTH, CONTENT_HEIGHT), |ui| {
-                    ui.set_min_size(vec2(CONTENT_WIDTH, CONTENT_HEIGHT));
-                    ui.vertical(|ui| match self.tab {
-                        Tab::View => self.view_tab(ui, i18n, current),
-                        Tab::Background => self.background_tab(ui, i18n),
-                        Tab::FileName => self.filename_tab(ui, i18n),
-                        Tab::Window => self.window_tab(ui, i18n, current),
-                        Tab::Move => self.move_tab(ui, i18n),
-                        Tab::List => self.list_tab(ui, i18n),
-                        Tab::Manga => self.manga_tab(ui, i18n),
-                        Tab::Font => self.font_tab(ui, i18n),
-                    });
+                let tab = self.tab;
+                page(ui, tab.key(), CONTENT_SIZE, |ui, _| match tab {
+                    Tab::View => self.view_tab(ui, i18n, current),
+                    Tab::Background => self.background_tab(ui, i18n),
+                    Tab::FileName => self.filename_tab(ui, i18n),
+                    Tab::Window => self.window_tab(ui, i18n, current),
+                    Tab::Move => self.move_tab(ui, i18n),
+                    Tab::List => self.list_tab(ui, i18n),
+                    Tab::Manga => self.manga_tab(ui, i18n),
+                    Tab::Font => self.font_tab(ui, i18n),
                 });
                 ui.separator();
                 outcome = buttons(ui, i18n);
@@ -503,8 +502,10 @@ impl SettingsDialog {
         ui.checkbox(&mut d.end_sound, t("settings-end-sound"));
         ui.add_space(8.0);
         ui.strong(t("settings-folder-first"));
-        ui.checkbox(&mut d.prev_folder_first, t("settings-prev-folder-first"));
-        ui.checkbox(&mut d.prev_sibling_first, t("settings-prev-sibling-first"));
+        ui.checkbox(&mut d.prev_folder_first, t("settings-prev-folder-first"))
+            .on_hover_text(t("menu-list-folder-note"));
+        ui.checkbox(&mut d.prev_sibling_first, t("settings-prev-sibling-first"))
+            .on_hover_text(t("menu-list-sibling-note"));
         ui.checkbox(&mut d.parent_first, t("settings-parent-first"));
     }
 
@@ -656,6 +657,20 @@ pub fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::U
         .on_hover_text(hint)
         .on_disabled_hover_text(hint);
     inner.inner
+}
+
+/// タブの中身。項目の数や文字の長さによらず、いつも `size` の大きさにする。収まらない分は
+/// スクロールする。`add` には、実際の高さを渡す（ウィンドウが低いときは `size` より低い）。
+pub fn page(ui: &mut egui::Ui, id: &str, size: Vec2, add: impl FnOnce(&mut egui::Ui, f32)) {
+    let room = ui.ctx().content_rect().height() - DIALOG_FRAME_HEIGHT;
+    let size = vec2(size.x, size.y.min(room.max(100.0)));
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // 中身がはみ出しても、画面の大きさには影響させない。
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink(false)
+        .show(&mut child, |ui| add(ui, size.y));
 }
 
 /// 画面の下の「OK」「キャンセル」「適用」。

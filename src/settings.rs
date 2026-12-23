@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::app_info;
 use crate::file_list::{ListRules, SortKey};
 use crate::resample::Method;
+use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
 /// ドラッグで拡大になる向き。
@@ -61,6 +62,12 @@ pub struct InputSettings {
     pub drag_slack: f32,
     /// ウィンドウを手前に出すためのクリックでは、クリックの機能を使わない。
     pub ignore_activating_click: bool,
+    /// ホバースクロールで位置を判定する領域の、上下左右の余白（%）。
+    pub hover_margin: u32,
+    /// ホバースクロールの、カーソルの動きに対するスクロール量の最小（倍）。
+    pub hover_min: f32,
+    /// タッチ画面のジェスチャーを使う。
+    pub gestures: bool,
     /// 既定から変えた割り当て。
     pub keys: KeySettings,
     pub mouse: MouseSettings,
@@ -77,6 +84,9 @@ impl Default for InputSettings {
             drag_zoom_fast: false,
             drag_slack: 4.0,
             ignore_activating_click: false,
+            hover_margin: 10,
+            hover_min: 0.0,
+            gestures: true,
             keys: KeySettings::new(),
             mouse: MouseSettings::new(),
         }
@@ -234,9 +244,12 @@ pub struct Settings {
     /// キーとマウス。
     pub input: InputSettings,
     pub manga: MangaSettings,
+    pub slide: SlideSettings,
+    /// ホバースクロール：ボタンを押さずにカーソルを動かすと、その位置に合わせてスクロールする。
+    pub hover_scroll: bool,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
     pub explorer_order: bool,
-    /// 多重起動を許可する。外すと、動いているウィンドウで開く。
+    /// 多重起動を許可する。外すと（既定）、動いているウィンドウで開く。
     pub allow_multiple: bool,
     /// 動いているウィンドウで開いたとき / ファイルをドロップしたとき、ウィンドウを手前に出す。
     pub activate_on_handover: bool,
@@ -423,9 +436,11 @@ impl Default for Settings {
             save_history: true,
             input: InputSettings::default(),
             manga: MangaSettings::default(),
+            slide: SlideSettings::default(),
+            hover_scroll: false,
             open_last_file: false,
             explorer_order: true,
-            allow_multiple: true,
+            allow_multiple: false,
             activate_on_handover: true,
             activate_on_drop: true,
             last_file: None,
@@ -518,6 +533,11 @@ impl Saver {
         std::thread::spawn(move || Self::write(&path, number, &written, &settings));
     }
 
+    /// 頼んだ保存が、すべて済んでいる。
+    pub fn is_idle(&self) -> bool {
+        self.written.try_lock().is_ok_and(|w| *w == self.requested)
+    }
+
     /// 保存し終わるまで待つ。
     pub fn save_now(&mut self, settings: &Settings) -> std::io::Result<()> {
         self.requested += 1;
@@ -536,6 +556,13 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
             Err(e) => (Settings::default(), Some(e.to_string())),
         }
+    }
+
+    /// 保存してある「多重起動を許可する」の値だけを読む。
+    pub fn saved_allow_multiple(path: &Path) -> Option<bool> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let table: toml::Table = toml::from_str(&text).ok()?;
+        table.get("allow_multiple")?.as_bool()
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -573,6 +600,9 @@ mod tests {
         let (loaded, err) = Settings::load_from(&path);
         assert!(err.is_none());
         assert_eq!(loaded, s);
+        assert_eq!(Settings::saved_allow_multiple(&path), Some(false));
+        let missing = dir.path().join("none.toml");
+        assert_eq!(Settings::saved_allow_multiple(&missing), None);
     }
 
     #[test]

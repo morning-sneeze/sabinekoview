@@ -28,6 +28,7 @@ pub enum Icon {
     Fullscreen,
     Pause,
     Play,
+    Slide,
 }
 
 /// 並びの1つ：ボタンか区切り。
@@ -194,6 +195,16 @@ fn paint(ui: &Ui, icon: Icon, r: Rect, color: Color32) {
         Icon::Pause => {
             p.rect_filled(Rect::from_min_max(at(0.26, 0.2), at(0.42, 0.8)), 1.0, color);
             p.rect_filled(Rect::from_min_max(at(0.58, 0.2), at(0.74, 0.8)), 1.0, color);
+        }
+        Icon::Slide => {
+            // 画面の中の再生の印。
+            p.rect_stroke(
+                Rect::from_min_max(at(0.08, 0.16), at(0.92, 0.84)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            p.add(tri(at(0.39, 0.32), at(0.39, 0.68), at(0.68, 0.5)));
         }
         Icon::Play => {
             p.add(tri(at(0.3, 0.18), at(0.3, 0.82), at(0.8, 0.5)));

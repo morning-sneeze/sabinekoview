@@ -141,6 +141,12 @@ mod tests {
     }
 
     #[test]
+    fn shared_names_are_filled_in() {
+        let i = I18n::new(Language::Ja);
+        assert_eq!(i.tr("end-next-folder"), "次の画像フォルダーへ");
+    }
+
+    #[test]
     fn unknown_key_returns_key() {
         assert_eq!(I18n::new(Language::Ja).tr("no-such-key"), "no-such-key");
     }

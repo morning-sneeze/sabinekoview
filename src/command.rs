@@ -25,6 +25,10 @@ pub enum Action {
     RandomFile,
     Folder(FolderMove),
     ShowJump,
+    /// 自動スライドのダイアログを出す。動いていれば止める。
+    ShowSlide,
+    /// ダイアログを出さずに、自動スライドを始める・止める。
+    ToggleSlide,
     /// 履歴の、この番号のフォルダーを開く。
     OpenHistory(usize),
     ClearHistory,
@@ -55,6 +59,7 @@ pub enum Action {
     SetDisplayMode(DisplayMode),
     SetFitOption(FitOption),
     SetRotate(RotateOption),
+    ToggleHoverScroll,
     ToggleManga,
     /// 漫画モードで、右から左に読む（false なら左から右）。
     SetRightToLeft(bool),
@@ -101,6 +106,19 @@ pub enum Action {
     ShowInput(InputTab),
     ShowAssoc,
     Exit,
+}
+
+impl Action {
+    /// 名前だけでは分かりにくい機能の、説明の翻訳ファイルの名前。
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Action::Folder(FolderMove::Next | FolderMove::Prev) => Some("menu-list-folder-note"),
+            Action::Folder(FolderMove::NextSibling | FolderMove::PrevSibling) => {
+                Some("menu-list-sibling-note")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// キーでスクロールする向き（見える範囲を動かす向き）。
@@ -387,6 +405,20 @@ pub static COMMANDS: &[Command] = {
         c(Group::List, "jump", "menu-list-jump", A::ShowJump, &["J"]),
         c(
             Group::List,
+            "slide",
+            "menu-list-slide",
+            A::ShowSlide,
+            &["A"],
+        ),
+        c(
+            Group::List,
+            "slide_now",
+            "command-slide-now",
+            A::ToggleSlide,
+            &["Shift+A"],
+        ),
+        c(
+            Group::List,
             "refresh_list",
             "menu-list-refresh",
             A::RefreshList,
@@ -461,6 +493,13 @@ pub static COMMANDS: &[Command] = {
             "command-fit-or-original",
             A::ToggleFitOriginal,
             &[],
+        ),
+        c(
+            Group::View,
+            "hover_scroll",
+            "menu-view-hover-scroll",
+            A::ToggleHoverScroll,
+            &["Ctrl+H"],
         ),
         c(
             Group::View,

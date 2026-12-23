@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::app_info;
 
@@ -64,14 +65,55 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 動いているものがあれば渡し、無ければ受け付け口を開く。
-pub fn start(exe_dir: &Path, handover: &Handover) -> Start {
+fn name_of(exe_dir: &Path) -> String {
     let mut h = DefaultHasher::new();
     exe_dir.hash(&mut h);
-    start_at(
-        &format!("{}-{:016x}", app_info::APP_ID, h.finish()),
-        handover,
-    )
+    format!("{}-{:016x}", app_info::APP_ID, h.finish())
+}
+
+/// 動いているものがあれば渡し、無ければ受け付け口を開く。
+pub fn start(exe_dir: &Path, handover: &Handover) -> Start {
+    start_at(&name_of(exe_dir), handover)
+}
+
+/// 起動した後で、受け付け口を開く。ほかのウィンドウが開いていれば、それが終わるまで裏で待つ。
+pub fn open_when_free(exe_dir: &Path, ctx: egui::Context) -> Receiver<Inbox> {
+    let name = name_of(exe_dir);
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let inbox = loop {
+            if let Some(inbox) = open_at(&name) {
+                break inbox;
+            }
+            std::thread::sleep(RETRY_INTERVAL);
+        };
+        inbox.wake(ctx.clone());
+        let _ = tx.send(inbox);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+/// 受け付け口を開く。ほかのウィンドウが開いていれば None。
+fn open_at(name: &str) -> Option<Inbox> {
+    // Linux では、開いているものがあっても奪えてしまうので、先に確かめる。
+    #[cfg(unix)]
+    if os::connect(name).is_some() {
+        return None;
+    }
+    listen(name)?
+}
+
+/// 受け付け口を開いて、待ち始める。内側の None は、開けたが待てなかったとき。
+fn listen(name: &str) -> Option<Option<Inbox>> {
+    let server = os::listen(name)?;
+    let (tx, rx) = channel();
+    let shared = Arc::new(Shared::default());
+    let for_thread = shared.clone();
+    let spawned = std::thread::Builder::new()
+        .name("single-instance".into())
+        .spawn(move || os::serve(server, |stream| receive(stream, &tx, &for_thread)));
+    Some(spawned.is_ok().then_some(Inbox { rx, shared }))
 }
 
 fn start_at(name: &str, handover: &Handover) -> Start {
@@ -82,18 +124,15 @@ fn start_at(name: &str, handover: &Handover) -> Start {
         {
             return Start::HandedOver;
         }
-        if let Some(server) = os::listen(name) {
-            let (tx, rx) = channel();
-            let shared = Arc::new(Shared::default());
-            let for_thread = shared.clone();
-            let spawned = std::thread::Builder::new()
-                .name("single-instance".into())
-                .spawn(move || os::serve(server, |stream| receive(stream, &tx, &for_thread)));
-            return Start::Run(spawned.is_ok().then_some(Inbox { rx, shared }));
+        if let Some(inbox) = listen(name) {
+            return Start::Run(inbox);
         }
     }
     Start::Run(None)
 }
+
+/// ほかのウィンドウが受け付け口を閉じたかを、確かめる間隔。
+const RETRY_INTERVAL: Duration = Duration::from_millis(300);
 
 const TAKEN: u8 = 1;
 const REFUSED: u8 = 0;
@@ -295,6 +334,24 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("nothing arrived");
+    }
+
+    #[test]
+    fn opens_after_startup_unless_taken() {
+        let name = format!("sabinekoview-test-late-{}", std::process::id());
+        let inbox = match open_at(&name) {
+            Some(inbox) => inbox,
+            // 実行中だけの場所が無い環境（一部の CI）では、確かめられない。
+            None if cfg!(unix) => return,
+            None => panic!("nobody else is listening"),
+        };
+        assert!(open_at(&name).is_none());
+        let handover = Handover {
+            path: Some("a.png".into()),
+            foreground: 0,
+        };
+        assert!(matches!(start_at(&name, &handover), Start::HandedOver));
+        assert_eq!(wait(&inbox), handover);
     }
 
     #[test]
