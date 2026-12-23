@@ -474,6 +474,9 @@ pub struct SabiApp {
     input_dialog: Option<InputDialog>,
     /// 右クリックなどで出しているメニューと、その位置。
     popup_menu: Option<(Menu, egui::Pos2)>,
+    /// この回の描画を始めたときに、メニューが開いていたか。メニューを描くと、同じ回のうちに
+    /// 閉じることがあるので、先に見ておく。
+    menu_was_open: bool,
     /// ドラッグでズームしている間、高画質の縮小を作らない。
     fast_zoom: bool,
     /// ウィンドウが手前に来た時刻（秒）。
@@ -658,6 +661,7 @@ impl SabiApp {
             mouse_map,
             input_dialog: None,
             popup_menu: None,
+            menu_was_open: false,
             fast_zoom: false,
             focused_at: f64::NEG_INFINITY,
             inbox: origin.inbox,
@@ -4172,7 +4176,7 @@ impl SabiApp {
         let area = self.image_area;
         let ctx = ui.ctx();
         let on_image = response.hovered() || response.is_pointer_button_down_on();
-        let menu_open = egui::Popup::is_any_open(ctx);
+        let menu_open = self.menu_was_open;
         let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
         let mut outputs = Vec::new();
         let mut hovered = Vec2::ZERO;
@@ -4215,11 +4219,15 @@ impl SabiApp {
                     }
                     let activating = self.settings.input.ignore_activating_click
                         && now - self.focused_at < ACTIVATING_CLICK_SECONDS;
-                    // メニューの外を押したときは、メニューを閉じるだけにする。
+                    // メニューの外を押したら、すぐにメニューを閉じる（egui は、離すまで閉じず、
+                    // ドラッグでは閉じない）。そのままドラッグできるが、クリックの機能は行わない。
                     let closing = menu_open && button != Secondary;
+                    if menu_open {
+                        egui::Popup::close_all(ctx);
+                    }
                     if self.selecting.selection.on && button == Primary {
-                        if !activating && !closing {
-                            self.select_press(ctx, pos);
+                        if !activating {
+                            self.select_press(ctx, pos, closing);
                         }
                         continue;
                     }
@@ -5020,6 +5028,8 @@ impl eframe::App for SabiApp {
             }
             self.track_window(&ctx);
         }
+
+        self.menu_was_open = egui::Popup::is_any_open(&ctx);
 
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
         let (moves, mut actions): (Vec<_>, Vec<_>) =

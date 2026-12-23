@@ -296,10 +296,10 @@ impl SabiApp {
         }
     }
 
-    /// 選択モードで、左ボタンを押した。
-    pub(super) fn select_press(&mut self, ctx: &egui::Context, at: egui::Pos2) {
+    /// 選択モードで、左ボタンを押した。`keep` なら、動かさずに離しても、今の範囲を残す。
+    pub(super) fn select_press(&mut self, ctx: &egui::Context, at: egui::Pos2, keep: bool) {
         if let (Some(rect), Some(size)) = (self.image_rect(ctx), self.pixel_size()) {
-            self.selecting.selection.press(at, rect, size);
+            self.selecting.selection.press(at, rect, size, keep);
         }
     }
 

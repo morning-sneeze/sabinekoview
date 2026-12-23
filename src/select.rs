@@ -172,6 +172,8 @@ struct Drag {
     area: Option<Area>,
     /// 動かし始めた。
     moved: bool,
+    /// 動かさずに離しても、選択をやめない。
+    keep: bool,
 }
 
 /// 選択モードの状態。
@@ -245,12 +247,14 @@ impl Selection {
     }
 
     /// ボタンを押した。`rect` は、大きさ `size` の画像を出している所。
-    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32)) {
+    /// `keep` なら、動かさずに離しても、今の範囲を残す（メニューを閉じるために押したとき）。
+    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32), keep: bool) {
         self.drag = Some(Drag {
             grip: self.grip_at(at, rect, size),
             from: to_image(at, rect, size),
             area: self.area,
             moved: false,
+            keep,
         });
     }
 
@@ -320,6 +324,7 @@ impl Selection {
     pub fn release(&mut self) {
         if let Some(drag) = self.drag.take()
             && !drag.moved
+            && !drag.keep
             && drag.grip == Grip::New
         {
             self.area = None;
@@ -431,7 +436,7 @@ mod tests {
             unit,
             ..Default::default()
         };
-        s.press(from, rect(), SIZE);
+        s.press(from, rect(), SIZE, false);
         s.moved(to, rect(), SIZE, 3.0, &settings);
         s.release();
         s.area().map(|a| [a.x, a.y, a.width, a.height])
@@ -537,5 +542,18 @@ mod tests {
         // とても大きく拡大しても、見える所の分しか作らない。
         let huge = Rect::from_min_max(pos2(-1.0e6, 10.0), pos2(1.0e6, 1.0e6));
         assert!(frame(huge, clip, 1.5).len() < 200);
+    }
+
+    #[test]
+    fn closing_a_menu_keeps_the_area() {
+        let mut s = Selection::default();
+        drag(&mut s, Unit::Free, at(10.5, 10.5), at(20.5, 20.5));
+        // メニューを閉じるために外を押しただけなら、範囲は残る。
+        s.press(at(80.0, 50.0), rect(), SIZE, true);
+        s.release();
+        assert!(s.area().is_some());
+        s.press(at(80.0, 50.0), rect(), SIZE, false);
+        s.release();
+        assert!(s.area().is_none());
     }
 }
