@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::app_info;
+use crate::file_list::{ListRules, SortKey};
 use crate::resample::Method;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
@@ -126,6 +127,44 @@ pub struct Settings {
     pub start_y: f32,
     pub start_width: f32,
     pub start_height: f32,
+    /// ファイルの並び順。
+    pub sort: SortKey,
+    pub sort_reverse: bool,
+    /// 名前の数字の並びを数として比べる。
+    pub sort_natural: bool,
+    /// 一覧に、隠しファイル / システムファイル / 保護されたオペレーティング システム ファイルも入れる。
+    pub list_hidden: bool,
+    pub list_system: bool,
+    pub list_protected: bool,
+    /// フォルダーを見張り、変わったら一覧に反映する。
+    pub watch_folder: bool,
+    /// 表示中のファイルが無くなったとき、次のファイルに移る（外すと、そのまま表示を続ける）。
+    pub next_when_gone: bool,
+    /// スキップで移る数。
+    pub skip_count: u32,
+    /// 一覧の最後・最初に着いたとき。
+    pub end_action: EndAction,
+    pub end_sound: bool,
+}
+
+/// 一覧の最後（最初）で、さらに次（前）へ進もうとしたときの動き。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EndAction {
+    /// どうするかをダイアログで尋ねる。
+    Dialog,
+    /// 何もしない。
+    Stay,
+    /// 反対の端へ移る。
+    Loop,
+}
+
+impl EndAction {
+    pub const ALL: [(EndAction, &'static str); 3] = [
+        (EndAction::Dialog, "settings-end-dialog"),
+        (EndAction::Stay, "settings-end-stay"),
+        (EndAction::Loop, "settings-end-loop"),
+    ];
 }
 
 /// ズームの刻み方。
@@ -154,6 +193,19 @@ impl Settings {
         crate::fonts::UserFont {
             file: self.font_file.clone(),
             family: self.font_family.clone(),
+        }
+    }
+
+    /// 一覧に入れるファイルと並べ方。`seed` はランダムに並べるときの種。
+    pub fn list_rules(&self, seed: u64) -> ListRules {
+        ListRules {
+            sort: self.sort,
+            reverse: self.sort_reverse,
+            natural: self.sort_natural,
+            hidden: self.list_hidden,
+            system: self.list_system,
+            protected: self.list_protected,
+            seed,
         }
     }
 
@@ -248,6 +300,17 @@ impl Default for Settings {
             start_y: 100.0,
             start_width: 1024.0,
             start_height: 768.0,
+            sort: SortKey::Name,
+            sort_reverse: false,
+            sort_natural: true,
+            list_hidden: false,
+            list_system: false,
+            list_protected: false,
+            watch_folder: true,
+            next_when_gone: false,
+            skip_count: 10,
+            end_action: EndAction::Dialog,
+            end_sound: false,
         }
     }
 }
