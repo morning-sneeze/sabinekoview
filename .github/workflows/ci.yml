@@ -51,7 +51,7 @@ jobs:
       # 本物の壁紙を変えるので、ふだんのテストには入れていない。
       - name: Test wallpaper (Windows)
         if: runner.os == 'Windows'
-        run: cargo test --locked wallpaper::os::tests::set_and_remove -- --ignored
+        run: cargo test --locked wallpaper::os::tests -- --ignored --nocapture --test-threads=1
       - name: Pure Rust check (no C/C++ builds)
         shell: bash
         run: scripts/check-no-c.sh

@@ -324,6 +324,58 @@ mod os {
             assert_eq!(remove(dir.path()), Ok(Done::Removed));
         }
 
+        /// 壁紙のなくし方を比べるための、一時的な試験。
+        #[test]
+        #[ignore = "changes the real wallpaper"]
+        fn probe() {
+            use windows::Win32::UI::WindowsAndMessaging::SPI_GETDESKWALLPAPER;
+            let dir = tempfile::tempdir().unwrap();
+            let image = RgbaImage::from_pixel(64, 48, image::Rgba([9, 0, 0, 255]));
+            let show = |what: &str| {
+                for wait in [0, 500, 2000] {
+                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                    let mut buf = [0u16; 512];
+                    let got = unsafe {
+                        SystemParametersInfoW(
+                            SPI_GETDESKWALLPAPER,
+                            512,
+                            Some(buf.as_mut_ptr().cast()),
+                            Default::default(),
+                        )
+                    };
+                    let spi = String::from_utf16_lossy(&buf);
+                    let spi = spi.trim_end_matches('\0');
+                    let status = with_desktop(|d| unsafe { d.GetStatus() });
+                    let all =
+                        with_desktop(|d| unsafe { Ok(take(d.GetWallpaper(PCWSTR::null())?)) });
+                    println!(
+                        "{what} +{wait}: current {:?} all {all:?} spi {got:?} {spi:?} status {status:?}",
+                        current()
+                    );
+                }
+            };
+            show("start");
+            let again = || println!("set {:?}", set(&image, dir.path(), Placement::Fill, 0));
+            again();
+            show("set");
+            println!("spi clear {:?}", clear());
+            show("spi clear");
+            again();
+            show("set 2");
+            let r = with_desktop(|d| unsafe { d.SetWallpaper(PCWSTR::null(), w!("")) });
+            println!("empty {r:?}");
+            show("empty");
+            again();
+            let r = with_desktop(|d| unsafe { d.Enable(false) });
+            println!("disable {r:?}");
+            show("disable");
+            again();
+            show("set 4");
+            let explorer = std::process::Command::new("tasklist").output().unwrap();
+            let list = String::from_utf8_lossy(&explorer.stdout).to_lowercase();
+            println!("explorer running: {}", list.contains("explorer.exe"));
+        }
+
         /// `super::set` は OS に伝えるだけの方なので、画像を書くところから行う方を使う。
         fn set(
             image: &RgbaImage,
