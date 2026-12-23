@@ -15,7 +15,7 @@ use image::RgbaImage;
 
 use crate::app::{self, ScaleRules};
 use crate::loader::{self, Picture};
-use crate::resample::{self, Params};
+use crate::resample::Params;
 use crate::scaler::ScaleKey;
 use crate::settings::Settings;
 use crate::view::ViewState;
@@ -181,7 +181,7 @@ fn run(
 ) -> Option<()> {
     let (target, client) = window.recv().ok()?;
     let picture = picture.recv().ok()?;
-    let original = picture.image.dimensions();
+    let original = picture.source.dimensions();
     let layout = layout(settings, client, original)?;
     // 描くのは印を確かめるのと同じロックの中で行い、本番の画面の上には決して描かない。
     let paint = |image: &RgbaImage| {
@@ -194,7 +194,7 @@ fn run(
     };
     // 粗い画像から替わる様子を見せないよう、最初から本番と同じ縮小で出す。
     let params = layout.params;
-    let image = resample::resize(&picture.image, &params);
+    let image = picture.source.scale(&params);
     let same = (params.dst_width, params.dst_height) == original;
     // 本番の画面で高画質の縮小を使わない場合は、見せるだけにする。
     if !paint(&image)

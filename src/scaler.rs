@@ -8,6 +8,36 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::RgbaImage;
 
 use crate::resample::{self, Params};
+use crate::svg::Drawing;
+
+/// 拡大縮小の元になるもの。
+#[derive(Clone)]
+pub enum Source {
+    Pixels(Arc<RgbaImage>),
+    /// SVG は、表示する大きさで描き直す。
+    Drawing(Arc<Drawing>),
+}
+
+impl Source {
+    pub fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::Pixels(image) => image.dimensions(),
+            Self::Drawing(drawing) => drawing.dimensions(),
+        }
+    }
+
+    /// 表示する大きさの画素を作る。
+    pub fn scale(&self, params: &Params) -> RgbaImage {
+        match self {
+            Self::Pixels(image) => resample::resize(image, params),
+            Self::Drawing(drawing) => drawing.scale(params),
+        }
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        matches!(self, Self::Drawing(_))
+    }
+}
 
 /// どの画像を、どの条件で拡大縮小したか。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,7 +48,7 @@ pub struct ScaleKey {
 
 pub struct Job {
     pub key: ScaleKey,
-    pub source: Arc<RgbaImage>,
+    pub source: Source,
 }
 
 pub struct Scaled {
@@ -27,8 +57,8 @@ pub struct Scaled {
 }
 
 /// 拡大縮小して、テクスチャにする。
-pub fn run(ctx: &egui::Context, source: &RgbaImage, key: ScaleKey) -> Scaled {
-    upload(ctx, &resample::resize(source, &key.params), key)
+pub fn run(ctx: &egui::Context, source: &Source, key: ScaleKey) -> Scaled {
+    upload(ctx, &source.scale(&key.params), key)
 }
 
 /// 拡大縮小した画素をテクスチャにする。

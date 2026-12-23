@@ -1,10 +1,12 @@
 //! 画像に付いている撮影の情報（Exif）を読み、画面に出す文にする（シート No.202）。
 
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use exif::{Exif, In, Rational, Reader, SRational, Tag, Value};
 
 use crate::i18n::I18n;
+use crate::jxl;
 
 /// 1つの項目：見出しの翻訳のキーと、値。
 pub type Row = (&'static str, Text);
@@ -36,10 +38,20 @@ pub fn read(path: &Path) -> Vec<Row> {
 }
 
 fn read_exif(path: &Path) -> Option<Exif> {
-    let file = std::fs::File::open(path).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
     let mut reader = Reader::new();
     // 一部の項目が壊れていても、読めるものは出す。
     reader.continue_on_error(true);
+    // JPEG XL は、この部品が入れ物の形を知らないので、中身を取り出して渡す。
+    let mut head = [0; 12];
+    if file.read_exact(&mut head).is_ok() && jxl::is_jxl(&head) {
+        let data = jxl::exif(&std::fs::read(path).ok()?)?;
+        return reader
+            .read_raw(data)
+            .or_else(|e| e.distill_partial_result(|_| ()))
+            .ok();
+    }
+    file.rewind().ok()?;
     reader
         .read_from_container(&mut std::io::BufReader::new(file))
         .or_else(|e| e.distill_partial_result(|_| ()))

@@ -13,8 +13,8 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageRead
 
 use crate::anim_stream::{AnimKind, AnimSource};
 use crate::manga::PageInfo;
-
-use crate::{color, integrity};
+use crate::svg::{self, Drawing};
+use crate::{color, integrity, jxl};
 
 /// 1枚のフレーム。
 pub struct DecodedFrame {
@@ -34,6 +34,8 @@ pub struct Decoded {
     pub animation: Option<AnimSource>,
     /// 元のファイルの1画素あたりのビット数（ステータスバーに出す）。分からなければ 0。
     pub bits_per_pixel: u16,
+    /// SVG なら、描き直すための中身（`first` は原寸で描いたもの）。
+    pub drawing: Option<Drawing>,
 }
 
 impl Decoded {
@@ -61,7 +63,13 @@ pub fn decode(path: &Path, animate: bool) -> Result<Decoded, String> {
 /// アニメーションは最初のフレームだけをすぐ読み、残りは再生しながら読む（`anim_stream`）。
 /// 全フレームを先に展開しないので、長いアニメーションでもすぐ開け、最後まで再生できる。
 pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, String> {
+    if jxl::is_jxl(&bytes) {
+        return decode_jxl(bytes, animate);
+    }
     let format = image::guess_format(&bytes).ok();
+    if format.is_none() && svg::is_svg(&bytes) {
+        return decode_svg(&bytes);
+    }
     let name = format
         .map(|f| format!("{f:?}").to_uppercase())
         .unwrap_or_default();
@@ -96,6 +104,7 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
                 truncated,
                 animation: animate.then_some(source),
                 bits_per_pixel,
+                drawing: None,
             });
         }
         // 1枚も読めないときは、エラーの文言を得るため静止画として読む。
@@ -111,6 +120,39 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         truncated,
         animation: None,
         bits_per_pixel,
+        drawing: None,
+    })
+}
+
+fn decode_jxl(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, String> {
+    let mut jxl = jxl::Jxl::open(&bytes)?;
+    let (image, delay) = jxl.first()?;
+    let animated = animate && jxl.frame_count() > 1;
+    Ok(Decoded {
+        first: DecodedFrame { image, delay },
+        format: "JPEG XL".into(),
+        truncated: jxl.truncated,
+        animation: animated.then_some(AnimSource {
+            bytes,
+            kind: AnimKind::Jxl,
+        }),
+        bits_per_pixel: jxl.bits_per_pixel,
+        drawing: None,
+    })
+}
+
+fn decode_svg(bytes: &[u8]) -> Result<Decoded, String> {
+    let drawing = Drawing::parse(bytes)?;
+    Ok(Decoded {
+        first: DecodedFrame {
+            image: drawing.draw()?,
+            delay: Duration::ZERO,
+        },
+        format: "SVG".into(),
+        truncated: false,
+        animation: None,
+        bits_per_pixel: 0,
+        drawing: Some(drawing),
     })
 }
 
@@ -119,6 +161,9 @@ pub fn probe(path: &Path) -> Option<PageInfo> {
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     reader.no_limits();
     let format = reader.format();
+    if format.is_none() {
+        return probe_other(path);
+    }
     let mut decoder = reader.into_decoder().ok()?;
     let (mut width, mut height) = decoder.dimensions();
     use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
@@ -145,6 +190,21 @@ pub fn probe(path: &Path) -> Option<PageInfo> {
         width,
         height,
         animated,
+    })
+}
+
+/// image クレートが知らない形式（JPEG XL・SVG）の `probe`。
+fn probe_other(path: &Path) -> Option<PageInfo> {
+    if let Some(info) = jxl::probe(path) {
+        return Some(info);
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let drawing = svg::is_svg(&bytes).then(|| Drawing::parse(&bytes).ok())??;
+    let (width, height) = drawing.dimensions();
+    Some(PageInfo {
+        width,
+        height,
+        animated: false,
     })
 }
 

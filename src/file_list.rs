@@ -13,7 +13,7 @@ use crate::view_order::ViewOrder;
 
 /// 段階1で読める形式の拡張子（小文字）。
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "bmp", "dib", "gif", "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp",
+    "bmp", "dib", "gif", "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "jxl", "svg", "svgz",
 ];
 
 pub fn is_image_path(path: &Path) -> bool {

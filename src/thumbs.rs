@@ -9,8 +9,10 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 use image::{ImageReader, RgbaImage};
 
 use crate::decode;
+use crate::jxl;
 use crate::loader;
-use crate::resample::{self, BandResizer, Method, Params, Region};
+use crate::resample::{BandResizer, Method, Params, Region};
+use crate::scaler::Source;
 use crate::view::RotateOption;
 
 /// 見本を作るスレッドの数の上限。
@@ -225,7 +227,10 @@ fn is_heavy(path: &Path) -> bool {
     ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .ok()
-        .and_then(|r| r.into_dimensions().ok())
+        .and_then(|r| match r.format() {
+            Some(_) => r.into_dimensions().ok(),
+            None => jxl::probe(path).map(|p| (p.width, p.height)),
+        })
         .is_some_and(|(w, h)| u64::from(w) * u64::from(h) > HEAVY_PIXELS)
 }
 
@@ -240,10 +245,11 @@ pub fn make(path: &Path, max: [u32; 2], rotate: RotateOption) -> Option<RgbaImag
     if let Some(image) = make_banded(path, max, rotate) {
         return Some(image);
     }
-    let image = loader::read_upright(path, rotate).ok()?;
-    match params(image.dimensions(), max) {
-        Some(params) => Some(resample::resize(&image, &params)),
-        None => Some(image),
+    let source = loader::read_upright(path, rotate).ok()?;
+    match (params(source.dimensions(), max), source) {
+        (Some(params), source) => Some(source.scale(&params)),
+        (None, Source::Pixels(image)) => Some(Arc::unwrap_or_clone(image)),
+        (None, Source::Drawing(drawing)) => drawing.draw().ok(),
     }
 }
 

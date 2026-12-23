@@ -33,7 +33,7 @@ use crate::os_input::{self, OsInput};
 use crate::os_open;
 use crate::raise;
 use crate::resample::{Method, Params, Region};
-use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
+use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler, Source};
 use crate::scrollbar;
 use crate::settings::{
     self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
@@ -1632,7 +1632,7 @@ impl SabiApp {
                 && img.partner == resp.partner
                 && source.dimensions() == (img.width, img.height)
             {
-                img.source = Some(source);
+                img.source = Some(Source::Pixels(source));
                 ctx.request_repaint();
             }
         }
@@ -1661,7 +1661,7 @@ impl SabiApp {
                 .filter(|img| {
                     img.source.is_some()
                         && img.stream.is_none()
-                        && img.is_large()
+                        && img.has_large_source()
                         && is_prescaled_for(img, &prescale)
                 })
                 .filter_map(|img| img.source.take())

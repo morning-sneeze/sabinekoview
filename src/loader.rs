@@ -17,13 +17,15 @@ use crate::anim_stream::{AnimSource, AnimStream};
 use crate::decode;
 use crate::manga::Join;
 use crate::resample::{BandResizer, Params};
-use crate::scaler::{self, ScaleKey, Scaled};
+use crate::scaler::{self, ScaleKey, Scaled, Source};
 use crate::view::RotateOption;
 
 /// デコードして向きを直し、縮めた段まで作ったもの。あとはテクスチャにするだけ。
 struct Prepared {
     /// levels[0] が原寸。
     levels: Vec<Arc<RgbaImage>>,
+    /// 拡大縮小エンジンの元。
+    source: Source,
     quarter_turns: u8,
     opaque: bool,
     format: String,
@@ -42,7 +44,7 @@ struct Prepared {
 pub struct Picture {
     pub path: PathBuf,
     /// 原寸の画素（回転オプションで回したあと）。
-    pub image: Arc<RgbaImage>,
+    pub source: Source,
     pub animated: bool,
 }
 
@@ -70,14 +72,14 @@ impl Preload {
         let thread = std::thread::Builder::new()
             .name("preload".into())
             .spawn(move || {
-                let result = prepare(&p, None, animate, rotate, |image, animated| {
+                let result = prepare(&p, None, animate, rotate, |source, animated| {
                     // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
                     // 残り（縮めた段）はすぐにできるので、使う側が待つ。
                     done.store(true, Ordering::Release);
                     if let Some(tx) = picture {
                         let _ = tx.send(Picture {
                             path: p.clone(),
-                            image: image.clone(),
+                            source: source.clone(),
                             animated,
                         });
                     }
@@ -139,7 +141,7 @@ pub struct LoadedImage {
     /// 元の画素（拡大縮小エンジンで使う）。アニメーションでは最初のフレーム。
     /// 大きい画像を先読みしたものは、メモリを減らすため画面用の縮小だけを持ち、これは None になる
     /// （表示したあとで `Loader::request_source` で読み直す）。
-    pub source: Option<Arc<RgbaImage>>,
+    pub source: Option<Source>,
     /// アニメーションなら、2枚目以降を再生しながら読むスレッド。
     pub stream: Option<AnimStream>,
     /// 今テクスチャに入っているフレームの番号。
@@ -161,9 +163,9 @@ pub struct LoadedImage {
 }
 
 impl LoadedImage {
-    /// 元の画素を持ち続けると、メモリを多く使う大きさか。
-    pub fn is_large(&self) -> bool {
-        is_large(self.width, self.height)
+    /// 元の画素を持ち続けると、メモリを多く使うか。SVG は画素で持たないので、いつも残す。
+    pub fn has_large_source(&self) -> bool {
+        is_large(self.width, self.height) && matches!(&self.source, Some(s) if !s.is_drawing())
     }
 
     pub fn is_animated(&self) -> bool {
@@ -601,11 +603,14 @@ fn join_pages(
 }
 
 /// 1枚目の画素を読み、表示する向きにする（見本のため）。
-pub fn read_upright(path: &Path, option: RotateOption) -> Result<RgbaImage, String> {
+pub fn read_upright(path: &Path, option: RotateOption) -> Result<Source, String> {
     catch_panic(|| {
         let decoded = decode::decode(path, false)?;
         let turns = option.quarter_turns(decoded.width(), decoded.height());
-        Ok(rotate(decoded.first.image, turns))
+        Ok(match decoded.drawing {
+            Some(d) => Source::Drawing(Arc::new(d.turned(turns))),
+            None => Source::Pixels(Arc::new(rotate(decoded.first.image, turns))),
+        })
     })
 }
 
@@ -616,7 +621,7 @@ fn prepare(
     spread: Option<(&Path, &Join)>,
     animate: bool,
     rotate_option: RotateOption,
-    on_image: impl FnOnce(&Arc<RgbaImage>, bool),
+    on_image: impl FnOnce(&Source, bool),
 ) -> Result<Prepared, String> {
     let start = Instant::now();
     let mut partner = None;
@@ -632,6 +637,7 @@ fn prepare(
         }
         None => decode::decode(path, animate)?,
     };
+    let joined = partner.is_some();
     let (image, turns, opaque) = match partner {
         Some((second, join)) => {
             let (image, turns) = join_pages(decoded.first.image, second, join, rotate_option);
@@ -646,12 +652,19 @@ fn prepare(
         }
     };
     let image = Arc::new(image);
-    on_image(&image, decoded.animation.is_some());
+    // 見開きにつなげたものは、画素のまま使う。
+    let drawing = decoded.drawing.filter(|_| !joined);
+    let source = match drawing {
+        Some(d) => Source::Drawing(Arc::new(d.turned(turns))),
+        None => Source::Pixels(image.clone()),
+    };
+    on_image(&source, decoded.animation.is_some());
     let smaller = smaller_levels(&image, opaque);
     Ok(Prepared {
         levels: std::iter::once(image)
             .chain(smaller.into_iter().map(Arc::new))
             .collect(),
+        source,
         quarter_turns: turns,
         opaque,
         format: decoded.format,
@@ -821,21 +834,23 @@ fn load(
         base_level,
         levels[base_level..].iter().map(|l| &**l),
     );
+    drop(levels);
     // 拡大縮小エンジンのために、元の画素も残す。
-    let source = levels.into_iter().next();
-    let prescaled = match (&source, &req.prescale) {
-        (Some(source), Some(prescale)) if !animated => prescale(width, height).map(|params| {
+    let source = prepared.source;
+    let prescaled = match &req.prescale {
+        Some(prescale) if !animated => prescale(width, height).map(|params| {
             let key = ScaleKey {
                 path: req.path.clone(),
                 params,
             };
-            scaler::run(ctx, source, key)
+            scaler::run(ctx, &source, key)
         }),
         _ => None,
     };
     // 画面用の縮小ができていれば、大きい元の画素は手放す。
-    let source =
-        source.filter(|_| req.keep_source || prescaled.is_none() || !is_large(width, height));
+    let keep =
+        req.keep_source || prescaled.is_none() || source.is_drawing() || !is_large(width, height);
+    let source = keep.then_some(source);
     // 2枚目以降は、別スレッドで再生しながら読む（最初のフレームと同じ段を作る）。
     let stream = prepared.animation.map(|source| {
         AnimStream::start(source, ctx.clone(), move |img| {

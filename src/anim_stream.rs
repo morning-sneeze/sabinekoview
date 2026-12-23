@@ -25,6 +25,7 @@ use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frames, RgbaImage};
 
 use crate::decode::normalize_delay;
+use crate::jxl;
 use crate::webp_anim::{self, ParallelFrames};
 
 /// 先に用意しておくフレームの数。
@@ -42,6 +43,7 @@ pub enum AnimKind {
     Gif,
     WebP,
     Apng,
+    Jxl,
 }
 
 /// 再生しながら読むための、ファイルの中身。
@@ -64,6 +66,7 @@ impl AnimSource {
                 .apng()
                 .map_err(e)?
                 .into_frames(),
+            AnimKind::Jxl => return Err("not read by the image crate".into()),
         })
     }
 }
@@ -72,6 +75,7 @@ impl AnimSource {
 enum Reader {
     Image(Frames<'static>),
     Webp(ParallelFrames),
+    Jxl(jxl::Frames),
 }
 
 impl Reader {
@@ -85,6 +89,9 @@ impl Reader {
                 webp_anim::default_threads(),
             )));
         }
+        if source.kind == AnimKind::Jxl {
+            return jxl::Frames::new(&source.bytes).map(Self::Jxl);
+        }
         source.frames().map(Self::Image)
     }
 
@@ -96,6 +103,7 @@ impl Reader {
                 (f.into_buffer(), normalize_delay(n as f64 / d.max(1) as f64))
             })),
             Self::Webp(p) => p.next_frame(),
+            Self::Jxl(f) => f.next_frame(),
         }
     }
 }
