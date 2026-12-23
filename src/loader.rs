@@ -901,7 +901,7 @@ fn load(
 }
 
 /// 時計回りに `turns` 回、90° 回す。
-fn rotate(img: RgbaImage, turns: u8) -> RgbaImage {
+pub fn rotate(img: RgbaImage, turns: u8) -> RgbaImage {
     use image::imageops;
     match turns % 4 {
         1 => imageops::rotate90(&img),

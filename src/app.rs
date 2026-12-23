@@ -4293,7 +4293,7 @@ impl eframe::App for SabiApp {
         });
         let view_area = view.response.rect;
         self.show_drop_overlay(ui, view_area);
-        self.drop_unused_thumbs();
+        self.rest_unused_thumbs();
         if auto_bars {
             self.auto_bars(&ctx, &mut actions);
         } else {

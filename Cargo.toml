@@ -25,6 +25,8 @@ zune-jpeg = "0.5"
 zune-core = "0.5"
 # PNG を1行ずつ読んで、メモリを減らすため（image クレートの PNG デコーダーと同じもの）
 png = "0.18"
+# JPEG を、縮めた大きさで直接展開するため（サムネイル用。純Rust。MIT OR Apache-2.0）
+jpeg-decoder = { version = "0.3", default-features = false }
 fontdb = "0.24"
 # フォントのファイルを丸ごと読まずに使う（fontdb も使っている純Rustのクレート）。
 memmap2 = "0.9"
