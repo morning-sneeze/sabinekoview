@@ -7,7 +7,7 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, page, row, with_hint};
+use crate::settings_dialog::{Outcome, buttons, row, tabbed, with_hint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputTab {
@@ -84,24 +84,23 @@ impl InputDialog {
             .frame(crate::app::dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_max_width(CONTENT_SIZE.x);
-                ui.horizontal_wrapped(|ui| {
-                    for tab in InputTab::ALL {
-                        if ui
-                            .selectable_value(&mut self.tab, tab, i18n.tr(tab.key()))
-                            .clicked()
-                        {
-                            self.capturing = false;
-                        }
-                    }
-                });
-                ui.separator();
-                let tab = self.tab;
-                page(ui, tab.key(), CONTENT_SIZE, |ui, height| match tab {
-                    InputTab::Keys => self.keys_tab(ui, i18n, height),
-                    InputTab::Mouse => self.mouse_tab(ui, i18n),
-                    InputTab::MouseOptions => self.options_tab(ui, i18n),
-                });
+                let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
+                let mut tab = self.tab;
+                let changed = tabbed(
+                    ui,
+                    &tabs,
+                    &mut tab,
+                    CONTENT_SIZE,
+                    |ui, tab, height| match tab {
+                        InputTab::Keys => self.keys_tab(ui, i18n, height),
+                        InputTab::Mouse => self.mouse_tab(ui, i18n),
+                        InputTab::MouseOptions => self.options_tab(ui, i18n),
+                    },
+                );
+                self.tab = tab;
+                if changed {
+                    self.capturing = false;
+                }
                 ui.separator();
                 outcome = buttons(ui, i18n);
             });

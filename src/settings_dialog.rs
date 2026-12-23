@@ -138,9 +138,13 @@ pub struct SettingsDialog {
 
 const LABEL_WIDTH: f32 = 160.0;
 const BUTTON_WIDTH: f32 = 72.0;
-/// 画面のうち、タブの中身を除いた高さ（題名、タブ、ボタンと余白）。
-const DIALOG_FRAME_HEIGHT: f32 = 150.0;
-const CONTENT_SIZE: Vec2 = vec2(620.0, 390.0);
+/// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
+const DIALOG_FRAME_SIZE: Vec2 = vec2(40.0, 120.0);
+const CONTENT_SIZE: Vec2 = vec2(480.0, 390.0);
+/// タブの高さ、名前の右の余裕、中身との間。
+const TAB_HEIGHT: f32 = 26.0;
+const TAB_EXTRA_WIDTH: f32 = 16.0;
+const TAB_GAP: f32 = 20.0;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -231,15 +235,9 @@ impl SettingsDialog {
             .frame(crate::app::dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_max_width(CONTENT_SIZE.x);
-                ui.horizontal_wrapped(|ui| {
-                    for tab in Tab::ALL {
-                        ui.selectable_value(&mut self.tab, tab, t(tab.key()));
-                    }
-                });
-                ui.separator();
-                let tab = self.tab;
-                page(ui, tab.key(), CONTENT_SIZE, |ui, _| match tab {
+                let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
+                let mut tab = self.tab;
+                tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
                     Tab::View => self.view_tab(ui, i18n, current),
                     Tab::Background => self.background_tab(ui, i18n),
                     Tab::FileName => self.filename_tab(ui, i18n),
@@ -249,6 +247,7 @@ impl SettingsDialog {
                     Tab::Manga => self.manga_tab(ui, i18n),
                     Tab::Font => self.font_tab(ui, i18n),
                 });
+                self.tab = tab;
                 ui.separator();
                 outcome = buttons(ui, i18n);
             });
@@ -659,18 +658,66 @@ pub fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::U
     inner.inner
 }
 
-/// タブの中身。項目の数や文字の長さによらず、いつも `size` の大きさにする。収まらない分は
-/// スクロールする。`add` には、実際の高さを渡す（ウィンドウが低いときは `size` より低い）。
-pub fn page(ui: &mut egui::Ui, id: &str, size: Vec2, add: impl FnOnce(&mut egui::Ui, f32)) {
-    let room = ui.ctx().content_rect().height() - DIALOG_FRAME_HEIGHT;
-    let size = vec2(size.x, size.y.min(room.max(100.0)));
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    // 中身がはみ出しても、画面の大きさには影響させない。
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+/// 左に縦に並べたタブと、右に選んだタブの中身。中身の大きさは、項目の数や文字の長さによらず、
+/// いつも `size` にする（ウィンドウが小さければ、それに収める）。収まらない分はスクロールする。
+/// `add` には、中身の実際の高さを渡す。タブを選び直したら true。
+pub fn tabbed<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    tabs: &[(T, String)],
+    current: &mut T,
+    size: Vec2,
+    add: impl FnOnce(&mut egui::Ui, T, f32),
+) -> bool {
+    // 一番長い名前が入る幅にする。
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_width = |text: &String| {
+        let painter = ui.painter();
+        let galley = painter.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE);
+        galley.size().x
+    };
+    let widest = tabs.iter().map(|(_, s)| text_width(s)).fold(0.0, f32::max);
+    let side = (widest + ui.spacing().button_padding.x * 2.0 + TAB_EXTRA_WIDTH).ceil();
+    let room = ui.ctx().content_rect().size() - DIALOG_FRAME_SIZE;
+    let width = size.x.min(room.x - side - TAB_GAP).max(100.0);
+    let height = size.y.min(room.y).max(60.0);
+
+    let total = vec2(side + TAB_GAP + width, height);
+    // 下の区切り線も、この幅にする。
+    ui.set_max_width(total.x);
+    let (rect, _) = ui.allocate_exact_size(total, egui::Sense::hover());
+    let (left, right) = rect.split_left_right_at_x(rect.left() + side);
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter()
+        .vline(left.right() + TAB_GAP / 2.0, rect.y_range(), stroke);
+    let right = right.with_min_x(right.left() + TAB_GAP);
+
+    let before = *current;
+    // 中身がはみ出しても画面の大きさに影響しないよう、場所を決めてから描く。
+    let mut ui_left = ui.new_child(egui::UiBuilder::new().id_salt("tabs").max_rect(left));
     egui::ScrollArea::vertical()
-        .id_salt(id)
         .auto_shrink(false)
-        .show(&mut child, |ui| add(ui, size.y));
+        .show(&mut ui_left, |ui| {
+            for (tab, label) in tabs {
+                // 空の shortcut_text で、文字を左に寄せる。
+                let button = egui::Button::selectable(*tab == *current, label)
+                    .shortcut_text("")
+                    .min_size(vec2(side, TAB_HEIGHT));
+                if ui.add(button).clicked() {
+                    *current = *tab;
+                }
+            }
+        });
+    // スクロールの位置は、タブごとに覚える。
+    let shown = tabs.iter().position(|(tab, _)| *tab == *current);
+    let id = ("page", shown);
+    let mut ui_right = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(right));
+    egui::ScrollArea::both()
+        .auto_shrink(false)
+        .show(&mut ui_right, |ui| {
+            ui.set_max_width(width);
+            add(ui, *current, height);
+        });
+    *current != before
 }
 
 /// 画面の下の「OK」「キャンセル」「適用」。
