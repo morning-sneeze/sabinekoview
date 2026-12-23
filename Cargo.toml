@@ -11,7 +11,8 @@ publish = false
 [dependencies]
 # GUI: eframe = winit + wgpu + egui. Use only the wgpu renderer (no glow / OpenGL backend of eframe).
 # "default_fonts" is off on purpose: fonts are not bundled, the OS fonts are used (src/fonts.rs).
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
+# "wgpu" ではなく "wgpu_no_default_features" にして、使う描画方式だけを、下の OS ごとの wgpu で選ぶ。
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "wayland", "x11"] }
 egui = { version = "0.38", default-features = false }
 # 文字の入力欄やファイル名を、OS のクリップボードとやり取りする（eframe が使っているもの）。
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
@@ -72,8 +73,11 @@ tempfile = "3"
 sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress"] }
 
 [profile.release]
+# "fat" にすると Windows 版がさらに約2MB減るが、画像の拡大縮小が約16%遅くなる（2026年12月に計測）。
 lto = "thin"
 codegen-units = 1
+# デバッグ用の名前を実行ファイルから除く（主に Linux で効く。動きは変わらない）。
+strip = true
 
 # Windows の機能（モニターの作業領域など）は windows クレートから呼ぶ。
 [target.'cfg(windows)'.dependencies]
@@ -106,6 +110,8 @@ windows = { version = "0.62", features = [
 ] }
 # `windows::core::implement` マクロが、この名前を直接使う（windows の中身の一部で、版も同じ）。
 windows-core = "0.62"
+# 描画方式は DirectX 12 だけを入れる（Vulkan と OpenGL は使っていないので、入れない）。
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12"] }
 # GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。
 pollster = "1"
 # テンキーと、ウィンドウの枠の上のボタンを見分けるため、eframe が使っている winit の Windows 用の口を使う。
@@ -113,6 +119,8 @@ winit = { version = "0.30", default-features = false }
 
 # Linux（X11）では、起動前にモニターの配置と作業領域を X サーバーに尋ねる（純Rust の x11rb。winit も使っている）。
 [target.'cfg(target_os = "linux")'.dependencies]
+# 描画方式は Vulkan と、それが無い環境のための OpenGL ES。
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "gles"] }
 x11rb = { version = "0.13", features = ["randr"] }
 # 壁紙と印刷を、デスクトップの窓口（xdg-desktop-portal）に頼む（純Rust。MIT）。
 zbus = { version = "6.8", default-features = false, features = ["default-rt", "proxy"] }
