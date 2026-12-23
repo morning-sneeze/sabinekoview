@@ -40,6 +40,7 @@ use crate::settings_dialog::SettingsDialog;
 use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
+use crate::source;
 use crate::toolbar::{self, Icon, Item};
 use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
@@ -746,6 +747,11 @@ impl SabiApp {
 
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         self.forget_explorer();
+        if source::is_clipboard(path) {
+            self.list = FileList::single(path);
+            self.request_current(ctx);
+            return;
+        }
         match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
                 self.remember_folder();
@@ -876,7 +882,7 @@ impl SabiApp {
 
     /// 今のフォルダーを履歴に入れる（ほかへ移る前と、終わるとき）。
     fn remember_folder(&mut self) {
-        if let Some(path) = self.list.current() {
+        if let Some(path) = self.list.current().filter(|p| !source::is_clipboard(p)) {
             history::remember(&mut self.history, path);
         }
         self.settings.history = if self.settings.save_history {
@@ -1407,6 +1413,10 @@ impl SabiApp {
         self.pending_path = None;
         match result {
             Ok(img) => self.show_image(ctx, img),
+            Err(_) if source::is_clipboard(&path) => {
+                self.clear_image();
+                self.error = Some(self.i18n.tr("clipboard-empty"));
+            }
             Err(reason) => {
                 self.image = None;
                 let file = path.display().to_string();
@@ -2113,6 +2123,9 @@ impl SabiApp {
             | Action::TransferTo(..)
             | Action::DeleteFile
             | Action::DeleteForever
+            | Action::PasteImage
+            | Action::OpenWith(_)
+            | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
             Action::ShowSlide if self.slide.is_some() => self.stop_slide(ctx),
             Action::ShowSlide => {
@@ -2594,7 +2607,14 @@ impl SabiApp {
             .style(egui::containers::menu::menu_style)
             .gap(0.0)
             .open_memory(None)
-            .show(|ui| self.menu_items(ui, menu, actions));
+            .show(|ui| {
+                let before = actions.len();
+                self.menu_items(ui, menu, actions);
+                // キーで選んだときは、クリックのようには閉じてくれない。
+                if actions.len() > before {
+                    egui::Popup::close_id(ctx, popup_id());
+                }
+            });
         if !egui::Popup::is_id_open(ctx, popup_id()) {
             self.popup_menu = None;
         }
@@ -2629,7 +2649,14 @@ impl SabiApp {
                 if ui.add(button("menu-file-open", Action::ShowOpen)).clicked() {
                     actions.push(Action::ShowOpen);
                 }
+                if ui
+                    .add(button("menu-paste-image", Action::PasteImage))
+                    .clicked()
+                {
+                    actions.push(Action::PasteImage);
+                }
                 self.submenu(ui, Menu::History, actions);
+                self.submenu(ui, Menu::OpenWith, actions);
                 let reload = button("menu-file-reload", Action::Reload);
                 if ui
                     .add_enabled(self.list.current().is_some(), reload)
@@ -2652,6 +2679,33 @@ impl SabiApp {
                 ui.separator();
                 if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
                     actions.push(Action::Exit);
+                }
+            }
+            Menu::OpenWith => {
+                let has_target = self.target_file().is_some();
+                let apps = self.registered_apps();
+                let mut separated = true;
+                for (i, app) in apps.iter().enumerate().filter(|(_, a)| !a.name.is_empty()) {
+                    let action = Action::OpenWith(i as u8);
+                    let key = self.keymap.label(action).to_owned();
+                    let item = egui::Button::new(&app.name).shortcut_text(key);
+                    let usable = has_target || !app.needs_file();
+                    if ui.add_enabled(usable, item).clicked() {
+                        actions.push(action);
+                    }
+                    separated = app.separator;
+                    if separated {
+                        ui.separator();
+                    }
+                }
+                if !separated {
+                    ui.separator();
+                }
+                if ui
+                    .add(button("menu-app-settings", Action::ShowApps))
+                    .clicked()
+                {
+                    actions.push(Action::ShowApps);
                 }
             }
             Menu::Edit => self.submenu(ui, Menu::CopyName, actions),
@@ -4128,7 +4182,8 @@ impl eframe::App for SabiApp {
         }
         self.sync_allow_multiple();
         self.remember_folder();
-        let last = self.list.current().map(Path::to_path_buf);
+        let last = self.list.current().filter(|p| !source::is_clipboard(p));
+        let last = last.map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);
         if let Some(saver) = &mut self.saver
             && let Err(e) = saver.save_now(&self.settings)

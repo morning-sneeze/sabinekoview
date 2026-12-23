@@ -1,6 +1,8 @@
 //! ファイルを開く画面と、表示中のファイルの操作（シート No.35〜No.40・No.58）。
 
 use super::*;
+use crate::apps;
+use crate::apps_dialog::AppsDialog;
 use crate::command::{NameKind, Transfer};
 use crate::file_dialogs::{
     Confirm, ConfirmOutcome, RenameDialog, RenameOutcome, TransferDialog, TransferOutcome,
@@ -10,6 +12,7 @@ use crate::file_list::Renamed;
 use crate::file_ops::{self, Done, Failure, FileOps, Job, Kind};
 use crate::pick::{Picker, Purpose};
 use crate::settings::TransferSettings;
+use crate::source;
 
 /// ファイル操作の、画面の側の状態。
 #[derive(Default)]
@@ -19,6 +22,9 @@ pub struct Files {
     rename: Option<RenameDialog>,
     transfer: Option<TransferDialog>,
     confirm: Option<Confirm>,
+    apps: Option<AppsDialog>,
+    /// 起動したアプリの名前と、後で分かった失敗の理由。
+    launch_error: Arc<Mutex<Option<(String, String)>>>,
     picker: Option<Picker>,
     /// 次に出す OS の画面と、最初に見せるフォルダー。
     pick: Option<(Purpose, Option<PathBuf>)>,
@@ -33,7 +39,10 @@ pub struct Files {
 impl Files {
     /// ダイアログを開いているか。
     pub fn is_dialog_open(&self) -> bool {
-        self.rename.is_some() || self.transfer.is_some() || self.confirm.is_some()
+        self.rename.is_some()
+            || self.transfer.is_some()
+            || self.confirm.is_some()
+            || self.apps.is_some()
     }
 
     /// OS の画面を出しているか。
@@ -54,9 +63,44 @@ fn settings_of(settings: &mut Settings, kind: Transfer) -> &mut TransferSettings
 }
 
 impl SabiApp {
-    /// 操作するファイル。もう無くなっていれば None。
+    /// 操作するファイル。もう無くなっているときや、クリップボードの画像のときは None。
     pub(super) fn target_file(&self) -> Option<&Path> {
-        self.list.current().filter(|_| !self.list.is_current_gone())
+        let path = self.list.current()?;
+        (!self.list.is_current_gone() && !source::is_clipboard(path)).then_some(path)
+    }
+
+    /// 「他のアプリで開く」の、`i` 番目のアプリ。
+    pub(super) fn registered_apps(&self) -> [apps::App; apps::APPS] {
+        apps::all(&self.settings.apps, &self.i18n)
+    }
+
+    fn open_with(&mut self, ctx: &egui::Context, i: usize) {
+        let app = &self.registered_apps()[i];
+        let exe = std::env::current_exe().unwrap_or_default();
+        let exe_dir = exe.parent().unwrap_or(Path::new(""));
+        if app.name.is_empty() {
+            self.files.apps = Some(AppsDialog::new(&self.settings.apps, &self.i18n));
+            return;
+        }
+        let Some(launch) = app.launch(self.target_file(), exe_dir, cfg!(windows)) else {
+            return;
+        };
+        let (error, repaint) = (self.files.launch_error.clone(), ctx.clone());
+        let name = app.name.clone();
+        let on_error = move |e| {
+            *error.lock().unwrap() = Some((name, e));
+            repaint.request_repaint();
+        };
+        match crate::os_open::launch(&launch, app, self.owner, on_error) {
+            Ok(()) if app.exit_after => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Ok(()) => {}
+            Err(reason) => self.show_launch_error(ctx, &app.name, &reason),
+        }
+    }
+
+    fn show_launch_error(&mut self, ctx: &egui::Context, name: &str, reason: &str) {
+        let args = [("name", name), ("reason", reason)];
+        self.show_toast(ctx, self.i18n.tr_args("apps-error", &args));
     }
 
     pub(super) fn apply_file_action(&mut self, ctx: &egui::Context, action: Action) {
@@ -66,6 +110,30 @@ impl SabiApp {
                 self.files.pick = Some((Purpose::Open, dir));
             }
             return;
+        }
+        match action {
+            Action::PasteImage => {
+                if let Err(reason) = source::open_clipboard_window() {
+                    let args = [("reason", reason.as_str())];
+                    self.show_toast(ctx, self.i18n.tr_args("files-error", &args));
+                }
+                return;
+            }
+            Action::ShowApps => {
+                if !self.files.is_dialog_open() {
+                    self.files.apps = Some(AppsDialog::new(&self.settings.apps, &self.i18n));
+                }
+                return;
+            }
+            Action::OpenWith(i) => {
+                if self.pending_path.is_some() {
+                    self.files.deferred = Some(action);
+                } else {
+                    self.open_with(ctx, usize::from(i));
+                }
+                return;
+            }
+            _ => {}
         }
         let Some(path) = self.target_file().map(Path::to_path_buf) else {
             return;
@@ -283,6 +351,12 @@ impl SabiApp {
 
     /// ドロップされたものを、開いているダイアログに渡す。渡したら true。
     pub(super) fn drop_on_dialog(&mut self, path: &Path) -> bool {
+        if let Some(dialog) = &mut self.files.apps {
+            if path.is_file() {
+                dialog.set_program(path);
+            }
+            return true;
+        }
         match &mut self.files.transfer {
             Some(dialog) if !dialog.busy && self.files.confirm.is_none() => {
                 // ファイルなら、そのフォルダーにする。
@@ -313,7 +387,10 @@ impl SabiApp {
 
     /// いちばん手前のダイアログを閉じる。無ければ false。
     pub(super) fn close_file_dialog(&mut self) -> bool {
-        if self.files.confirm.take().is_some() || self.files.rename.take().is_some() {
+        if self.files.confirm.take().is_some()
+            || self.files.rename.take().is_some()
+            || self.files.apps.take().is_some()
+        {
             return true;
         }
         let open = self.files.transfer.is_some();
@@ -329,6 +406,7 @@ impl SabiApp {
             self.apply_file_action(ctx, action);
         }
         self.follow_picker(ctx, frame);
+        self.apps_window(ctx);
         if let Some(confirm) = self.files.confirm.take() {
             match confirm.show(ctx, &self.i18n) {
                 ConfirmOutcome::Open => self.files.confirm = Some(confirm),
@@ -384,6 +462,27 @@ impl SabiApp {
         }
     }
 
+    fn apps_window(&mut self, ctx: &egui::Context) {
+        let error = self.files.launch_error.lock().unwrap().take();
+        if let Some((name, reason)) = error {
+            self.show_launch_error(ctx, &name, &reason);
+        }
+        let Some(dialog) = &mut self.files.apps else {
+            return;
+        };
+        let outcome = dialog.show(ctx, &self.i18n);
+        if std::mem::take(&mut dialog.browse) && self.files.picker.is_none() {
+            let dir = dialog.folder().or_else(programs_folder);
+            self.files.pick = Some((Purpose::Program, dir));
+        }
+        if outcome.apply {
+            self.settings.apps = apps::to_saved(dialog.apps(), &self.i18n);
+        }
+        if outcome.close {
+            self.files.apps = None;
+        }
+    }
+
     fn follow_picker(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some((purpose, dir)) = self.files.pick.take()
             && self.files.picker.is_none()
@@ -403,9 +502,24 @@ impl SabiApp {
                     dialog.set_folder(&path);
                 }
             }
+            Some(Purpose::Program) => {
+                if let Some(dialog) = &mut self.files.apps {
+                    dialog.set_program(&path);
+                }
+            }
             None => {}
         }
     }
+}
+
+/// アプリがよく入っているフォルダー。
+fn programs_folder() -> Option<PathBuf> {
+    let dir = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("ProgramFiles")?)
+    } else {
+        PathBuf::from("/usr/bin")
+    };
+    dir.is_dir().then_some(dir)
 }
 
 /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
