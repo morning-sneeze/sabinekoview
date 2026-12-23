@@ -145,7 +145,7 @@ impl Op {
 pub struct State {
     /// 段階ごとに違う番号（1 から）。画面用の縮小などが、どの段階のものかを見分ける。
     pub id: u64,
-    /// 90° の回転と反転だけでは変わらない番号。これだけが違うときは、保存しないで離れるときに尋ねない。
+    /// 90° の回転と反転だけでは変わらない番号。同じままなら、保存しないで離れるときに尋ねない設定がある。
     content: u64,
     /// ファイルの色のままの画素。
     pub image: Arc<RgbaImage>,
@@ -419,9 +419,9 @@ impl Edit {
         self.state().id != self.saved.0
     }
 
-    /// 保存しないで離れると、失って困る変更（90° の回転と反転のほか）があるか。
-    pub fn needs_saving(&self) -> bool {
-        self.state().content != self.saved.1
+    /// 保存しないで離れると、失って困る変更があるか。`but_turns` なら、90° の回転と反転だけのときは除く。
+    pub fn needs_saving(&self, but_turns: bool) -> bool {
+        self.is_changed() && !(but_turns && self.state().content == self.saved.1)
     }
 
     /// この段階を保存した。
@@ -544,18 +544,19 @@ mod tests {
         assert!(edit.undone().is_none() && edit.redone().is_none());
         let second = turned(&first, Quick::TurnRight);
         assert!(edit.push(second.clone(), &limits).is_empty());
-        assert!(edit.is_changed() && !edit.needs_saving(), "回しただけ");
+        assert!(edit.is_changed() && edit.needs_saving(false));
+        assert!(!edit.needs_saving(true), "回しただけ");
         edit.go_to(edit.undone().unwrap().id);
         assert!(!edit.is_changed());
         assert_eq!(edit.redone().unwrap().id, second.id);
         // 新しく変えると、やり直しは無くなる。
         let third = State::new(image(5, 5), None);
         assert_eq!(edit.push(third.clone(), &limits)[0].id, second.id);
-        assert!(edit.redone().is_none() && edit.needs_saving());
+        assert!(edit.redone().is_none() && edit.needs_saving(true));
         edit.set_saved(&third);
         assert!(!edit.is_changed());
         edit.go_to(first.id);
-        assert!(edit.needs_saving(), "保存したあとで戻った");
+        assert!(edit.needs_saving(true), "保存したあとで戻った");
     }
 
     #[test]

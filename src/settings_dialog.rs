@@ -147,6 +147,7 @@ macro_rules! for_each_field {
             save.confirm_overwrite,
             save.overwrite_dialog,
             save.confirm_unsaved,
+            save.ignore_turns,
             save.keep_folder,
             edit.undo_steps,
             edit.undo_memory,
@@ -618,8 +619,11 @@ impl SettingsDialog {
         });
         ui.add_space(8.0);
         ui.strong(t("settings-unsaved"));
-        with_hint(ui, &t("settings-unsaved-confirm-note"), |ui| {
-            ui.checkbox(&mut s.confirm_unsaved, t("settings-unsaved-confirm"));
+        ui.checkbox(&mut s.confirm_unsaved, t("settings-unsaved-confirm"));
+        ui.add_enabled_ui(s.confirm_unsaved, |ui| {
+            ui.indent("ignore-turns", |ui| {
+                ui.checkbox(&mut s.ignore_turns, t("settings-unsaved-ignore-turns"));
+            });
         });
         ui.add_space(8.0);
         let e = &mut self.draft.edit;

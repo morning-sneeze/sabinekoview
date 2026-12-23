@@ -127,8 +127,19 @@ impl Editing {
     }
 
     /// 保存しないで離れると、失って困る変更があるか。
-    pub fn needs_saving(&self) -> bool {
-        self.edit.as_ref().is_some_and(|e| e.needs_saving())
+    pub fn needs_saving(&self, settings: &SaveSettings) -> bool {
+        let edit = self.edit.as_ref();
+        edit.is_some_and(|e| e.needs_saving(settings.ignore_turns))
+    }
+
+    /// 保存するかを尋ねていて、離れるのを待っている。
+    pub fn is_asking(&self) -> bool {
+        self.unsaved.is_some()
+    }
+
+    /// 尋ねているか、加工や保存が終わるのを待っていて、まだ離れていない。
+    pub fn is_leaving(&self) -> bool {
+        self.is_asking() || self.after_work.is_some() || self.after_save.is_some()
     }
 
     /// 編集している画像と、その今の段階。編集していなければ None。
@@ -436,7 +447,7 @@ impl SabiApp {
             self.close_edit_dialog();
             self.close_adjusting();
         }
-        if !self.editing.needs_saving() || !self.settings.save.confirm_unsaved {
+        if !self.settings.save.confirm_unsaved || !self.editing.needs_saving(&self.settings.save) {
             return false;
         }
         let dialog = Unsaved {
@@ -466,7 +477,14 @@ impl SabiApp {
     fn resume(&mut self, ctx: &egui::Context, pending: Pending) {
         match pending {
             Pending::Action(action) => self.apply(ctx, action),
-            Pending::Open(path) => self.open_path(ctx, &path),
+            Pending::Open(path) => {
+                // エクスプローラーから開いたものなら、並び順を読むのは、開いたあと。
+                let from = self.from_explorer.take().filter(|f| f.0 == path);
+                self.open_path(ctx, &path);
+                if !self.editing.is_leaving() {
+                    self.from_explorer = from;
+                }
+            }
             Pending::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }

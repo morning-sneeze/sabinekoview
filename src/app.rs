@@ -839,6 +839,10 @@ impl SabiApp {
                 self.open_path(ctx, &path);
                 self.from_explorer = Some((path, h.foreground));
             }
+            // 保存するかを尋ねるときは、手前に出さない設定でも、気付けるように出す。
+            if self.editing.is_asking() && !self.settings.activate_on_handover {
+                raise::to_front(ctx, frame);
+            }
             if h.slide {
                 self.stop_slide(ctx);
                 self.slide_on_open = true;
@@ -860,7 +864,7 @@ impl SabiApp {
             }
         }
         // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから始める。
-        if self.is_waiting() || self.list.current().is_none() {
+        if self.is_waiting() || self.editing.is_leaving() || self.list.current().is_none() {
             return;
         }
         let Some((path, foreground)) = self.from_explorer.take() else {
@@ -1486,7 +1490,7 @@ impl SabiApp {
     fn advance_slide(&mut self, ctx: &egui::Context) {
         let busy = self.is_waiting()
             || self.is_typing()
-            || self.editing.needs_saving()
+            || self.editing.needs_saving(&self.settings.save)
             || self.editing.busy_key().is_some()
             || self.folder_search.is_some()
             || self.files.is_picking()

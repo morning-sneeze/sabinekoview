@@ -142,7 +142,7 @@ You can turn and flip the current image and save it. The original file does not 
 
 - The "Image" menu rotates the image left or right and flips it vertically or horizontally.
 - "Edit > Undo" goes back to the image before a change, and "Redo" does the change again. You can set the number of steps in the settings.
-- While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.
+- While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. In the settings, you can turn this off for images that were only rotated by 90° or flipped.
 - An animation becomes a still image of the current frame when you change it.
 
 ### Select an area {#select}
