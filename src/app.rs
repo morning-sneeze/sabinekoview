@@ -165,7 +165,7 @@ struct AnimPlace {
 /// 関連付けのダイアログの中身。
 struct AssocDialog {
     status: assoc::Status,
-    /// `IMAGE_EXTENSIONS` と同じ順で、登録する拡張子。
+    /// `assoc::EXTENSIONS` と同じ順で、登録する拡張子。
     checks: Vec<bool>,
     /// 最後の操作の結果。
     message: Option<Result<String, String>>,
@@ -174,11 +174,11 @@ struct AssocDialog {
 impl AssocDialog {
     fn new() -> Self {
         let status = assoc::status();
-        // まだ何も登録していなければ、すべて選んでおく。
+        // まだ何も登録していなければ、画像をすべて選んでおく。
         let checks = if status.any() {
             status.registered.clone()
         } else {
-            vec![true; IMAGE_EXTENSIONS.len()]
+            assoc::initial_checks()
         };
         Self {
             status,
@@ -3646,9 +3646,6 @@ impl SabiApp {
                     ("menu-other-assoc", Action::ShowAssoc),
                     ("menu-other-about", Action::ShowAbout),
                 ] {
-                    if action == Action::ShowAssoc && !assoc::SUPPORTED {
-                        continue;
-                    }
                     if ui.add(button(key, action)).clicked() {
                         actions.push(action);
                     }
@@ -4483,30 +4480,51 @@ impl SabiApp {
                 ui.set_max_width(ASSOC_DIALOG_WIDTH);
                 ui.label(self.i18n.tr_args("assoc-step1", &args));
                 ui.add_space(DIALOG_SPACING);
-                egui::Grid::new("assoc-extensions").show(ui, |ui| {
-                    let boxes = IMAGE_EXTENSIONS.iter().zip(&mut dialog.checks);
-                    for (i, (ext, on)) in boxes.enumerate() {
-                        ui.checkbox(on, format!(".{ext}"));
-                        if i % 5 == 4 {
-                            ui.end_row();
+                let mut clicked = None;
+                for (name, title, range) in [
+                    ("images", "assoc-images", 0..IMAGE_EXTENSIONS.len()),
+                    (
+                        "archives",
+                        "assoc-archives",
+                        IMAGE_EXTENSIONS.len()..assoc::EXTENSIONS.len(),
+                    ),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.strong(t(title));
+                        for (key, on) in [("assoc-all", true), ("assoc-none", false)] {
+                            if ui.small_button(t(key)).clicked() {
+                                dialog.checks[range.clone()].fill(on);
+                            }
+                        }
+                    });
+                    egui::Grid::new(name).show(ui, |ui| {
+                        for (n, i) in range.enumerate() {
+                            let text = format!(".{}", assoc::EXTENSIONS[i]);
+                            if ui.checkbox(&mut dialog.checks[i], text).changed() {
+                                clicked = Some(i);
+                            }
+                            if n % 5 == 4 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    ui.add_space(DIALOG_SPACING);
+                }
+                if let Some(i) = clicked {
+                    let extensions = &assoc::EXTENSIONS;
+                    for (j, ext) in extensions.iter().enumerate() {
+                        if assoc::go_together(extensions[i], ext) {
+                            dialog.checks[j] = dialog.checks[i];
                         }
                     }
-                });
-                ui.add_space(DIALOG_SPACING);
+                }
                 ui.horizontal(|ui| {
-                    if ui.button(t("assoc-all")).clicked() {
-                        dialog.checks.fill(true);
-                    }
-                    if ui.button(t("assoc-none")).clicked() {
-                        dialog.checks.fill(false);
-                    }
-                    ui.separator();
                     let any = dialog.checks.contains(&true);
                     if ui
                         .add_enabled(any, egui::Button::new(t("assoc-register")))
                         .clicked()
                     {
-                        let extensions: Vec<&str> = IMAGE_EXTENSIONS
+                        let extensions: Vec<&str> = assoc::EXTENSIONS
                             .iter()
                             .zip(&dialog.checks)
                             .filter_map(|(ext, on)| on.then_some(*ext))
@@ -4536,17 +4554,23 @@ impl SabiApp {
                     None => {}
                 }
                 ui.separator();
-                ui.label(self.i18n.tr_args("assoc-step2", &args));
+                let (step2, button) = match cfg!(windows) {
+                    true => ("assoc-step2", "assoc-open-settings"),
+                    false => ("assoc-step2-linux", "assoc-set-default"),
+                };
+                ui.label(self.i18n.tr_args(step2, &args));
                 ui.add_space(DIALOG_SPACING);
-                if ui
-                    .add_enabled(
-                        dialog.status.any(),
-                        egui::Button::new(t("assoc-open-settings")),
-                    )
-                    .clicked()
-                    && let Err(e) = assoc::open_settings()
-                {
-                    dialog.message = Some(Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])));
+                let button = egui::Button::new(t(button));
+                if ui.add_enabled(dialog.status.any(), button).clicked() {
+                    match assoc::set_default() {
+                        // Windows では設定の画面が開くだけ。
+                        Ok(()) if cfg!(windows) => {}
+                        Ok(()) => dialog.message = Some(Ok(t("assoc-default-set"))),
+                        Err(e) => {
+                            let text = self.i18n.tr_args("assoc-error", &[("reason", &e)]);
+                            dialog.message = Some(Err(text));
+                        }
+                    }
                 }
             });
         if let Some((result, done)) = result {

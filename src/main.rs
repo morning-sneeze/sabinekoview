@@ -274,12 +274,24 @@ fn window_icon() -> egui::IconData {
     icon_from_ico(ICON).unwrap_or_default()
 }
 
-/// .ico の最後の絵（256×256 の PNG）を取り出す。
-fn icon_from_ico(ico: &[u8]) -> Option<egui::IconData> {
+/// アイコンの一番大きい絵（PNG のファイルの中身）。
+#[cfg(not(windows))]
+pub fn icon_png() -> Option<&'static [u8]> {
+    last_png(ICON)
+}
+
+/// .ico の最後の絵（256×256 の PNG）の中身。
+fn last_png(ico: &[u8]) -> Option<&[u8]> {
     let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
     let entry = 6 + 16 * count.checked_sub(1)?;
-    let offset = u32::from_le_bytes(ico.get(entry + 12..entry + 16)?.try_into().ok()?);
-    let png = ico.get(offset as usize..)?;
+    let number = |at: usize| Some(u32::from_le_bytes(*ico.get(at..)?.first_chunk()?) as usize);
+    let start = number(entry + 12)?;
+    ico.get(start..start.checked_add(number(entry + 8)?)?)
+}
+
+/// .ico の最後の絵を、画素にする。
+fn icon_from_ico(ico: &[u8]) -> Option<egui::IconData> {
+    let png = last_png(ico)?;
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .ok()?
         .into_rgba8();
