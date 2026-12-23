@@ -532,3 +532,10 @@ command-open-with-6 = Open with app 6
 command-open-with-7 = Open with app 7
 command-open-with-8 = Open with app 8
 command-open-with-9 = Open with app 9
+
+menu-thumbnails = Thumbnails
+menu-thumb-grid = Show as a grid
+menu-thumb-strip = Show along the bottom
+thumbs-small = Small
+thumbs-medium = Medium
+thumbs-large = Large

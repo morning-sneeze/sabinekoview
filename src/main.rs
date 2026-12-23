@@ -45,6 +45,7 @@ mod single_instance;
 mod slide;
 mod sound;
 mod source;
+mod thumbs;
 mod toolbar;
 mod touch;
 #[cfg(not(windows))]

@@ -35,7 +35,9 @@ use crate::raise;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
-use crate::settings::{self, Corner, EndAction, LanguageSetting, Saver, Settings, ZoomStepMode};
+use crate::settings::{
+    self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
+};
 use crate::settings_dialog::SettingsDialog;
 use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
@@ -47,6 +49,7 @@ use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
 mod files;
+mod thumbs;
 
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
@@ -395,6 +398,7 @@ pub struct SabiApp {
     /// 前・次のフォルダーなどを探している最中。
     folder_search: Option<folder_nav::Search>,
     files: files::Files,
+    thumbs: thumbs::ThumbView,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
     /// 最近開いたフォルダー（新しい順）。
@@ -544,6 +548,7 @@ impl SabiApp {
             jump_dialog: None,
             folder_search: None,
             files: files::Files::default(),
+            thumbs: thumbs::ThumbView::default(),
             owner: 0,
             history: Vec::new(),
             end_sound_at: f64::NEG_INFINITY,
@@ -747,6 +752,7 @@ impl SabiApp {
 
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         self.forget_explorer();
+        self.thumbs.close_grid();
         if source::is_clipboard(path) {
             self.list = FileList::single(path);
             self.request_current(ctx);
@@ -837,6 +843,7 @@ impl SabiApp {
         };
         for path in &scan.changed {
             self.pages.forget(path);
+            self.thumbs.forget(path);
         }
         // 中身が変わったファイルの先読みは、古いので捨てる。
         self.cache.retain(|p, _| !scan.changed.contains(p));
@@ -1138,6 +1145,7 @@ impl SabiApp {
             || self.is_typing()
             || self.folder_search.is_some()
             || self.files.is_picking()
+            || self.thumbs.is_grid_open()
             || egui::Popup::is_any_open(ctx);
         let Some(slide) = &mut self.slide else { return };
         if busy {
@@ -2213,6 +2221,7 @@ impl SabiApp {
             }
             Action::RefreshList => {
                 self.forget_renamed();
+                self.thumbs.clear();
                 if let Some(watch) = &self.folder_watch {
                     watch.rescan();
                 }
@@ -2352,6 +2361,16 @@ impl SabiApp {
                 // 回した画素を作り直す。
                 self.reload_current(ctx);
             }
+            Action::GoTo(i) => {
+                if self.list.index != Some(i) && self.list.go_to(i) {
+                    self.request_current(ctx);
+                }
+            }
+            Action::ToggleGrid => self.toggle_grid(),
+            Action::ToggleStrip => {
+                self.settings.thumbnails.strip = !self.settings.thumbnails.strip;
+            }
+            Action::SetThumbSize(size) => self.settings.thumbnails.size = size,
             Action::ToggleZoomLock => self.settings.zoom_lock = !self.settings.zoom_lock,
             Action::ToggleCenterImage => {
                 self.settings.center_image = !self.settings.center_image;
@@ -2526,6 +2545,20 @@ impl SabiApp {
                 OsInput::FrameNext if !typing => actions.push(Action::Next),
                 OsInput::FramePrev | OsInput::FrameNext => {}
             }
+        }
+        // サムネイルの一覧では、矢印などで選ぶ。
+        if self.thumbs.is_grid_open() && !typing && !menu_open {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => !self.grid_key(*key, &mut actions),
+                    _ => true,
+                });
+            });
         }
         let keymap = &self.keymap;
         ctx.input_mut(|i| {
@@ -2708,6 +2741,22 @@ impl SabiApp {
                     actions.push(Action::ShowApps);
                 }
             }
+            Menu::Thumbnails => {
+                let grid = Action::ToggleGrid;
+                if check(ui, self.thumbs.is_grid_open(), "menu-thumb-grid", grid).clicked() {
+                    actions.push(grid);
+                }
+                let strip = Action::ToggleStrip;
+                if check(ui, s.thumbnails.strip, "menu-thumb-strip", strip).clicked() {
+                    actions.push(strip);
+                }
+                ui.separator();
+                for (size, key) in ThumbSize::ALL {
+                    if ui.radio(s.thumbnails.size == size, t(key)).clicked() {
+                        actions.push(Action::SetThumbSize(size));
+                    }
+                }
+            }
             Menu::Edit => self.submenu(ui, Menu::CopyName, actions),
             Menu::CopyName => {
                 let has_target = self.target_file().is_some();
@@ -2746,6 +2795,7 @@ impl SabiApp {
                     actions.push(manga);
                 }
                 self.submenu(ui, Menu::Manga, actions);
+                self.submenu(ui, Menu::Thumbnails, actions);
                 let center = Action::ToggleCenterImage;
                 if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
                     actions.push(center);
@@ -4133,8 +4183,20 @@ impl eframe::App for SabiApp {
             let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
             self.settings.status_bar_height = bar.response.rect.height();
         }
+        if self.is_strip_shown() {
+            egui::Panel::bottom("thumbnails")
+                .resizable(false)
+                .frame(egui::Frame::NONE.fill(BACKGROUND))
+                .exact_size(self.settings.strip_height())
+                .show(ui, |ui| self.thumb_strip(ui, &mut actions));
+        }
         self.show_popup_menu(&ctx, &mut actions);
-        egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
+        let grid = self.thumbs.is_grid_open();
+        egui::CentralPanel::no_frame().show(ui, |ui| match grid {
+            true => self.thumb_grid(ui, &mut actions),
+            false => self.image_view(ui, &mut actions),
+        });
+        self.drop_unused_thumbs();
         if auto_bars {
             self.auto_bars(&ctx, &mut actions);
         } else {

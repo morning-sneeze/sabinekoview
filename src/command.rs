@@ -4,7 +4,7 @@ use crate::file_list::SortKey;
 use crate::folder_nav::FolderMove;
 use crate::input_dialog::InputTab;
 use crate::resample::Method;
-use crate::settings::{LanguageSetting, Settings};
+use crate::settings::{LanguageSetting, Settings, ThumbSize};
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
 /// メニューやキーから起こす操作。
@@ -41,6 +41,13 @@ pub enum Action {
     OneForward,
     SkipNext,
     SkipPrev,
+    /// 一覧の、この位置（0 から）のファイルへ。
+    GoTo(usize),
+    /// サムネイルの一覧を、画像の代わりに出す・閉じる。
+    ToggleGrid,
+    /// 画面の下に、サムネイルを並べて出す・隠す。
+    ToggleStrip,
+    SetThumbSize(ThumbSize),
     RandomFile,
     Folder(FolderMove),
     ShowJump,
@@ -246,6 +253,7 @@ pub enum Menu {
     FitOption,
     RotateOption,
     Manga,
+    Thumbnails,
     Method,
     Animation,
     ToolbarOption,
@@ -273,6 +281,7 @@ impl Menu {
             Menu::FitOption => "menu-view-fit-option",
             Menu::RotateOption => "menu-view-rotate-option",
             Menu::Manga => "menu-view-manga-options",
+            Menu::Thumbnails => "menu-thumbnails",
             Menu::Method => "menu-method",
             Menu::Animation => "menu-view-animation",
             Menu::ToolbarOption => "menu-view-toolbar-options",
@@ -913,6 +922,20 @@ pub static COMMANDS: &[Command] = {
             &["Ctrl+Shift+L"],
         ),
         c(
+            Group::View,
+            "thumb_grid",
+            "menu-thumb-grid",
+            A::ToggleGrid,
+            &["T"],
+        ),
+        c(
+            Group::View,
+            "thumb_strip",
+            "menu-thumb-strip",
+            A::ToggleStrip,
+            &["Shift+T"],
+        ),
+        c(
             Group::Manga,
             "manga",
             "menu-view-manga",
@@ -1338,6 +1361,13 @@ pub static COMMANDS: &[Command] = {
             "popup_manga",
             "menu-view-manga-options",
             A::Popup(Menu::Manga),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_thumbnails",
+            "menu-thumbnails",
+            A::Popup(Menu::Thumbnails),
             &[],
         ),
         c(

@@ -68,9 +68,10 @@ impl FitOption {
 }
 
 /// 回転オプション（シート No.92）：表示するときに画像を回す。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum RotateOption {
+    #[default]
     None,
     Left,
     Right,
