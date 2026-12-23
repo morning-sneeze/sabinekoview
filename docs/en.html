@@ -75,6 +75,11 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#resize">Resize</a></li>
 <li class="sub"><a href="#canvas">Canvas size</a></li>
 <li class="sub"><a href="#rotate">Rotate by angle</a></li>
+<li class="sub"><a href="#levels">Levels</a></li>
+<li class="sub"><a href="#brightness">Brightness</a></li>
+<li class="sub"><a href="#hue">Hue</a></li>
+<li class="sub"><a href="#sharpen">Unsharp mask</a></li>
+<li class="sub"><a href="#blur">Gaussian blur</a></li>
 <li class="sub"><a href="#save">Saving</a></li>
 <li><a href="#wallpaper">Setting the wallpaper</a></li>
 <li><a href="#print">Printing</a></li>
@@ -209,7 +214,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <ul>
 <li>The "Image" menu rotates the image left or right and flips it vertically or horizontally.</li>
 <li>"Edit &gt; Undo" goes back to the image before a change, and "Redo" does the change again. You can set the number of steps in the settings.</li>
-<li>While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.</li>
+<li>While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped (you can change this in the settings).</li>
 <li>An animation becomes a still image of the current frame when you change it.</li>
 </ul>
 <h3 id="select">Select an area</h3>
@@ -246,6 +251,38 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </tbody></table>
 <h3 id="rotate">Rotate by angle</h3>
 <p>"Image &gt; Rotate by angle" rotates the image by any angle. A positive angle is clockwise, a negative one counterclockwise. The image grows so that no corner is cut off, and the added area gets the background color.</p>
+<h3 id="levels">Levels</h3>
+<p>"Image &gt; Levels" changes the range of brightness in the image. The graph shows how many pixels have each value, from dark (left) to bright (right).</p>
+<p>You can watch the image while you make this and the following adjustments. If an area is selected, only that area changes, and the graph shows that area.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Input</td><td>Move the triangles below the graph or type the values. Everything darker than the left one becomes black, and everything brighter than the right one becomes white. Moving the middle one (gamma) to the left brightens the midtones.</td></tr>
+<tr><td>Output</td><td>The values the darkest and brightest parts get. Swapping them inverts light and dark.</td></tr>
+<tr><td>RGB separately</td><td>Sets red, green and blue separately, for example to remove a color cast.</td></tr>
+<tr><td>Auto</td><td>Stretches the used range to the full range. "Auto contrast" and "Auto levels" (red, green and blue separately) do this directly from the menu.</td></tr>
+<tr><td>Preview</td><td>When off, the original image is shown, so that you can compare.</td></tr>
+</tbody></table>
+<h3 id="brightness">Brightness</h3>
+<p>"Image &gt; Brightness" changes the brightness and the contrast. Gamma changes only the midtones and leaves black and white as they are.</p>
+<h3 id="hue">Hue</h3>
+<p>"Image &gt; Hue" changes the hue and the saturation.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Use a single hue</td><td>Gives the whole image the same hue, for example for a sepia photo.</td></tr>
+<tr><td>Gray from</td><td>How the brightness is calculated when the saturation is lowered or a single hue is used. "Luminance" is a good choice for most images.</td></tr>
+</tbody></table>
+<h3 id="sharpen">Unsharp mask</h3>
+<p>The "Image &gt; Sharpen / Blur" menu has sharpening and blurring with fixed strengths. "Unsharp mask" lets you set the details of the sharpening.</p>
+<p>It is best to check the effect with the image shown at 100%.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Radius</td><td>How wide the emphasized band around the edges is.</td></tr>
+<tr><td>Amount</td><td>The strength. If it is too large, edges get white or black borders.</td></tr>
+<tr><td>Threshold</td><td>With a larger value, only parts where the color changes strongly are sharpened. It keeps noise from standing out.</td></tr>
+</tbody></table>
+<h3 id="blur">Gaussian blur</h3>
+<p>"Image &gt; Sharpen / Blur &gt; Gaussian blur" blurs the image.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Radius</td><td>A larger value makes the blur stronger.</td></tr>
+<tr><td>Transparency</td><td>How much of the original image remains. A larger value makes the blur fainter.</td></tr>
+</tbody></table>
 <h3 id="save">Saving</h3>
 <p>"File &gt; Save" replaces the original file with the current image. "File &gt; Save as" lets you choose the format and quality and saves another file.</p>
 <p>Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.</p>
@@ -431,6 +468,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Flip vertically</td><td>V</td></tr>
 <tr><td>Flip horizontally</td><td>H</td></tr>
 <tr><td>Resize...</td><td>Ctrl+R</td></tr>
+<tr><td>Levels</td><td>Ctrl+L</td></tr>
+<tr><td>Brightness</td><td>Ctrl+B</td></tr>
 </tbody></table>
 </div>
 <h3>List</h3>

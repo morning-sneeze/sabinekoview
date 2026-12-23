@@ -1,8 +1,8 @@
 //! 表示中の画像の編集と保存（シート No.41・No.51・No.62）。加工と保存は、別のスレッドで行う。
 
 use super::*;
-use crate::edit::{self, Document, Edit, Op, State};
-use crate::pick::Purpose;
+use crate::edit::{self, Document, Edit, EditSettings, Op, State};
+use crate::pick::{self, Purpose};
 use crate::save::{self, Content, Failure, Format, SaveSettings};
 use crate::save_dialog::{ConfirmSave, Outcome, SaveDialog, Unsaved, UnsavedOutcome, failure_text};
 use std::collections::VecDeque;
@@ -77,7 +77,7 @@ struct Saving {
 }
 
 /// 編集を始める前の画像を、別のスレッドで読むためのもの。
-struct Opener {
+pub(super) struct Opener {
     path: PathBuf,
     plain: bool,
     turns: u8,
@@ -86,7 +86,7 @@ struct Opener {
 }
 
 impl Opener {
-    fn open(self) -> Result<(Document, State), String> {
+    pub(super) fn open(self) -> Result<(Document, State), String> {
         let shown = self.shown;
         let read = || shown.read().and_then(output::pixels);
         edit::open(&self.path, self.plain, self.turns, self.animated, read)
@@ -117,7 +117,7 @@ impl Editing {
         self.choosing.is_none() && self.saving.is_none()
     }
 
-    fn is_working(&self) -> bool {
+    pub(super) fn is_working(&self) -> bool {
         self.working.is_some() || !self.queue.is_empty()
     }
 
@@ -127,8 +127,39 @@ impl Editing {
     }
 
     /// 保存しないで離れると、失って困る変更があるか。
-    pub fn needs_saving(&self) -> bool {
-        self.edit.as_ref().is_some_and(|e| e.needs_saving())
+    pub fn needs_saving(&self, settings: &SaveSettings) -> bool {
+        let edit = self.edit.as_ref();
+        edit.is_some_and(|e| e.needs_saving(settings.ignore_turns))
+    }
+
+    /// 保存するかを尋ねていて、離れるのを待っている。
+    pub fn is_asking(&self) -> bool {
+        self.unsaved.is_some()
+    }
+
+    /// 尋ねているか、加工や保存が終わるのを待っていて、まだ離れていない。
+    pub fn is_leaving(&self) -> bool {
+        self.is_asking() || self.after_work.is_some() || self.after_save.is_some()
+    }
+
+    /// 編集している画像と、その今の段階。編集していなければ None。
+    pub(super) fn current(&self) -> Option<(Arc<Document>, State)> {
+        let edit = self.edit.as_ref()?;
+        Some((edit.doc.clone(), edit.state().clone()))
+    }
+
+    /// 画面に出してある `state` を、`base` の次の段階にする。
+    pub(super) fn adopt(
+        &mut self,
+        base: (Arc<Document>, State),
+        state: State,
+        limits: &EditSettings,
+    ) {
+        let edit = self
+            .edit
+            .get_or_insert_with(|| Box::new(Edit::new(base.0, base.1)));
+        let old = edit.push(state, limits);
+        std::thread::spawn(move || drop(old));
     }
 
     pub fn can_undo(&self) -> bool {
@@ -189,6 +220,7 @@ impl SabiApp {
             && self.pending_path.is_none()
             && self.opening.is_none()
             && !self.thumbs.is_grid_open()
+            && !self.adjusting.is_open()
     }
 
     pub(super) fn apply_edit_action(&mut self, ctx: &egui::Context, action: Action) {
@@ -213,7 +245,7 @@ impl SabiApp {
     }
 
     /// 今の画像を、別のスレッドで読む用意。
-    fn opener(&self, ctx: &egui::Context) -> Option<Opener> {
+    pub(super) fn opener(&self, ctx: &egui::Context) -> Option<Opener> {
         let img = self.image.as_ref()?;
         let still = img.stream.is_none();
         Some(Opener {
@@ -304,7 +336,7 @@ impl SabiApp {
     }
 
     /// 今の倍率と位置のまま描き直すときの、画面用の拡大縮小の条件。
-    fn prescale_same(&self, ctx: &egui::Context) -> PrescaleFn {
+    pub(super) fn prescale_same(&self, ctx: &egui::Context) -> PrescaleFn {
         let rules = self.scale_rules(ctx);
         let (area, fit, view) = (self.image_area, self.fit(), self.view);
         Arc::new(move |width, height| {
@@ -325,6 +357,7 @@ impl SabiApp {
         self.follow_clip(ctx);
         if !self.editing.is_working()
             && !self.selecting.is_changing()
+            && !self.adjusting.is_committing()
             && self.editing.saving.is_none()
             && self.editing.choosing.is_none()
             && let Some(pending) = self.editing.after_work.take()
@@ -396,7 +429,7 @@ impl SabiApp {
 
     /// 画像から離れてよければ false。離れる前に尋ねるときや、加工の途中なら、`pending` を覚えて true。
     pub(super) fn guard(&mut self, ctx: &egui::Context, pending: Pending) -> bool {
-        let changing = self.selecting.is_changing();
+        let changing = self.selecting.is_changing() || self.adjusting.is_committing();
         let editing = &mut self.editing;
         if changing
             || editing.is_working()
@@ -412,9 +445,9 @@ impl SabiApp {
                 return true;
             }
             self.close_edit_dialog();
-            self.adjusting.close();
+            self.close_adjusting();
         }
-        if !self.editing.needs_saving() || !self.settings.save.confirm_unsaved {
+        if !self.settings.save.confirm_unsaved || !self.editing.needs_saving(&self.settings.save) {
             return false;
         }
         let dialog = Unsaved {
@@ -444,7 +477,14 @@ impl SabiApp {
     fn resume(&mut self, ctx: &egui::Context, pending: Pending) {
         match pending {
             Pending::Action(action) => self.apply(ctx, action),
-            Pending::Open(path) => self.open_path(ctx, &path),
+            Pending::Open(path) => {
+                // エクスプローラーから開いたものなら、並び順を読むのは、開いたあと。
+                let from = self.from_explorer.take().filter(|f| f.0 == path);
+                self.open_path(ctx, &path);
+                if !self.editing.is_leaving() {
+                    self.from_explorer = from;
+                }
+            }
             Pending::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -525,20 +565,20 @@ impl SabiApp {
             settings: self.settings.save.clone(),
         };
         if self.settings.save.confirm_overwrite {
-            self.ask_overwrite(job, true);
+            self.ask_overwrite(job, false);
         } else {
             self.start_save(ctx, job);
         }
     }
 
-    fn ask_overwrite(&mut self, job: SaveJob, can_skip: bool) {
+    fn ask_overwrite(&mut self, job: SaveJob, picked: bool) {
         let mut notes = self.save_notes();
         let modified = source::metadata(&job.path).ok().and_then(|m| m.modified);
         if !job.format.has_alpha() && self.image.as_ref().is_some_and(|img| img.has_alpha) {
             notes.push("save-note-alpha");
         }
         let known = self.editing.edit.as_ref().and_then(|e| e.doc.modified);
-        if can_skip && known.is_some() && modified != known {
+        if !picked && known.is_some() && modified != known {
             notes.push("save-note-changed");
         }
         let confirm = ConfirmSave {
@@ -546,7 +586,7 @@ impl SabiApp {
             path: job.path.clone(),
             notes,
             dont_ask: false,
-            can_skip,
+            picked,
         };
         self.editing.confirm = Some((confirm, job));
     }
@@ -593,6 +633,33 @@ impl SabiApp {
         }
     }
 
+    /// 上書きしないことにしたので、同じフォルダーと名前から、保存する場所を選び直す。
+    fn choose_again(&mut self, job: SaveJob) {
+        let name = job.path.file_name().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
+        let dir = job.path.parent().map(Path::to_path_buf);
+        let format = job.format;
+        if self.files.pick(Purpose::Save { name, format }, dir) {
+            self.editing.choosing = Some((format, job.settings));
+        } else {
+            self.editing.after_save = None;
+        }
+    }
+
+    /// 場所を選んだあとの上書きの確認を出していれば、閉じて選び直す。
+    pub(super) fn decline_overwrite(&mut self) -> bool {
+        match self.editing.confirm.take() {
+            Some((confirm, job)) if confirm.picked => {
+                self.choose_again(job);
+                true
+            }
+            other => {
+                self.editing.confirm = other;
+                false
+            }
+        }
+    }
+
     /// 保存する場所が決まった（やめたときは None）。
     pub(super) fn place_chosen(&mut self, ctx: &egui::Context, picked: Option<PathBuf>) {
         let Some((format, mut settings)) = self.editing.choosing.take() else {
@@ -616,9 +683,10 @@ impl SabiApp {
             format,
             settings,
         };
-        // 選んだ名前のファイルの上書きは、OS の画面が確かめている。
-        if job.path != chosen && job.path.exists() {
-            self.ask_overwrite(job, false);
+        // OS の画面が確かめていなければ、ここで確かめる。あるかどうか分からないときも、確かめる。
+        let asked = pick::OS_CONFIRMS_OVERWRITE && job.path == chosen;
+        if !asked && !matches!(job.path.try_exists(), Ok(false)) {
+            self.ask_overwrite(job, true);
         } else {
             self.start_save(ctx, job);
         }
@@ -769,6 +837,7 @@ impl SabiApp {
         if let Some((mut confirm, job)) = self.editing.confirm.take() {
             match confirm.show(ctx, &self.i18n) {
                 Outcome::Open => self.editing.confirm = Some((confirm, job)),
+                Outcome::Close if confirm.picked => self.choose_again(job),
                 Outcome::Close => self.editing.after_save = None,
                 Outcome::Go => {
                     self.settings.save.confirm_overwrite &= !confirm.dont_ask;

@@ -192,8 +192,8 @@ pub struct ConfirmSave {
     pub detail: String,
     pub notes: Vec<&'static str>,
     pub dont_ask: bool,
-    /// 「次からは確かめない」を出す（「上書き保存」のとき）。
-    pub can_skip: bool,
+    /// 保存する場所を選ぶ画面で、このファイルを選んだ（「上書き保存」なら false）。
+    pub picked: bool,
 }
 
 impl ConfirmSave {
@@ -204,28 +204,40 @@ impl ConfirmSave {
         let open = dialog::show(ctx, i18n, t("save-confirm-title"), None, |ui| {
             ui.set_max_width(WIDTH);
             let name = name_of(&self.path);
-            ui.label(i18n.tr_args("save-confirm-text", &[("name", &name)]));
+            let text = match self.picked {
+                true => "save-confirm-picked",
+                false => "save-confirm-text",
+            };
+            ui.label(i18n.tr_args(text, &[("name", &name)]));
             ui.weak(&self.detail);
             for note in &self.notes {
                 ui.colored_label(WARN_COLOR, t(note));
             }
-            if self.can_skip {
+            if !self.picked {
                 ui.add_space(SPACING / 2.0);
                 let check = ui.checkbox(&mut self.dont_ask, t("confirm-dont-ask"));
                 enter_checks = check.has_focus();
             }
             ui.add_space(SPACING);
             ui.horizontal(|ui| {
-                if button(ui, &t("save-overwrite"), "Enter") {
+                // 選ぶ画面で押した Enter で、続けて上書きしてしまわないようにする。
+                let (go, no, no_key) = match self.picked {
+                    true => ("", "save-choose-again", "Enter / Esc"),
+                    false => ("Enter", "button-cancel", "Esc"),
+                };
+                if button(ui, &t("save-overwrite"), go) {
                     outcome = Outcome::Go;
                 }
-                if button(ui, &t("button-cancel"), "Esc") {
+                if button(ui, &t(no), no_key) {
                     outcome = Outcome::Close;
                 }
             });
         });
         if outcome == Outcome::Open && !enter_checks && take_enter(ctx) {
-            outcome = Outcome::Go;
+            outcome = match self.picked {
+                true => Outcome::Close,
+                false => Outcome::Go,
+            };
         }
         if open { outcome } else { Outcome::Close }
     }

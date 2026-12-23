@@ -172,6 +172,8 @@ struct Drag {
     area: Option<Area>,
     /// 動かし始めた。
     moved: bool,
+    /// 動かさずに離しても、選択をやめない。
+    keep: bool,
 }
 
 /// 選択モードの状態。
@@ -245,12 +247,14 @@ impl Selection {
     }
 
     /// ボタンを押した。`rect` は、大きさ `size` の画像を出している所。
-    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32)) {
+    /// `keep` なら、動かさずに離しても、今の範囲を残す（メニューを閉じるために押したとき）。
+    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32), keep: bool) {
         self.drag = Some(Drag {
             grip: self.grip_at(at, rect, size),
             from: to_image(at, rect, size),
             area: self.area,
             moved: false,
+            keep,
         });
     }
 
@@ -320,6 +324,7 @@ impl Selection {
     pub fn release(&mut self) {
         if let Some(drag) = self.drag.take()
             && !drag.moved
+            && !drag.keep
             && drag.grip == Grip::New
         {
             self.area = None;
@@ -345,53 +350,70 @@ pub fn auto_scroll(at: Pos2, area: Rect) -> Vec2 {
     -over * 12.0
 }
 
-/// 範囲を囲む点線を描く。
+/// 範囲を囲む破線の太さと、白と黒それぞれの長さ（論理ピクセル）。画像の倍率では変わらない。
+const FRAME_WIDTH: f32 = 2.0;
+const FRAME_DASH: f32 = 6.0;
+
+/// 範囲を囲む、白と黒の破線を描く。範囲の中の画素を隠さないよう、線は外側に置く。
+/// 線の内側のふちが、範囲の端になる。
 pub fn draw(painter: &egui::Painter, area: Rect) {
     let ppp = painter.ctx().pixels_per_point();
-    let snap = |v: f32| ((v * ppp).round() + 0.5) / ppp;
-    let r = Rect::from_min_max(
-        pos2(snap(area.min.x) - 1.0 / ppp, snap(area.min.y) - 1.0 / ppp),
-        pos2(snap(area.max.x), snap(area.max.y)),
-    );
-    // 見えない所まで点線を作らないよう、表示領域に近い所だけにする。
-    let near = painter.clip_rect().expand(16.0);
-    if !near.intersects(r) {
-        return;
-    }
-    let width = 1.0 / ppp;
-    let lines = [
-        [r.left_top(), r.right_top()],
-        [r.left_bottom(), r.right_bottom()],
-        [r.left_top(), r.left_bottom()],
-        [r.right_top(), r.right_bottom()],
-    ];
-    for [from, to] in lines {
-        let horizontal = from.y == to.y;
-        let visible = if horizontal {
-            near.y_range().contains(from.y)
-        } else {
-            near.x_range().contains(from.x)
+    let mut mesh = egui::Mesh::default();
+    for (rect, white) in frame(area, painter.clip_rect(), ppp) {
+        let color = match white {
+            true => egui::Color32::WHITE,
+            false => egui::Color32::BLACK,
         };
-        if !visible {
-            continue;
+        // ふちをぼかさないよう、画面の画素にそろえた四角をそのまま塗る。
+        mesh.add_colored_rect(rect, color);
+    }
+    painter.add(mesh);
+}
+
+/// 破線の1つずつの四角と、それが白いかどうか。見える所だけを作る。
+fn frame(area: Rect, clip: Rect, ppp: f32) -> Vec<(Rect, bool)> {
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let width = (FRAME_WIDTH * ppp).round().max(1.0) / ppp;
+    let dash = (FRAME_DASH * ppp).round().max(1.0) / ppp;
+    let (left, right) = (snap(area.min.x), snap(area.max.x));
+    let (top, bottom) = (snap(area.min.y), snap(area.max.y));
+    // 範囲が表示領域の端まであって、外側に線を置く所がなければ、その分だけ内側に置く。
+    let before = |edge: f32, min: f32| match edge >= min - 0.5 / ppp {
+        true => (edge - width).max(snap(min)),
+        false => edge - width,
+    };
+    let after = |edge: f32, max: f32| match edge <= max + 0.5 / ppp {
+        true => edge.min(snap(max) - width),
+        false => edge,
+    };
+    let (x0, x1) = (before(left, clip.min.x), after(right, clip.max.x));
+    let (y0, y1) = (before(top, clip.min.y), after(bottom, clip.max.y));
+
+    let mut out = Vec::new();
+    // 点の始まりは範囲の角にそろえたまま、見える所だけを作る。
+    let mut line = |start: f32, end: f32, min: f32, max: f32, rect: &dyn Fn(f32, f32) -> Rect| {
+        let mut i = ((min - start) / dash).floor().max(0.0);
+        while start + i * dash < end.min(max) {
+            let from = start + i * dash;
+            let piece = rect(from, (from + dash).min(end));
+            if piece.intersects(clip) {
+                out.push((piece, i % 2.0 == 1.0));
+            }
+            i += 1.0;
         }
-        // 点線の始まりは範囲の角にそろえたまま、見える所まで飛ばす。
-        let skip = |from: f32, min: f32| ((min - from).max(0.0) / 8.0).floor() * 8.0;
-        let (from, to) = if horizontal {
-            (
-                pos2(from.x + skip(from.x, near.min.x), from.y),
-                pos2(to.x.min(near.max.x), to.y),
-            )
-        } else {
-            (
-                pos2(from.x, from.y + skip(from.y, near.min.y)),
-                pos2(to.x, to.y.min(near.max.y)),
-            )
-        };
-        painter.line_segment([from, to], (width, egui::Color32::WHITE));
-        let dashes = egui::Shape::dashed_line(&[from, to], (width, egui::Color32::BLACK), 4.0, 4.0);
-        painter.extend(dashes);
+    };
+    let (outer_right, outer_bottom) = (x1 + width, y1 + width);
+    for y in [y0, y1] {
+        line(x0, outer_right, clip.min.x, clip.max.x, &|a, b| {
+            Rect::from_min_max(pos2(a, y), pos2(b, y + width))
+        });
     }
+    for x in [x0, x1] {
+        line(y0, outer_bottom, clip.min.y, clip.max.y, &|a, b| {
+            Rect::from_min_max(pos2(x, a), pos2(x + width, b))
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -414,7 +436,7 @@ mod tests {
             unit,
             ..Default::default()
         };
-        s.press(from, rect(), SIZE);
+        s.press(from, rect(), SIZE, false);
         s.moved(to, rect(), SIZE, 3.0, &settings);
         s.release();
         s.area().map(|a| [a.x, a.y, a.width, a.height])
@@ -486,5 +508,52 @@ mod tests {
         assert_eq!(area.on_screen(rect(), SIZE), rect());
         assert_eq!(pixel_at(at(99.9, 0.1), rect(), SIZE), Some((99, 0)));
         assert_eq!(pixel_at(at(100.1, 0.1), rect(), SIZE), None);
+    }
+
+    #[test]
+    fn frame_stays_outside_the_area() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
+        let area = Rect::from_min_max(pos2(100.0, 120.0), pos2(300.0, 220.0));
+        for ppp in [1.0, 1.25, 1.5, 2.0] {
+            let pieces = frame(area, clip, ppp);
+            let half = 0.5 / ppp;
+            // 範囲の中（端から画面の半画素より内側）には、線がかからない。
+            assert!(
+                pieces
+                    .iter()
+                    .all(|(r, _)| !r.intersects(area.shrink(half + 0.01)))
+            );
+            // 白と黒が、だいたい同じ数だけある。
+            let white = pieces.iter().filter(|(_, white)| *white).count();
+            assert!(white.abs_diff(pieces.len() - white) <= 4);
+        }
+    }
+
+    #[test]
+    fn frame_is_visible_at_the_edges_and_small_when_huge() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
+        // 表示領域いっぱいの範囲でも、4辺とも見える所にある。
+        let pieces = frame(clip, clip, 1.5);
+        assert!(
+            pieces
+                .iter()
+                .all(|(r, _)| clip.expand(0.01).contains_rect(*r))
+        );
+        // とても大きく拡大しても、見える所の分しか作らない。
+        let huge = Rect::from_min_max(pos2(-1.0e6, 10.0), pos2(1.0e6, 1.0e6));
+        assert!(frame(huge, clip, 1.5).len() < 200);
+    }
+
+    #[test]
+    fn closing_a_menu_keeps_the_area() {
+        let mut s = Selection::default();
+        drag(&mut s, Unit::Free, at(10.5, 10.5), at(20.5, 20.5));
+        // メニューを閉じるために外を押しただけなら、範囲は残る。
+        s.press(at(80.0, 50.0), rect(), SIZE, true);
+        s.release();
+        assert!(s.area().is_some());
+        s.press(at(80.0, 50.0), rect(), SIZE, false);
+        s.release();
+        assert!(s.area().is_none());
     }
 }

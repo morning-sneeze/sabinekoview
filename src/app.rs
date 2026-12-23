@@ -11,6 +11,7 @@ use egui::{
     ViewportCommand, pos2, vec2,
 };
 
+use crate::adjust::Preset;
 use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
@@ -61,7 +62,7 @@ use crate::view_order::ViewOrder;
 
 mod adjust;
 mod edit;
-mod files;
+pub mod files;
 mod info;
 mod output;
 mod select;
@@ -473,6 +474,9 @@ pub struct SabiApp {
     input_dialog: Option<InputDialog>,
     /// 右クリックなどで出しているメニューと、その位置。
     popup_menu: Option<(Menu, egui::Pos2)>,
+    /// この回の描画を始めたときに、メニューが開いていたか。メニューを描くと、同じ回のうちに
+    /// 閉じることがあるので、先に見ておく。
+    menu_was_open: bool,
     /// ドラッグでズームしている間、高画質の縮小を作らない。
     fast_zoom: bool,
     /// ウィンドウが手前に来た時刻（秒）。
@@ -586,6 +590,8 @@ impl SabiApp {
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
         ctx.set_theme(egui::ThemePreference::Dark);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        #[cfg(windows)]
+        crate::dark_menu::allow();
 
         let (defs, report) = startup
             .fonts
@@ -655,6 +661,7 @@ impl SabiApp {
             mouse_map,
             input_dialog: None,
             popup_menu: None,
+            menu_was_open: false,
             fast_zoom: false,
             focused_at: f64::NEG_INFINITY,
             inbox: origin.inbox,
@@ -838,6 +845,10 @@ impl SabiApp {
                 self.open_path(ctx, &path);
                 self.from_explorer = Some((path, h.foreground));
             }
+            // 保存するかを尋ねるときは、手前に出さない設定でも、気付けるように出す。
+            if self.editing.is_asking() && !self.settings.activate_on_handover {
+                raise::to_front(ctx, frame);
+            }
             if h.slide {
                 self.stop_slide(ctx);
                 self.slide_on_open = true;
@@ -859,7 +870,7 @@ impl SabiApp {
             }
         }
         // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから始める。
-        if self.is_waiting() || self.list.current().is_none() {
+        if self.is_waiting() || self.editing.is_leaving() || self.list.current().is_none() {
             return;
         }
         let Some((path, foreground)) = self.from_explorer.take() else {
@@ -1485,7 +1496,7 @@ impl SabiApp {
     fn advance_slide(&mut self, ctx: &egui::Context) {
         let busy = self.is_waiting()
             || self.is_typing()
-            || self.editing.needs_saving()
+            || self.editing.needs_saving(&self.settings.save)
             || self.editing.busy_key().is_some()
             || self.folder_search.is_some()
             || self.files.is_picking()
@@ -1795,6 +1806,7 @@ impl SabiApp {
 
     /// 読み込み条件が変わったとき：先読みを捨てて、表示中のファイルを読み直す。
     fn reload_current(&mut self, ctx: &egui::Context) {
+        self.close_adjusting();
         self.remember_animation();
         self.cache.clear();
         if self.editing.is_on() && self.pending_path.is_none() {
@@ -1846,6 +1858,7 @@ impl SabiApp {
     }
 
     fn show_image(&mut self, ctx: &egui::Context, mut img: LoadedImage) {
+        self.adjusting.forget();
         let prescaled = img.prescaled.take();
         let before = self.image.as_ref();
         let before = before.map(|i| (i.path.clone(), (i.width, i.height)));
@@ -1922,6 +1935,21 @@ impl SabiApp {
         }
         self.want_window_fit = true;
         self.prefetch_neighbors(ctx);
+    }
+
+    /// 同じ大きさの、同じ画像を加工したものと、入れ替える。倍率、位置、選択範囲はそのまま。
+    fn swap_shown(&mut self, mut img: LoadedImage) -> Option<LoadedImage> {
+        let prescaled = img.prescaled.take();
+        let mut old = self.image.replace(img);
+        if let Some(old) = &mut old {
+            old.prescaled = self.scaled.take();
+        }
+        self.scaled = prescaled;
+        self.scale_requested = None;
+        // 読み直している元の画素が届いて、加工したものと入れ替わらないようにする。
+        self.source_requested = None;
+        self.loader.cancel_source();
+        old
     }
 
     /// 前後のファイルを先読みする。動いている向きの側を先に読む。
@@ -2565,8 +2593,16 @@ impl SabiApp {
             Action::Edit(_) | Action::Undo | Action::Redo | Action::Save | Action::SaveAs => {
                 self.apply_edit_action(ctx, action);
             }
-            Action::ShowResize | Action::ShowCanvas | Action::ShowRotate => {
-                self.apply_adjust_action(action);
+            Action::Adjust(_)
+            | Action::ShowResize
+            | Action::ShowCanvas
+            | Action::ShowRotate
+            | Action::ShowLevels
+            | Action::ShowBrightness
+            | Action::ShowHue
+            | Action::ShowSharpen
+            | Action::ShowBlur => {
+                self.apply_adjust_action(ctx, action);
             }
             Action::ToggleSelect
             | Action::ShowSelect
@@ -2847,7 +2883,8 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.adjusting.close()
+                if self.close_adjusting()
+                    || self.decline_overwrite()
                     || self.selecting.close_dialog()
                     || self.close_edit_dialog()
                     || self.close_file_dialog()
@@ -3184,6 +3221,11 @@ impl SabiApp {
         let button = |key: &str, action: Action| {
             egui::Button::new(t(key)).shortcut_text(self.keymap.label(action).to_owned())
         };
+        let item = |ui: &mut egui::Ui, actions: &mut Vec<Action>, key: &str, action, usable| {
+            if ui.add_enabled(usable, button(key, action)).clicked() {
+                actions.push(action);
+            }
+        };
         // オン・オフの項目。
         let check = |ui: &mut egui::Ui, on: bool, key: &str, action: Action| {
             let text = self.with_key(t(key), action);
@@ -3332,11 +3374,6 @@ impl SabiApp {
                     }
                 });
                 let area = self.selected().is_some() && self.can_edit();
-                let item = |ui: &mut egui::Ui, actions: &mut Vec<Action>, key, action, usable| {
-                    if ui.add_enabled(usable, button(key, action)).clicked() {
-                        actions.push(action);
-                    }
-                };
                 let dialog = Action::ShowSelect;
                 item(ui, actions, "menu-edit-select-dialog", dialog, usable);
                 self.submenu(ui, Menu::SelectUnit, actions);
@@ -3388,10 +3425,22 @@ impl SabiApp {
                         actions.push(action);
                     }
                 }
+                let preset = |p: Preset| (p.label(), Action::Adjust(p), false);
                 for (key, action, separated) in [
                     ("menu-image-rotate", Action::ShowRotate, false),
                     ("menu-image-resize", Action::ShowResize, true),
                     ("menu-image-canvas", Action::ShowCanvas, false),
+                    (
+                        Preset::AutoContrast.label(),
+                        Action::Adjust(Preset::AutoContrast),
+                        true,
+                    ),
+                    preset(Preset::AutoLevels),
+                    ("menu-image-levels", Action::ShowLevels, false),
+                    ("menu-image-brightness", Action::ShowBrightness, false),
+                    ("menu-image-hue", Action::ShowHue, false),
+                    preset(Preset::Invert),
+                    preset(Preset::Gray),
                 ] {
                     if separated {
                         ui.separator();
@@ -3402,6 +3451,31 @@ impl SabiApp {
                     {
                         actions.push(action);
                     }
+                }
+                ui.separator();
+                ui.add_enabled_ui(self.can_edit(), |ui| {
+                    self.submenu(ui, Menu::Sharpness, actions);
+                });
+            }
+            Menu::Sharpness => {
+                for (key, action) in [
+                    Preset::SharpenWeak,
+                    Preset::SharpenStrong,
+                    Preset::SharpenEdges,
+                ]
+                .map(|p| (p.label(), Action::Adjust(p)))
+                .into_iter()
+                .chain([("menu-image-sharpen", Action::ShowSharpen)])
+                {
+                    item(ui, actions, key, action, self.can_edit());
+                }
+                ui.separator();
+                for (key, action) in [Preset::BlurWeak, Preset::BlurStrong, Preset::BlurSoft]
+                    .map(|p| (p.label(), Action::Adjust(p)))
+                    .into_iter()
+                    .chain([("menu-image-blur", Action::ShowBlur)])
+                {
+                    item(ui, actions, key, action, self.can_edit());
                 }
             }
             Menu::CopyName => {
@@ -4075,7 +4149,9 @@ impl SabiApp {
                 ui.separator();
                 ui.label(self.i18n.tr("loading"));
             }
-            if let Some(key) = self.editing.busy_key() {
+            let committing = self.adjusting.is_committing();
+            let busy = committing.then_some("status-editing");
+            if let Some(key) = self.editing.busy_key().or(busy) {
                 ui.separator();
                 ui.label(self.i18n.tr(key));
             }
@@ -4100,7 +4176,7 @@ impl SabiApp {
         let area = self.image_area;
         let ctx = ui.ctx();
         let on_image = response.hovered() || response.is_pointer_button_down_on();
-        let menu_open = egui::Popup::is_any_open(ctx);
+        let menu_open = self.menu_was_open;
         let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
         let mut outputs = Vec::new();
         let mut hovered = Vec2::ZERO;
@@ -4143,11 +4219,15 @@ impl SabiApp {
                     }
                     let activating = self.settings.input.ignore_activating_click
                         && now - self.focused_at < ACTIVATING_CLICK_SECONDS;
-                    // メニューの外を押したときは、メニューを閉じるだけにする。
+                    // メニューの外を押したら、すぐにメニューを閉じる（egui は、離すまで閉じず、
+                    // ドラッグでは閉じない）。そのままドラッグできるが、クリックの機能は行わない。
                     let closing = menu_open && button != Secondary;
+                    if menu_open {
+                        egui::Popup::close_all(ctx);
+                    }
                     if self.selecting.selection.on && button == Primary {
-                        if !activating && !closing {
-                            self.select_press(ctx, pos);
+                        if !activating {
+                            self.select_press(ctx, pos, closing);
                         }
                         continue;
                     }
@@ -4948,6 +5028,8 @@ impl eframe::App for SabiApp {
             }
             self.track_window(&ctx);
         }
+
+        self.menu_was_open = egui::Popup::is_any_open(&ctx);
 
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
         let (moves, mut actions): (Vec<_>, Vec<_>) =

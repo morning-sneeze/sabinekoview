@@ -158,6 +158,8 @@ pub struct SaveSettings {
     pub overwrite_dialog: bool,
     /// 変更を保存しないで離れる前に確かめる。
     pub confirm_unsaved: bool,
+    /// 90° の回転と反転だけなら、確かめない。
+    pub ignore_turns: bool,
     /// 「名前を付けて保存」で、前に選んだフォルダーから始める。
     pub keep_folder: bool,
     pub folder: Option<PathBuf>,
@@ -182,6 +184,7 @@ impl Default for SaveSettings {
             confirm_overwrite: true,
             overwrite_dialog: false,
             confirm_unsaved: true,
+            ignore_turns: true,
             keep_folder: false,
             folder: None,
         }
