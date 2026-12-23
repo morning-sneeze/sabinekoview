@@ -8,7 +8,7 @@ You can open images in any of these ways.
 
 - Drop an image file, a folder or an archive on the window.
 - Choose one with "File > Open".
-- Register the app with "Other > File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.
+- Check the formats in "Other > File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.
 - Choose "File > Paste image from clipboard" to show a copied image in a new window.
 
 After that, the → and ← keys or the wheel move through the images in the same folder. When the contents of the folder change, the list follows by itself.
@@ -71,7 +71,17 @@ The "File" menu can rename, move, copy and delete the current file.
 
 "Other > Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.
 
-The wallpaper image is kept in the same folder as the settings file. "Delete the wallpaper file" removes it, but if that file is in use, your wallpaper may disappear.
+The wallpaper image is kept in the same folder as the settings file. "Remove the wallpaper set here" removes the wallpaper, leaves only the background color, and deletes this image. If the current wallpaper is another image, it stays as it is and only the leftover image is deleted. On Linux, some desktops do not let the app remove the wallpaper. In that case, change it in the desktop settings.
+
+## Printing
+
+"File > Print" prints the current image, with a preview. One image is printed on each sheet.
+
+- For the **image size**, you can fill the area inside the margins, follow the DPI of the image, or set the size yourself. An image without a DPI value is treated as 72.
+- For the **position**, drag the image in the preview.
+- Anything outside the margins is not printed.
+- On Windows, "Choose printer and paper" changes the printer, the paper and the orientation. These go back to the original ones when you close the app.
+- On Linux, choose the paper and orientation and press "Next". A window for the printer and copies opens. If that window is not available, the page is opened as a PDF.
 
 ## Default keys
 
@@ -107,7 +117,7 @@ With `/user=name`, the settings and bookmarks are saved in `user/name/` in the f
 
 The settings are saved in `{id}.toml` in the folder of the program, and the bookmarks in `{id}-bookmarks.toml`. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.
 
-The one exception is the file association, which is registered with the OS. After moving the program, register it again with "Other > File associations". Before you stop using the app, press "Unregister" there.
+The one exception is the file association, which is registered with the OS. After moving the program, open "Other > File associations" and press "Switch to this one". Before you stop using the app, press "Clear all" there for both images and archives.
 
 ## If something goes wrong
 

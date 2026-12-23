@@ -1471,6 +1471,7 @@ Apache License
 
 ## Apache License 2.0
 
+- ryu 1.0.23 (https://github.com/dtolnay/ryu)
 - spirv 0.4.0+sdk-1.4.341.0 (https://github.com/gfx-rs/rspirv)
 
 ~~~text
@@ -5748,6 +5749,7 @@ SOFTWARE.
 - color 0.3.3 (https://github.com/linebender/color)
 - half 2.7.1 (https://github.com/VoidStarKat/half-rs)
 - linebender_resource_handle 0.1.1 (https://github.com/linebender/raw_resource_handle)
+- pdf-writer 0.16.0 (https://github.com/typst/pdf-writer)
 
 ~~~text
 MIT License
@@ -5872,6 +5874,7 @@ DEALINGS IN THE SOFTWARE.
 - displaydoc 0.2.7 (https://github.com/yaahc/displaydoc)
 - endi 1.1.1 (https://github.com/zeenix/endi)
 - fastrand 2.5.0 (https://github.com/smol-rs/fastrand)
+- itoa 1.0.19 (https://github.com/dtolnay/itoa)
 - jxl-bitstream 1.1.0 (https://github.com/tirr-c/jxl-oxide.git)
 - jxl-coding 1.0.1 (https://github.com/tirr-c/jxl-oxide.git)
 - jxl-color 0.11.0 (https://github.com/tirr-c/jxl-oxide.git)

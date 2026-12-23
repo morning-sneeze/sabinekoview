@@ -6,7 +6,7 @@
 //!
 //! Linux：使う人のフォルダーに .desktop ファイルを置く（assoc/linux.rs）。既定のアプリにもできる。
 //!
-//! どちらも、登録には実行ファイルの場所が入るので、移したら登録し直す。
+//! どちらも、登録には実行ファイルの場所が入るので、移したら登録を直す。
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -25,13 +25,6 @@ const ARCHIVES: [&str; 9] = [
 /// 登録できる拡張子。画像、書庫の順。
 pub static EXTENSIONS: LazyLock<Vec<&'static str>> =
     LazyLock::new(|| [IMAGE_EXTENSIONS, &ARCHIVES].concat());
-
-/// 最初に選んでおくもの：画像だけ。
-pub fn initial_checks() -> Vec<bool> {
-    (0..EXTENSIONS.len())
-        .map(|i| i < IMAGE_EXTENSIONS.len())
-        .collect()
-}
 
 /// `a` と `b` は、いっしょに登録するしかないか。Linux では、拡張子でなくファイルの種類で決まる。
 pub fn go_together(a: &str, b: &str) -> bool {
@@ -57,9 +50,9 @@ impl Status {
 }
 
 #[cfg(not(windows))]
-pub use linux::{register, set_default, status, unregister};
+pub use linux::{register, set_default, status};
 #[cfg(windows)]
-pub use win::{register, set_default, status, unregister};
+pub use win::{register, set_default, status};
 
 // Linux では、テストでだけ使う。
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -100,6 +93,14 @@ mod registry {
         format!(r"{CLASSES}\Applications\{name}")
     }
 
+    pub fn file_associations_key() -> String {
+        format!(r"{}\FileAssociations", capabilities_key())
+    }
+
+    pub fn supported_types_key(exe: &Path) -> String {
+        format!(r"{}\SupportedTypes", application_key(exe))
+    }
+
     pub fn open_with_key(ext: &str) -> String {
         format!(r"{CLASSES}\.{ext}\OpenWithProgids")
     }
@@ -135,12 +136,8 @@ mod registry {
                 entry(&format!(r"{class}\DefaultIcon"), "", &icon),
                 entry(&format!(r"{class}\shell\open\command"), "", &command),
                 entry(&open_with_key(ext), &id, ""),
-                entry(
-                    &format!(r"{capabilities}\FileAssociations"),
-                    &format!(".{ext}"),
-                    &id,
-                ),
-                entry(&format!(r"{app}\SupportedTypes"), &format!(".{ext}"), ""),
+                entry(&file_associations_key(), &format!(".{ext}"), &id),
+                entry(&supported_types_key(exe), &format!(".{ext}"), ""),
             ]);
         }
         out
@@ -271,26 +268,39 @@ mod win {
         out
     }
 
-    /// 渡した拡張子だけを登録する。前に登録したほかの拡張子は外す。
+    /// 渡した拡張子だけが登録してある状態にする。空なら、登録をすべて消す。
+    ///
+    /// 登録したままの拡張子のキーは、消さずに上書きする。既定のアプリに選んである形式の登録が、
+    /// 一瞬でも無くならないようにするため。
     pub fn register(extensions: &[&str]) -> Result<(), String> {
         let exe = exe()?;
-        remove_all(&exe)?;
-        let result = entries(&exe, extensions).iter().try_for_each(write);
+        let result = if extensions.is_empty() {
+            remove_all(&exe)
+        } else {
+            entries(&exe, extensions)
+                .iter()
+                .try_for_each(write)
+                .and_then(|()| {
+                    let mut others = EXTENSIONS.iter().filter(|e| !extensions.contains(e));
+                    others.try_for_each(|ext| remove(&exe, ext))
+                })
+        };
         notify();
         result
     }
 
-    pub fn unregister() -> Result<(), String> {
-        let result = remove_all(&exe()?);
-        notify();
-        result
+    fn remove(exe: &Path, ext: &str) -> Result<(), String> {
+        let id = prog_id(ext);
+        let name = format!(".{ext}");
+        delete_value(&open_with_key(ext), &id)?;
+        delete_value(&file_associations_key(), &name)?;
+        delete_value(&supported_types_key(exe), &name)?;
+        delete_tree(&format!(r"{CLASSES}\{id}"))
     }
 
     fn remove_all(exe: &Path) -> Result<(), String> {
         for ext in EXTENSIONS.iter() {
-            let id = prog_id(ext);
-            delete_value(&open_with_key(ext), &id)?;
-            delete_tree(&format!(r"{CLASSES}\{id}"))?;
+            remove(exe, ext)?;
         }
         delete_value(REGISTERED_APPLICATIONS, APP_NAME)?;
         delete_tree(&app_key())?;
@@ -307,7 +317,7 @@ mod win {
     mod tests {
         use super::*;
 
-        /// 本物のレジストリに書くので、ふだんは走らせない（Windows で手で確かめるためのもの）。
+        /// 本物のレジストリに書くので、ふだんは走らせない（GitHub Actions の Windows で走らせる）。
         #[test]
         #[ignore = "writes to the real registry"]
         fn register_and_unregister() {
@@ -320,16 +330,20 @@ mod win {
             // 選び直すと、外した拡張子は消える。
             register(&["png"]).unwrap();
             assert_eq!(status().registered.iter().filter(|r| **r).count(), 1);
+            let supported = supported_types_key(&exe().unwrap());
+            for key in [file_associations_key(), supported] {
+                assert!(read(&key, ".png").is_some() && read(&key, ".jpg").is_none());
+            }
             let command = read(
                 &format!(r"{CLASSES}\{}\shell\open\command", prog_id("png")),
                 "",
             );
             assert_eq!(command, Some(open_command(&exe().unwrap())));
 
-            unregister().unwrap();
+            register(&[]).unwrap();
             assert!(!status().any());
             assert_eq!(read(REGISTERED_APPLICATIONS, APP_NAME), None);
-            unregister().unwrap();
+            register(&[]).unwrap();
         }
     }
 }

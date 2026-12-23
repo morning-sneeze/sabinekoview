@@ -59,6 +59,7 @@ use crate::view_order::ViewOrder;
 mod files;
 mod info;
 mod output;
+pub use output::ShownImage;
 mod thumbs;
 
 /// 画像のまわりの背景色。
@@ -165,25 +166,16 @@ struct AnimPlace {
 
 /// 関連付けのダイアログの中身。
 struct AssocDialog {
+    /// OS に登録してある様子。チェックは、いつもこれを表す。
     status: assoc::Status,
-    /// `assoc::EXTENSIONS` と同じ順で、登録する拡張子。
-    checks: Vec<bool>,
     /// 最後の操作の結果。
     message: Option<Result<String, String>>,
 }
 
 impl AssocDialog {
     fn new() -> Self {
-        let status = assoc::status();
-        // まだ何も登録していなければ、画像をすべて選んでおく。
-        let checks = if status.any() {
-            status.registered.clone()
-        } else {
-            assoc::initial_checks()
-        };
         Self {
-            status,
-            checks,
+            status: assoc::status(),
             message: None,
         }
     }
@@ -2526,6 +2518,7 @@ impl SabiApp {
             | Action::OpenWith(_)
             | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
+            Action::ShowPrint => self.show_print(ctx),
             Action::NewWindow(what) => self.new_window(ctx, what),
             Action::SetWallpaper(placement) => self.set_wallpaper(ctx, placement),
             Action::RemoveWallpaper => self.remove_wallpaper(ctx),
@@ -2809,6 +2802,8 @@ impl SabiApp {
                     self.input_dialog = None;
                 } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
+                } else if self.output.print.is_some() {
+                    self.output.print = None;
                 } else if self.list_dialog.is_some() {
                     self.list_dialog = None;
                 } else if self.assoc_dialog.is_some() {
@@ -2952,6 +2947,7 @@ impl SabiApp {
             || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.list_dialog.is_some()
+            || self.output.print.is_some()
             || self.settings_dialog.is_some()
             || self.input_dialog.is_some()
     }
@@ -3166,6 +3162,11 @@ impl SabiApp {
                     if has_target && !usable {
                         item.on_disabled_hover_text(t("archive-read-only"));
                     }
+                }
+                ui.separator();
+                let print = button("menu-print", Action::ShowPrint);
+                if ui.add_enabled(self.image.is_some(), print).clicked() {
+                    actions.push(Action::ShowPrint);
                 }
                 ui.separator();
                 if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
@@ -4476,7 +4477,7 @@ impl SabiApp {
         }
     }
 
-    /// 関連付けのダイアログ：開ける形式を選んで OS に登録する。
+    /// 関連付けのダイアログ：チェックを付けた形式をすぐ OS に登録し、外した形式の登録をすぐ消す。
     fn assoc_window(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.assoc_dialog.take() else {
             return;
@@ -4484,7 +4485,9 @@ impl SabiApp {
         let t = |k: &str| self.i18n.tr(k);
         let args = [("app", app_info::APP_NAME)];
         let mut open = true;
-        let mut result = None;
+        // 登録したい形式。`assoc::EXTENSIONS` と同じ順。
+        let mut wanted = dialog.status.registered.clone();
+        let mut fix_exe = false;
         egui::Window::new(t("assoc-title"))
             .open(&mut open)
             .collapsible(false)
@@ -4509,14 +4512,14 @@ impl SabiApp {
                         ui.strong(t(title));
                         for (key, on) in [("assoc-all", true), ("assoc-none", false)] {
                             if ui.small_button(t(key)).clicked() {
-                                dialog.checks[range.clone()].fill(on);
+                                wanted[range.clone()].fill(on);
                             }
                         }
                     });
                     egui::Grid::new(name).show(ui, |ui| {
                         for (n, i) in range.enumerate() {
                             let text = format!(".{}", assoc::EXTENSIONS[i]);
-                            if ui.checkbox(&mut dialog.checks[i], text).changed() {
+                            if ui.checkbox(&mut wanted[i], text).changed() {
                                 clicked = Some(i);
                             }
                             if n % 5 == 4 {
@@ -4530,35 +4533,13 @@ impl SabiApp {
                     let extensions = &assoc::EXTENSIONS;
                     for (j, ext) in extensions.iter().enumerate() {
                         if assoc::go_together(extensions[i], ext) {
-                            dialog.checks[j] = dialog.checks[i];
+                            wanted[j] = wanted[i];
                         }
                     }
                 }
-                ui.horizontal(|ui| {
-                    let any = dialog.checks.contains(&true);
-                    if ui
-                        .add_enabled(any, egui::Button::new(t("assoc-register")))
-                        .clicked()
-                    {
-                        let extensions: Vec<&str> = assoc::EXTENSIONS
-                            .iter()
-                            .zip(&dialog.checks)
-                            .filter_map(|(ext, on)| on.then_some(*ext))
-                            .collect();
-                        result = Some((assoc::register(&extensions), "assoc-registered"));
-                    }
-                    if ui
-                        .add_enabled(
-                            dialog.status.any(),
-                            egui::Button::new(t("assoc-unregister")),
-                        )
-                        .clicked()
-                    {
-                        result = Some((assoc::unregister(), "assoc-unregistered"));
-                    }
-                });
                 if dialog.status.other_exe {
                     ui.colored_label(WARN_COLOR, t("assoc-other-exe"));
+                    fix_exe = ui.button(t("assoc-fix-exe")).clicked();
                 }
                 match &dialog.message {
                     Some(Ok(text)) => {
@@ -4589,11 +4570,16 @@ impl SabiApp {
                     }
                 }
             });
-        if let Some((result, done)) = result {
-            dialog.message = Some(match result {
-                Ok(()) => Ok(t(done)),
-                Err(e) => Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])),
-            });
+        if fix_exe || wanted != dialog.status.registered {
+            let extensions: Vec<&str> = assoc::EXTENSIONS
+                .iter()
+                .zip(&wanted)
+                .filter_map(|(ext, on)| on.then_some(*ext))
+                .collect();
+            dialog.message = assoc::register(&extensions)
+                .err()
+                .map(|e| Err(self.i18n.tr_args("assoc-error", &[("reason", &e)])));
+            // うまくいかなかったときも、チェックは実際の登録のとおりに戻る。
             dialog.status = assoc::status();
         }
         self.assoc_dialog = open.then_some(dialog);
@@ -4847,6 +4833,7 @@ impl eframe::App for SabiApp {
         }
         self.about_window(&ctx);
         self.list_window(&ctx);
+        self.print_window(&ctx);
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);

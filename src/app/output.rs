@@ -1,14 +1,26 @@
-//! 表示中の画像を、アプリの外に渡す（もう1つ起動して送る・壁紙にする）。
+//! 表示中の画像を、アプリの外に渡す（もう1つ起動して送る・壁紙にする・印刷する）。
 
 use super::*;
 use crate::launch;
+use crate::print::{self, Printer, dialog::PrintDialog};
 use crate::wallpaper::{self, Placement, Way};
 
 /// 裏で用意している仕事。終わったら、失敗したときの理由を送る。
 #[derive(Default)]
 pub struct Output {
     sending: Option<Receiver<Result<(), String>>>,
-    wallpaper: Option<Receiver<Result<(), wallpaper::Failure>>>,
+    wallpaper: Option<Receiver<Result<wallpaper::Done, wallpaper::Failure>>>,
+    /// 用意しているのは、壁紙を外すこと。
+    removing_wallpaper: bool,
+    /// 印刷の画面。
+    pub(super) print: Option<PrintDialog>,
+    printing: Option<Receiver<Result<print::Done, print::Failure>>>,
+    /// 選んだプリンター。閉じるまで覚えておく。
+    printer: Option<Printer>,
+    /// 閉じようとしたので、印刷に出し終わったら閉じる。
+    close_after_print: bool,
+    /// 作った PDF を開けなかった理由。
+    pdf_error: Arc<Mutex<Option<String>>>,
 }
 
 /// 表示中の画像の画素。無ければ、使うときに読む（別のスレッドで `read` を呼ぶこと）。
@@ -115,6 +127,107 @@ impl SabiApp {
         }
     }
 
+    pub(super) fn show_print(&mut self, ctx: &egui::Context) {
+        if self.output.print.is_some() {
+            return;
+        }
+        if self.output.printing.is_some() {
+            self.show_toast(ctx, self.i18n.tr("print-busy"));
+            return;
+        }
+        let (Some(img), Some(image)) = (&self.image, self.shown_image(ctx)) else {
+            return;
+        };
+        self.output.print = Some(PrintDialog::new(
+            ctx,
+            image,
+            img.path.clone(),
+            self.shown_name(&img.path, false),
+            &self.settings.print,
+            self.output.printer.clone(),
+            self.owner,
+        ));
+    }
+
+    pub(super) fn print_window(&mut self, ctx: &egui::Context) {
+        use print::dialog::Outcome;
+        let Some(dialog) = &mut self.output.print else {
+            return;
+        };
+        let outcome = dialog.show(ctx, &self.i18n);
+        if outcome == Outcome::Open {
+            return;
+        }
+        self.output.printer = dialog.printer();
+        let dialog = self.output.print.take();
+        if outcome != Outcome::Print {
+            return;
+        }
+        let Some(dialog) = dialog else {
+            return;
+        };
+        self.settings.print = dialog.draft.clone();
+        let Some((job, printer, copies)) = dialog.into_job() else {
+            return;
+        };
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(print::print(&job, printer.as_ref(), copies));
+            repaint.request_repaint();
+        });
+        self.output.printing = Some(rx);
+        self.show_toast(ctx, self.i18n.tr("print-preparing"));
+    }
+
+    /// 印刷が終わったら知らせる。途中で閉じようとしたら、出し終わるまで待つ。
+    fn follow_print(&mut self, ctx: &egui::Context) {
+        use print::{Done, Failure};
+        let Some(rx) = &self.output.printing else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                // もう一度閉じようとしたら、待たずに閉じる（プリンターが答えないこともあるため）。
+                if ctx.input(|i| i.viewport().close_requested()) && !self.output.close_after_print {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                    self.output.close_after_print = true;
+                    self.show_toast(ctx, self.i18n.tr("print-closing"));
+                }
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(Failure::Failed("stopped".to_owned())),
+        };
+        self.output.printing = None;
+        let close = std::mem::take(&mut self.output.close_after_print);
+        let ok = result.is_ok();
+        match result {
+            Ok(Done::Printed) => self.show_toast(ctx, self.i18n.tr("print-done")),
+            Ok(Done::Pdf(path)) => {
+                let error = self.output.pdf_error.clone();
+                let repaint = ctx.clone();
+                os_open::open_file(&path, move |e| {
+                    *error.lock().unwrap() = Some(e);
+                    repaint.request_repaint();
+                });
+                self.show_toast(ctx, self.i18n.tr("print-pdf"));
+            }
+            Err(Failure::Canceled) => self.toast = None,
+            Err(Failure::NoPrinter) => self.show_toast(ctx, self.i18n.tr("print-no-printer")),
+            Err(Failure::NoRoom) => self.show_toast(ctx, self.i18n.tr("print-no-room")),
+            Err(Failure::Failed(reason)) => self.show_print_error(ctx, &reason),
+        }
+        if close && ok {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn show_print_error(&mut self, ctx: &egui::Context, reason: &str) {
+        let args = [("reason", reason)];
+        self.show_toast(ctx, self.i18n.tr_args("print-error", &args));
+    }
+
     fn settings_dir(&self) -> Option<&Path> {
         self.settings_path.as_deref()?.parent()
     }
@@ -133,10 +246,12 @@ impl SabiApp {
                 Action::SetWallpaper(Placement::Fill) if way == Some(Way::Direct) => {
                     Some("menu-wallpaper-fill-note")
                 }
+                Action::RemoveWallpaper => Some("menu-wallpaper-remove-note"),
                 _ => None,
             };
             if let Some(note) = note {
-                item = item.on_hover_text(self.i18n.tr(note));
+                let args = [("app", app_info::APP_NAME)];
+                item = item.on_hover_text(self.i18n.tr_args(note, &args));
             }
             if item.clicked() {
                 actions.push(action);
@@ -189,12 +304,8 @@ impl SabiApp {
             repaint.request_repaint();
         });
         self.output.wallpaper = Some(rx);
+        self.output.removing_wallpaper = false;
         self.show_toast(ctx, self.i18n.tr("wallpaper-preparing"));
-    }
-
-    fn show_wallpaper_error(&mut self, ctx: &egui::Context, reason: &str) {
-        let args = [("reason", reason)];
-        self.show_toast(ctx, self.i18n.tr_args("wallpaper-error", &args));
     }
 
     pub(super) fn remove_wallpaper(&mut self, ctx: &egui::Context) {
@@ -202,24 +313,24 @@ impl SabiApp {
         if self.output.wallpaper.is_some() {
             return;
         }
-        let Some(dir) = self.settings_dir() else {
+        let Some(dir) = self.settings_dir().map(Path::to_path_buf) else {
             return;
         };
-        if wallpaper::files(dir).next().is_none() {
+        if wallpaper::files(&dir).next().is_none() {
             return;
         }
-        match wallpaper::remove_files(dir) {
-            Ok(()) => self.show_toast(ctx, self.i18n.tr("wallpaper-removed")),
-            Err(e) => {
-                let reason = e.to_string();
-                let args = [("reason", reason.as_str())];
-                self.show_toast(ctx, self.i18n.tr_args("wallpaper-remove-error", &args));
-            }
-        }
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(wallpaper::remove(&dir));
+            repaint.request_repaint();
+        });
+        self.output.wallpaper = Some(rx);
+        self.output.removing_wallpaper = true;
     }
 
     fn follow_wallpaper(&mut self, ctx: &egui::Context) {
-        use wallpaper::Failure;
+        use wallpaper::{Done, Failure};
         let Some(rx) = &self.output.wallpaper else {
             return;
         };
@@ -230,18 +341,40 @@ impl SabiApp {
         };
         self.output.wallpaper = None;
         match result {
-            Ok(()) => self.show_toast(ctx, self.i18n.tr("wallpaper-done")),
+            Ok(done) => {
+                let key = match done {
+                    Done::Set => "wallpaper-done",
+                    Done::Removed => "wallpaper-removed",
+                    Done::FilesOnly => "wallpaper-files-only",
+                };
+                self.show_toast(ctx, self.i18n.tr(key));
+            }
             Err(Failure::Canceled) => self.toast = None,
             Err(Failure::Unsupported) => {
                 self.show_toast(ctx, self.i18n.tr("wallpaper-unsupported"));
             }
-            Err(Failure::Failed(reason)) => self.show_wallpaper_error(ctx, &reason),
+            Err(Failure::CannotRemove) => {
+                self.show_toast(ctx, self.i18n.tr("wallpaper-cannot-remove"));
+            }
+            Err(Failure::Failed(reason)) => {
+                let key = match self.output.removing_wallpaper {
+                    true => "wallpaper-remove-error",
+                    false => "wallpaper-error",
+                };
+                let args = [("reason", reason.as_str())];
+                self.show_toast(ctx, self.i18n.tr_args(key, &args));
+            }
         }
     }
 
     /// 裏の仕事が終わっていれば、続きをする。最小化中も呼ぶこと。
     pub(super) fn follow_output(&mut self, ctx: &egui::Context) {
         self.follow_wallpaper(ctx);
+        self.follow_print(ctx);
+        let error = self.output.pdf_error.lock().unwrap().take();
+        if let Some(reason) = error {
+            self.show_print_error(ctx, &reason);
+        }
         if let Some(rx) = &self.output.sending {
             let result = match rx.try_recv() {
                 Ok(result) => result,

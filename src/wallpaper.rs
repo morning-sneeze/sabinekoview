@@ -53,7 +53,19 @@ pub enum Failure {
     /// 使う人がやめた。
     Canceled,
     Unsupported,
+    /// この環境では、壁紙を外せない。
+    CannotRemove,
     Failed(String),
+}
+
+/// 終わったこと。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Done {
+    Set,
+    /// 壁紙を外し、画像を消した。
+    Removed,
+    /// 今の壁紙はほかの画像だったので、残っていた画像だけを消した。
+    FilesOnly,
 }
 
 static WAY: OnceLock<Way> = OnceLock::new();
@@ -84,8 +96,37 @@ pub fn files(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .filter(|p| p.exists())
 }
 
-pub fn remove_files(dir: &Path) -> std::io::Result<()> {
-    files(dir).try_for_each(std::fs::remove_file)
+/// `dir` に置いた画像が今の壁紙なら、壁紙をなくして背景の色だけにする。ほかの画像なら触らない。
+/// どちらでも、置いた画像は消す。今の壁紙が分からないときは、使っているおそれがあるので消さない。
+/// 時間がかかるので、画面とは別のスレッドで呼ぶこと。
+pub fn remove(dir: &Path) -> Result<Done, Failure> {
+    let ours: Vec<PathBuf> = files(dir).collect();
+    let current = os::current()?;
+    let used = current.iter().filter(|c| ours.iter().any(|o| same(c, o)));
+    let done = match used.count() {
+        0 => Done::FilesOnly,
+        n if n == current.len() => {
+            os::clear()?;
+            Done::Removed
+        }
+        // 画面ごとに違う壁紙のうちの一部だけは、外せない。
+        _ => return Err(Failure::CannotRemove),
+    };
+    ours.iter()
+        .try_for_each(std::fs::remove_file)
+        .map_err(|e| Failure::Failed(e.to_string()))?;
+    Ok(done)
+}
+
+/// 同じ画像か。Linux の窓口は、渡した画像を別の場所に写して壁紙にするので、中身も比べる。
+fn same(a: &Path, b: &Path) -> bool {
+    let place = |p: &Path| p.canonicalize().ok();
+    if a == b || place(a).is_some_and(|a| Some(a) == place(b)) {
+        return true;
+    }
+    let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    size(a).is_some_and(|n| Some(n) == size(b))
+        && std::fs::read(a).is_ok_and(|a| std::fs::read(b).is_ok_and(|b| a == b))
 }
 
 /// 壁紙にする。画像は `dir` に置く。時間がかかるので、画面とは別のスレッドで呼ぶこと。
@@ -94,7 +135,7 @@ pub fn set(
     dir: &Path,
     placement: Placement,
     owner: isize,
-) -> Result<(), Failure> {
+) -> Result<Done, Failure> {
     let way = way();
     if way == Way::Unsupported {
         return Err(Failure::Unsupported);
@@ -109,7 +150,7 @@ pub fn set(
         .and_then(|()| os::set(way, &new, placement, owner));
     // 使わなくなった方を片付ける。消せなくても、次に壁紙を変えたときに上書きされる。
     let _ = std::fs::remove_file(if result.is_ok() { old } else { new });
-    result
+    result.map(|()| Done::Set)
 }
 
 fn write(image: &RgbaImage, path: &Path) -> Result<(), String> {
@@ -135,14 +176,20 @@ pub fn on_white([r, g, b, a]: [u8; 4]) -> [u8; 3] {
 
 #[cfg(windows)]
 mod os {
+    use std::time::Duration;
+
     use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize,
     };
     use windows::Win32::UI::Shell::{
         DWPOS_CENTER, DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
         DesktopWallpaper, IDesktopWallpaper,
     };
-    use windows::core::{HSTRING, PCWSTR, Result};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    };
+    use windows::core::{HSTRING, PCWSTR, PWSTR, Result, w};
 
     use super::*;
 
@@ -156,12 +203,71 @@ mod os {
         placement: Placement,
         _owner: isize,
     ) -> std::result::Result<(), Failure> {
+        with_desktop(|desktop| change(desktop, path, placement))
+    }
+
+    /// 今の壁紙。画面ごとに違うときは、そのすべて。壁紙が無ければ空。
+    pub fn current() -> std::result::Result<Vec<PathBuf>, Failure> {
+        with_desktop(|desktop| {
+            // SAFETY: with_desktop が COM を使い始めている。
+            unsafe {
+                let all = take(desktop.GetWallpaper(PCWSTR::null())?);
+                if !all.is_empty() {
+                    return Ok(vec![all.into()]);
+                }
+                let mut found = Vec::new();
+                for i in 0..desktop.GetMonitorDevicePathCount()? {
+                    let monitor = HSTRING::from(take(desktop.GetMonitorDevicePathAt(i)?));
+                    // つながっていない画面は、答えないことがある。
+                    let path = desktop.GetWallpaper(&monitor).map(|p| take(p));
+                    found.extend(path.ok().filter(|p| !p.is_empty()).map(PathBuf::from));
+                }
+                Ok(found)
+            }
+        })
+    }
+
+    /// 壁紙をなくし、背景の色だけにする。
+    ///
+    /// SetWallpaper の変更は、エクスプローラーが少し後で順に反映する。壁紙にした直後に外しても順番が
+    /// 入れ替わらないように、外すときも SetWallpaper を使い、反映されるまで待つ。
+    pub fn clear() -> std::result::Result<(), Failure> {
+        // SAFETY: with_desktop が COM を使い始めている。
+        with_desktop(|desktop| unsafe { desktop.SetWallpaper(PCWSTR::null(), w!("")) })
+            .or_else(|_| clear_directly())?;
+        for _ in 0..50 {
+            if current()?.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(Failure::CannotRemove)
+    }
+
+    /// 空の場所を SetWallpaper が受け付けないときの、もう1つのなくし方。
+    fn clear_directly() -> std::result::Result<(), Failure> {
+        // SAFETY: 空の文字列を渡すと壁紙がなくなる決まり。文字列は書き換えられない。
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETDESKWALLPAPER,
+                0,
+                Some(w!("").as_ptr().cast_mut().cast()),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            )
+        }
+        .map_err(|e| Failure::Failed(e.message()))
+    }
+
+    fn with_desktop<T>(
+        work: impl FnOnce(&IDesktopWallpaper) -> Result<T>,
+    ) -> std::result::Result<T, Failure> {
         // SAFETY: このスレッドで COM を使い始め、使い終わってから終える。
         let result = unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED)
                 .ok()
                 .and_then(|()| {
-                    let result = change(path, placement);
+                    let result = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)
+                        .and_then(|desktop: IDesktopWallpaper| work(&desktop));
                     CoUninitialize();
                     result
                 })
@@ -169,9 +275,23 @@ mod os {
         result.map_err(|e| Failure::Failed(e.message()))
     }
 
+    /// 受け取った文字列を写して、元の領域を返す。
+    ///
     /// # Safety
-    /// COM を使い始めたスレッドで呼ぶこと。
-    unsafe fn change(path: &Path, placement: Placement) -> Result<()> {
+    /// `text` は、COM から受け取った文字列か null。
+    unsafe fn take(text: PWSTR) -> String {
+        if text.is_null() {
+            return String::new();
+        }
+        // SAFETY: 終わりに 0 のある文字列で、受け取った側が CoTaskMemFree で返す決まり。
+        unsafe {
+            let copy = String::from_utf16_lossy(text.as_wide());
+            CoTaskMemFree(Some(text.as_ptr().cast()));
+            copy
+        }
+    }
+
+    fn change(desktop: &IDesktopWallpaper, path: &Path, placement: Placement) -> Result<()> {
         let position = match placement {
             Placement::Center => DWPOS_CENTER,
             Placement::Tile => DWPOS_TILE,
@@ -181,20 +301,66 @@ mod os {
             Placement::Span => DWPOS_SPAN,
         };
         let path = HSTRING::from(path.as_os_str());
-        // SAFETY: 呼び出す側が COM を使い始めている。path は呼び出しの間有効。
+        // SAFETY: with_desktop が COM を使い始めている。path は呼び出しの間有効。
         unsafe {
-            let desktop: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
             desktop.SetPosition(position)?;
             // 画面を指定しないので、すべての画面に同じ壁紙を付ける。
             desktop.SetWallpaper(PCWSTR::null(), PCWSTR(path.as_ptr()))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// 本物の壁紙を変えるので、ふだんは走らせない（GitHub Actions の Windows で走らせる）。
+        #[test]
+        #[ignore = "changes the real wallpaper"]
+        fn set_and_remove() {
+            let dir = tempfile::tempdir().unwrap();
+            let image = |c| RgbaImage::from_pixel(64, 48, image::Rgba([c, 0, 0, 255]));
+            // 2回続けて変えてから外す。外したあとも、また壁紙にできる。
+            for c in [10, 20] {
+                let done = set(&image(c), dir.path(), Placement::Fill, 0);
+                assert_eq!(done, Ok(Done::Set));
+                let ours: Vec<PathBuf> = files(dir.path()).collect();
+                let now = current().unwrap();
+                assert!(ours.len() == 1 && now.len() == 1 && same(&now[0], &ours[0]));
+            }
+            assert_eq!(remove(dir.path()), Ok(Done::Removed));
+            assert_eq!(current(), Ok(Vec::new()));
+            assert_eq!(files(dir.path()).count(), 0);
+            set(&image(30), dir.path(), Placement::Fit, 0).unwrap();
+            assert_eq!(current().unwrap().len(), 1);
+
+            // ほかの画像の壁紙には触らない。
+            let other = tempfile::tempdir().unwrap();
+            let [name, _] = app_info::wallpaper_file_names();
+            std::fs::write(other.path().join(name), b"old").unwrap();
+            assert_eq!(remove(other.path()), Ok(Done::FilesOnly));
+            assert_eq!(files(other.path()).count(), 0);
+            assert_eq!(current().unwrap().len(), 1);
+            assert_eq!(remove(dir.path()), Ok(Done::Removed));
+        }
+
+        /// `super::set` は OS に伝えるだけの方なので、画像を書くところから行う方を使う。
+        fn set(
+            image: &RgbaImage,
+            dir: &Path,
+            placement: Placement,
+            owner: isize,
+        ) -> std::result::Result<Done, Failure> {
+            crate::wallpaper::set(image, dir, placement, owner)
         }
     }
 }
 
 #[cfg(not(windows))]
 mod os {
+    use std::ffi::OsString;
     use std::fs::File;
     use std::os::fd::AsFd;
+    use std::os::unix::ffi::OsStringExt;
     use std::process::Command;
 
     use zbus::{Fd, Variant};
@@ -234,6 +400,14 @@ mod os {
             })
         }
 
+        /// 設定の場所と、画像の場所を書く名前。
+        fn image_key(self) -> [&'static str; 2] {
+            match self {
+                Self::Cinnamon => ["org.cinnamon.desktop.background", "picture-uri"],
+                Self::Mate => ["org.mate.background", "picture-filename"],
+            }
+        }
+
         /// 書き換える設定（場所・名前・値）。
         fn settings(self, path: &Path, placement: Placement) -> [[String; 3]; 2] {
             let option = match placement {
@@ -244,13 +418,10 @@ mod os {
                 Placement::Fit => "scaled",
                 Placement::Span => "spanned",
             };
-            let uri = || format!("file://{}", trash::encode(path.as_os_str()));
-            let (schema, key, value) = match self {
-                Self::Cinnamon => ("org.cinnamon.desktop.background", "picture-uri", uri()),
-                Self::Mate => {
-                    let path = path.to_string_lossy().into_owned();
-                    ("org.mate.background", "picture-filename", path)
-                }
+            let [schema, key] = self.image_key();
+            let value = match self {
+                Self::Cinnamon => format!("file://{}", trash::encode(path.as_os_str())),
+                Self::Mate => path.to_string_lossy().into_owned(),
             };
             let value = value.replace('\\', r"\\").replace('\'', r"\'");
             [("picture-options", option), (key, &value)]
@@ -273,15 +444,70 @@ mod os {
         let Some(desktop) = desktop else {
             return ask_portal(path, owner);
         };
-        for setting in desktop.settings(path, placement) {
-            let result = Command::new("gsettings").arg("set").args(setting).output();
-            let output = result.map_err(|e| Failure::Failed(format!("gsettings: {e}")))?;
-            if !output.status.success() {
-                let reason = String::from_utf8_lossy(&output.stderr);
-                return Err(Failure::Failed(reason.trim().to_owned()));
-            }
+        for [schema, key, value] in desktop.settings(path, placement) {
+            gsettings(&["set", &schema, &key, &value])?;
         }
         Ok(())
+    }
+
+    /// 今の壁紙。無ければ空。窓口には尋ねる方法が無いので、設定を読めるデスクトップでだけ分かる。
+    pub fn current() -> Result<Vec<PathBuf>, Failure> {
+        let desktop = Desktop::current().ok_or(Failure::CannotRemove)?;
+        let [schema, key] = desktop.image_key();
+        if unquote(&gsettings(&["get", schema, "picture-options"])?) == "none" {
+            return Ok(Vec::new());
+        }
+        let value = unquote(&gsettings(&["get", schema, key])?);
+        Ok(Some(value)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.strip_prefix("file://").map_or((&v).into(), decode))
+            .into_iter()
+            .collect())
+    }
+
+    /// 壁紙をなくし、背景の色だけにする。画像の場所は、無くなるファイルを指さないよう初めの値に戻す。
+    pub fn clear() -> Result<(), Failure> {
+        let desktop = Desktop::current().ok_or(Failure::CannotRemove)?;
+        let [schema, key] = desktop.image_key();
+        gsettings(&["set", schema, "picture-options", "'none'"])?;
+        gsettings(&["reset", schema, key])?;
+        Ok(())
+    }
+
+    fn gsettings(args: &[&str]) -> Result<String, Failure> {
+        let result = Command::new("gsettings").args(args).output();
+        let output = result.map_err(|e| Failure::Failed(format!("gsettings: {e}")))?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            return Err(Failure::Failed(reason.trim().to_owned()));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// `gsettings get` が書く、引用符の付いた文字列の中身。
+    fn unquote(text: &str) -> String {
+        let text = text.trim();
+        let mut chars = text.get(1..text.len().max(2) - 1).unwrap_or("").chars();
+        let mut out = String::new();
+        while let Some(c) = chars.next() {
+            out.extend(if c == '\\' { chars.next() } else { Some(c) });
+        }
+        out
+    }
+
+    /// URI の `%` の書き方を元に戻す。
+    fn decode(text: &str) -> PathBuf {
+        let mut bytes = text.as_bytes().iter();
+        let mut out = Vec::new();
+        while let Some(&b) = bytes.next() {
+            let code = bytes.as_slice().get(..2).filter(|_| b == b'%');
+            let code = code.and_then(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok());
+            if code.is_some() {
+                bytes.nth(1);
+            }
+            out.push(code.unwrap_or(b));
+        }
+        OsString::from_vec(out).into()
     }
 
     fn ask_portal(path: &Path, owner: isize) -> Result<(), Failure> {
@@ -317,6 +543,18 @@ mod os {
             assert_eq!(file[2], "'file:///a%20b/%E7%8C%AB%27s.png'");
             let [_, file] = Desktop::Mate.settings(path, Placement::Tile);
             assert_eq!(file[1..], ["picture-filename", r"'/a b/猫\'s.png'"]);
+            assert_eq!(unquote(&file[2]), "/a b/猫's.png");
+        }
+
+        #[test]
+        fn settings_are_read_back() {
+            let path = Path::new("/a b/50%/猫's.png");
+            let [_, file] = Desktop::Cinnamon.settings(path, Placement::Fill);
+            let uri = unquote(&format!("{}\n", file[2]));
+            assert_eq!(decode(uri.strip_prefix("file://").unwrap()), path);
+            assert_eq!(unquote("\"/a's.png\"\n"), "/a's.png");
+            assert_eq!(decode("/50%/%4"), Path::new("/50%/%4"));
+            assert_eq!([unquote("''\n"), unquote("")], ["", ""]);
         }
     }
 }
@@ -337,15 +575,19 @@ mod tests {
     }
 
     #[test]
-    fn files_are_listed_and_removed() {
+    fn files_are_listed_and_compared() {
         let dir = tempfile::tempdir().unwrap();
         let [_, second] = app_info::wallpaper_file_names().map(|n| dir.path().join(n));
         std::fs::write(&second, b"x").unwrap();
         let other = dir.path().join("other.png");
         std::fs::write(&other, b"x").unwrap();
-        assert_eq!(files(dir.path()).collect::<Vec<_>>(), [second]);
-        remove_files(dir.path()).unwrap();
-        assert_eq!(files(dir.path()).count(), 0);
-        assert!(other.exists());
+        assert_eq!(
+            files(dir.path()).collect::<Vec<_>>(),
+            std::slice::from_ref(&second)
+        );
+        // 窓口が写した画像も、同じ画像とみなす。
+        assert!(same(&second, &second) && same(&other, &second));
+        std::fs::write(&other, b"y").unwrap();
+        assert!(!same(&other, &second) && !same(&dir.path().join("none"), &second));
     }
 }

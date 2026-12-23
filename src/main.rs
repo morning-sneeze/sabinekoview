@@ -42,6 +42,7 @@ mod os_open;
 mod pick;
 #[cfg(target_os = "linux")]
 mod portal;
+mod print;
 mod raise;
 mod resample;
 mod scaler;
