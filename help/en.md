@@ -71,7 +71,7 @@ The "File" menu can rename, move, copy and delete the current file.
 
 "Other > Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.
 
-The wallpaper image is kept in the same folder as the settings file. "Delete the wallpaper file" removes it, but if that file is in use, your wallpaper may disappear.
+The wallpaper image is kept in the same folder as the settings file. "Remove the wallpaper set here" removes the wallpaper, leaves only the background color, and deletes this image. If the current wallpaper is another image, it stays as it is and only the leftover image is deleted. On Linux, some desktops do not let the app remove the wallpaper. In that case, change it in the desktop settings.
 
 ## Printing
 

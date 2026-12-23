@@ -9,7 +9,9 @@ use crate::wallpaper::{self, Placement, Way};
 #[derive(Default)]
 pub struct Output {
     sending: Option<Receiver<Result<(), String>>>,
-    wallpaper: Option<Receiver<Result<(), wallpaper::Failure>>>,
+    wallpaper: Option<Receiver<Result<wallpaper::Done, wallpaper::Failure>>>,
+    /// 用意しているのは、壁紙を外すこと。
+    removing_wallpaper: bool,
     /// 印刷の画面。
     pub(super) print: Option<PrintDialog>,
     printing: Option<Receiver<Result<print::Done, print::Failure>>>,
@@ -244,10 +246,12 @@ impl SabiApp {
                 Action::SetWallpaper(Placement::Fill) if way == Some(Way::Direct) => {
                     Some("menu-wallpaper-fill-note")
                 }
+                Action::RemoveWallpaper => Some("menu-wallpaper-remove-note"),
                 _ => None,
             };
             if let Some(note) = note {
-                item = item.on_hover_text(self.i18n.tr(note));
+                let args = [("app", app_info::APP_NAME)];
+                item = item.on_hover_text(self.i18n.tr_args(note, &args));
             }
             if item.clicked() {
                 actions.push(action);
@@ -300,12 +304,8 @@ impl SabiApp {
             repaint.request_repaint();
         });
         self.output.wallpaper = Some(rx);
+        self.output.removing_wallpaper = false;
         self.show_toast(ctx, self.i18n.tr("wallpaper-preparing"));
-    }
-
-    fn show_wallpaper_error(&mut self, ctx: &egui::Context, reason: &str) {
-        let args = [("reason", reason)];
-        self.show_toast(ctx, self.i18n.tr_args("wallpaper-error", &args));
     }
 
     pub(super) fn remove_wallpaper(&mut self, ctx: &egui::Context) {
@@ -313,24 +313,24 @@ impl SabiApp {
         if self.output.wallpaper.is_some() {
             return;
         }
-        let Some(dir) = self.settings_dir() else {
+        let Some(dir) = self.settings_dir().map(Path::to_path_buf) else {
             return;
         };
-        if wallpaper::files(dir).next().is_none() {
+        if wallpaper::files(&dir).next().is_none() {
             return;
         }
-        match wallpaper::remove_files(dir) {
-            Ok(()) => self.show_toast(ctx, self.i18n.tr("wallpaper-removed")),
-            Err(e) => {
-                let reason = e.to_string();
-                let args = [("reason", reason.as_str())];
-                self.show_toast(ctx, self.i18n.tr_args("wallpaper-remove-error", &args));
-            }
-        }
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(wallpaper::remove(&dir));
+            repaint.request_repaint();
+        });
+        self.output.wallpaper = Some(rx);
+        self.output.removing_wallpaper = true;
     }
 
     fn follow_wallpaper(&mut self, ctx: &egui::Context) {
-        use wallpaper::Failure;
+        use wallpaper::{Done, Failure};
         let Some(rx) = &self.output.wallpaper else {
             return;
         };
@@ -341,12 +341,29 @@ impl SabiApp {
         };
         self.output.wallpaper = None;
         match result {
-            Ok(()) => self.show_toast(ctx, self.i18n.tr("wallpaper-done")),
+            Ok(done) => {
+                let key = match done {
+                    Done::Set => "wallpaper-done",
+                    Done::Removed => "wallpaper-removed",
+                    Done::FilesOnly => "wallpaper-files-only",
+                };
+                self.show_toast(ctx, self.i18n.tr(key));
+            }
             Err(Failure::Canceled) => self.toast = None,
             Err(Failure::Unsupported) => {
                 self.show_toast(ctx, self.i18n.tr("wallpaper-unsupported"));
             }
-            Err(Failure::Failed(reason)) => self.show_wallpaper_error(ctx, &reason),
+            Err(Failure::CannotRemove) => {
+                self.show_toast(ctx, self.i18n.tr("wallpaper-cannot-remove"));
+            }
+            Err(Failure::Failed(reason)) => {
+                let key = match self.output.removing_wallpaper {
+                    true => "wallpaper-remove-error",
+                    false => "wallpaper-error",
+                };
+                let args = [("reason", reason.as_str())];
+                self.show_toast(ctx, self.i18n.tr_args(key, &args));
+            }
         }
     }
 
