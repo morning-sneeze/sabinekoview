@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::launch;
-use crate::print::{self, Printer, dialog::PrintDialog};
+use crate::print::{
+    self, Printer,
+    dialog::{PrintDialog, Subject},
+};
 use crate::wallpaper::{self, Placement, Way};
 
 /// 裏で用意している仕事。終わったら、失敗したときの理由を送る。
@@ -138,11 +141,18 @@ impl SabiApp {
         let (Some(img), Some(image)) = (&self.image, self.shown_image(ctx)) else {
             return;
         };
+        // 編集していれば、変えた解像度を使う。
+        let edited = self.editing.dpi();
+        let default = (print::DEFAULT_DPI, print::DEFAULT_DPI);
+        let subject = Subject {
+            image,
+            path: img.path.clone(),
+            dpi: edited.map(|dpi| dpi.unwrap_or(default)),
+            title: self.shown_name(&img.path, false),
+        };
         self.output.print = Some(PrintDialog::new(
             ctx,
-            image,
-            img.path.clone(),
-            self.shown_name(&img.path, false),
+            subject,
             &self.settings.print,
             self.output.printer.clone(),
             self.owner,

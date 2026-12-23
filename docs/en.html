@@ -72,6 +72,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li><a href="#edit">Editing images</a></li>
 <li class="sub"><a href="#select">Select an area</a></li>
 <li class="sub"><a href="#new">Make a new image</a></li>
+<li class="sub"><a href="#resize">Resize</a></li>
+<li class="sub"><a href="#canvas">Canvas size</a></li>
+<li class="sub"><a href="#rotate">Rotate by angle</a></li>
 <li class="sub"><a href="#save">Saving</a></li>
 <li><a href="#wallpaper">Setting the wallpaper</a></li>
 <li><a href="#print">Printing</a></li>
@@ -224,6 +227,25 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </tbody></table>
 <h3 id="new">Make a new image</h3>
 <p>"Edit &gt; New image" makes a blank image with the size and background you choose. "Paste as new image" opens the image on the clipboard. Neither becomes a file until you save it.</p>
+<h3 id="resize">Resize</h3>
+<p>"Image &gt; Resize" changes the number of pixels, or the resolution used for printing.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Resize the image</td><td>When off, only the resolution (the size when printed) changes and the pixels stay as they are.</td></tr>
+<tr><td>Ratio</td><td>The size relative to the current image (100%).</td></tr>
+<tr><td>Keep the aspect ratio</td><td>Changing the width also changes the height, and the other way around.</td></tr>
+<tr><td>Shrinking method / Enlarging method</td><td>Lanczos3 is a good choice for most images. Simple suits pixel art enlarged by a whole number.</td></tr>
+<tr><td>Calculate brightness accurately</td><td>Prevents fine patterns and night scenes from getting darker when shrunk.</td></tr>
+<tr><td>Sharpen slightly after shrinking</td><td>Restores the slight blur caused by shrinking.</td></tr>
+<tr><td>Resolution</td><td>The number of pixels per inch (or per cm). It decides the printed size when printing by the resolution of the image.</td></tr>
+</tbody></table>
+<h3 id="canvas">Canvas size</h3>
+<p>"Image &gt; Canvas size" adds a margin around the image or cuts it off. The image itself is not resized.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Anchor</td><td>Where the current image is placed. In the middle, the margin is the same on all sides.</td></tr>
+<tr><td>Background</td><td>The color of the added area.</td></tr>
+</tbody></table>
+<h3 id="rotate">Rotate by angle</h3>
+<p>"Image &gt; Rotate by angle" rotates the image by any angle. A positive angle is clockwise, a negative one counterclockwise. The image grows so that no corner is cut off, and the added area gets the background color.</p>
 <h3 id="save">Saving</h3>
 <p>"File &gt; Save" replaces the original file with the current image. "File &gt; Save as" lets you choose the format and quality and saves another file.</p>
 <p>Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.</p>
@@ -408,6 +430,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Rotate right</td><td>R</td></tr>
 <tr><td>Flip vertically</td><td>V</td></tr>
 <tr><td>Flip horizontally</td><td>H</td></tr>
+<tr><td>Resize...</td><td>Ctrl+R</td></tr>
 </tbody></table>
 </div>
 <h3>List</h3>

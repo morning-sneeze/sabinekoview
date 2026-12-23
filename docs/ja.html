@@ -72,6 +72,9 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li><a href="#edit">画像を編集する</a></li>
 <li class="sub"><a href="#select">範囲を選ぶ</a></li>
 <li class="sub"><a href="#new">新しい画像を作る</a></li>
+<li class="sub"><a href="#resize">拡大縮小</a></li>
+<li class="sub"><a href="#canvas">画像サイズ</a></li>
+<li class="sub"><a href="#rotate">角度を決めて回転</a></li>
 <li class="sub"><a href="#save">保存する</a></li>
 <li><a href="#wallpaper">壁紙にする</a></li>
 <li><a href="#print">印刷する</a></li>
@@ -224,6 +227,25 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </tbody></table>
 <h3 id="new">新しい画像を作る</h3>
 <p>「編集 &gt; 新規作成」で、大きさと背景を決めて、何も描かれていない画像を作ります。「新規画像に貼り付け」では、クリップボードの画像をそのまま開きます。どちらも、保存するまでファイルにはなりません。</p>
+<h3 id="resize">拡大縮小</h3>
+<p>「画像 &gt; 拡大縮小」で、画像の画素の数や、印刷するときの解像度を変えます。</p>
+<table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
+<tr><td>画像を拡大縮小する</td><td>外すと、画素は変えずに、解像度（印刷するときの大きさ）だけを変えます。</td></tr>
+<tr><td>比率</td><td>元の画像を 100% とした大きさです。</td></tr>
+<tr><td>元の縦横比を保つ</td><td>幅と高さの片方を変えると、もう片方も変わります。</td></tr>
+<tr><td>縮小の方式 / 拡大の方式</td><td>迷ったら Lanczos3 のままで十分です。ドット絵を整数倍にするときは Simple が向いています。</td></tr>
+<tr><td>明るさを正しく計算する</td><td>細かい模様や夜景を縮小したときに、暗くなるのを防ぎます。</td></tr>
+<tr><td>縮小したあと、少しシャープにする</td><td>縮小でわずかにぼけた分を戻します。</td></tr>
+<tr><td>解像度</td><td>1インチ（または 1 cm）あたりの画素の数です。印刷の画面で「画像の DPI 値に従う」を選んだときの大きさが変わります。</td></tr>
+</tbody></table>
+<h3 id="canvas">画像サイズ</h3>
+<p>「画像 &gt; 画像サイズ」で、画像の周りに余白を付けたり、周りを切り取ったりします。画像そのものの大きさは変わりません。</p>
+<table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
+<tr><td>基準点</td><td>元の画像をどこに寄せるかです。真ん中なら、周りに同じだけ余白が付きます。</td></tr>
+<tr><td>背景</td><td>広がった所の色です。</td></tr>
+</tbody></table>
+<h3 id="rotate">角度を決めて回転</h3>
+<p>「画像 &gt; 角度を決めて回転」で、好きな角度に回します。プラスは時計回り、マイナスは反時計回りです。かどが切れないように画像を広げ、広がった所は「背景」の色にします。</p>
 <h3 id="save">保存する</h3>
 <p>「ファイル &gt; 上書き保存」は、元のファイルを今の画像に置き換えます。「ファイル &gt; 名前を付けて保存」は、形式と画質などを選んで、別のファイルに保存します。</p>
 <p>書庫の中の画像、アニメーション、見開き、JPEG XL と SVG には上書きできないので、「上書き保存」を選んでも、別のファイルに保存します。</p>
@@ -408,6 +430,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>右に回転</td><td>R</td></tr>
 <tr><td>上下反転</td><td>V</td></tr>
 <tr><td>左右反転</td><td>H</td></tr>
+<tr><td>拡大縮小</td><td>Ctrl+R</td></tr>
 </tbody></table>
 </div>
 <h3>リスト</h3>

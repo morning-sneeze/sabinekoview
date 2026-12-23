@@ -253,13 +253,18 @@ pub fn encode(content: &Content, format: Format, s: &SaveSettings) -> Result<Vec
         }
         _ => {}
     }
+    let mut metadata = content
+        .metadata
+        .map(|m| m.adapted(width, height, content.dpi))
+        .unwrap_or_default();
+    // WebP には解像度を書く所が無いので、Exif に入れる。
+    if let (Format::Webp, None, Some(dpi)) = (format, &metadata.exif, content.dpi) {
+        metadata.exif = Some(metadata::dpi_exif(dpi));
+    }
     let extra = encode::Extra {
         icc,
         dpi: content.dpi,
-        metadata: content
-            .metadata
-            .map(|m| m.adapted(width, height, content.dpi))
-            .unwrap_or_default(),
+        metadata,
     };
     let result = match format {
         Format::Bmp => Ok(encode::bmp(&image, &extra, s)),
@@ -552,6 +557,21 @@ mod tests {
             let read = load(bytes).first.image;
             assert!(mean_error(&read, &shown) < 2.0, "{format:?}");
         }
+    }
+
+    #[test]
+    fn webp_keeps_the_resolution_without_other_metadata() {
+        let content = Content {
+            image: &RgbaImage::new(4, 4),
+            profile: None,
+            dpi: Some((300.0, 150.0)),
+            metadata: None,
+        };
+        let bytes = encode(&content, Format::Webp, &SaveSettings::default()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.webp");
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(crate::print::known_dpi(&path), Some((300.0, 150.0)));
     }
 
     #[test]

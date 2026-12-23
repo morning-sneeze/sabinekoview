@@ -14,6 +14,7 @@ use egui::{Color32, Rect, pos2, vec2};
 use image::RgbaImage;
 
 use crate::app::{self, ScaleRules};
+use crate::filter::for_rows;
 use crate::loader::{self, Picture};
 use crate::resample::Params;
 use crate::scaler::ScaleKey;
@@ -127,7 +128,7 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
     if first == last {
         return out;
     }
-    for_each_row(&mut out[top * w..bottom * w], w, |row, line| {
+    for_rows(&mut out[top * w..bottom * w], w, |row, line| {
         let y = (top + row) as i64;
         let Some(iy) = usize::try_from(y - y0)
             .ok()
@@ -154,22 +155,6 @@ fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -
         }
     });
     out
-}
-
-/// 行ごとの計算を、スレッドに分けて行う。`row` に渡すのは、行の番号とその行の要素。
-fn for_each_row<T: Send>(out: &mut [T], width: usize, row: impl Fn(usize, &mut [T]) + Sync) {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
-    let rows = (out.len() / width.max(1)).div_ceil(threads).max(1);
-    std::thread::scope(|s| {
-        for (i, chunk) in out.chunks_mut((rows * width).max(1)).enumerate() {
-            let row = &row;
-            s.spawn(move || {
-                for (k, line) in chunk.chunks_mut(width).enumerate() {
-                    row(i * rows + k, line);
-                }
-            });
-        }
-    });
 }
 
 /// 仮の表示をするスレッド。

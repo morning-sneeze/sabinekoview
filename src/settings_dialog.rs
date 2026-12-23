@@ -712,7 +712,7 @@ impl SettingsDialog {
 }
 
 /// 拡大縮小の方式を選ぶ欄。
-fn method_box(ui: &mut egui::Ui, id: &str, method: &mut Method) {
+pub fn method_box(ui: &mut egui::Ui, id: &str, method: &mut Method) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(method.label())
         .show_ui(ui, |ui| {

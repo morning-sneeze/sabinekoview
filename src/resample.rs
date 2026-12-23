@@ -448,7 +448,7 @@ impl BandResizer {
 }
 
 /// 計算に使うスレッドの数。
-fn max_threads() -> usize {
+pub fn max_threads() -> usize {
     std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(16)

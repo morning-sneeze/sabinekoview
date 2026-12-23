@@ -27,7 +27,7 @@ pub use os::{Copies, Printer, print};
 
 pub const MM_PER_INCH: f32 = 25.4;
 /// 解像度の決まっていない画像の DPI 値（MassiGra と同じ）。
-const DEFAULT_DPI: f32 = 72.0;
+pub const DEFAULT_DPI: f32 = 72.0;
 /// 引き伸ばして印刷するとき、画素の角が見えないよう、なめらかに増やしておく細かさ。
 const SMOOTH_DPI: f32 = 300.0;
 /// 一度に作る画素の上限。超えるときは、細かさを落とす。

@@ -21,6 +21,7 @@ mod exif_info;
 mod file_dialogs;
 mod file_list;
 mod file_ops;
+mod filter;
 // Linux では使わないが、計算の部分のテストはどちらでも行う。
 #[cfg_attr(not(windows), allow(dead_code))]
 mod first_paint;
@@ -58,6 +59,7 @@ mod settings_dialog;
 #[cfg(windows)]
 mod shell_ops;
 mod single_instance;
+mod size_dialogs;
 mod slide;
 mod sound;
 mod source;

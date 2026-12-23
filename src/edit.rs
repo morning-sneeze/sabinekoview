@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::color;
 use crate::decode;
+use crate::filter;
 use crate::print;
+use crate::resample::{self, Method, Params, Region};
 use crate::save::Profile;
 use crate::save::metadata::Metadata;
 use crate::select::Area;
@@ -94,12 +96,44 @@ pub enum Op {
     Fill(Area, [u8; 4]),
     /// 範囲の左上に合わせて、画像（sRGB）を重ねる。はみ出す分は捨てる。
     Paste(Area, Arc<RgbaImage>),
+    /// 拡大縮小と、解像度の変更。
+    Resize(Resize),
+    /// 周りに余白を付ける・切り取る。
+    Canvas(Canvas),
+    /// 時計回りに、この角度だけ回す。広がった所の色（sRGB）。
+    Rotate(f64, [u8; 4]),
+}
+
+#[derive(Debug, Clone)]
+pub struct Resize {
+    pub width: u32,
+    pub height: u32,
+    pub shrink: Method,
+    pub enlarge: Method,
+    pub linear_light: bool,
+    /// 縮小したあと、ぼけた分を少しだけ戻す。
+    pub sharpen: bool,
+    /// 新しい解像度。None なら変えない。
+    pub dpi: Option<(f32, f32)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    /// 元の画像の左上を置く所。
+    pub x: i64,
+    pub y: i64,
+    pub background: [u8; 4],
 }
 
 impl Op {
     /// 画素の位置が変わる（それまでの選択範囲は使えない）。
     pub fn moves_pixels(&self) -> bool {
-        matches!(self, Op::Quick(_) | Op::Crop(_))
+        match self {
+            Op::Fill(..) | Op::Paste(..) => false,
+            Op::Quick(_) | Op::Crop(_) | Op::Resize(_) | Op::Canvas(_) | Op::Rotate(..) => true,
+        }
     }
 }
 
@@ -140,6 +174,11 @@ impl State {
                 color::rgba_from_srgb(image, &profile.color);
             }
         };
+        let own_color = |color: [u8; 4]| {
+            let mut one = RgbaImage::from_pixel(1, 1, Rgba(color));
+            own_colors(&mut one);
+            *one.get_pixel(0, 0)
+        };
         match op {
             Op::Quick(quick) => {
                 let img = &*self.image;
@@ -159,9 +198,7 @@ impl State {
                 next.image = Arc::new(part.to_image());
             }
             Op::Fill(a, color) => {
-                let mut color = RgbaImage::from_pixel(1, 1, Rgba(*color));
-                own_colors(&mut color);
-                let color = *color.get_pixel(0, 0);
+                let color = own_color(*color);
                 let mut image = (*self.image).clone();
                 for row in image.rows_mut().skip(a.y as usize).take(a.height as usize) {
                     let part = row.skip(a.x as usize).take(a.width as usize);
@@ -180,6 +217,19 @@ impl State {
                 }
                 next.image = Arc::new(image);
             }
+            Op::Resize(r) => {
+                next.dpi = r.dpi.or(self.dpi);
+                next.image = resized(&self.image, r);
+            }
+            Op::Canvas(c) => {
+                let mut image = RgbaImage::from_pixel(c.width, c.height, own_color(c.background));
+                imageops::replace(&mut image, &*self.image, c.x, c.y);
+                next.image = Arc::new(image);
+            }
+            Op::Rotate(degrees, background) => {
+                let background = own_color(*background).0;
+                next.image = Arc::new(filter::rotate(&self.image, *degrees, background));
+            }
         }
         next
     }
@@ -187,6 +237,27 @@ impl State {
     fn bytes(&self) -> u64 {
         self.image.as_raw().len() as u64
     }
+}
+
+fn resized(image: &Arc<RgbaImage>, r: &Resize) -> Arc<RgbaImage> {
+    let (width, height) = image.dimensions();
+    if (r.width, r.height) == (width, height) {
+        return image.clone();
+    }
+    let shrinks = r.width < width || r.height < height;
+    let method = if shrinks { r.shrink } else { r.enlarge };
+    let params = Params {
+        dst_width: r.width,
+        dst_height: r.height,
+        region: Region::full(r.width, r.height),
+        method,
+        linear_light: r.linear_light,
+    };
+    let out = resample::resize(image, &params);
+    Arc::new(match shrinks && r.sharpen && method != Method::Simple {
+        true => filter::sharpen(&out, 0.5, 0.6, 0.0),
+        false => out,
+    })
 }
 
 /// 画素 `top` を `under` に重ねる。
@@ -275,6 +346,8 @@ pub struct Edit {
     at: usize,
     /// 保存してある段階。
     saved: (u64, u64),
+    /// 編集を始めたときの大きさ。
+    pub original: (u32, u32),
 }
 
 impl Edit {
@@ -282,6 +355,7 @@ impl Edit {
         Self {
             doc,
             saved: (first.id, first.content),
+            original: first.image.dimensions(),
             states: VecDeque::from([first]),
             at: 0,
         }
@@ -409,6 +483,43 @@ mod tests {
         let pasted = first.apply(&Op::Paste(area(1, 1, 2, 3), big), &doc);
         let count = pasted.image.pixels().filter(|p| p[0] == 200).count();
         assert_eq!((count, pasted.image.dimensions()), (6, (6, 5)));
+    }
+
+    #[test]
+    fn resizing_and_canvas() {
+        let first = State::new(image(6, 4), Some((72.0, 72.0)));
+        let doc = Document::default();
+        let mut r = Resize {
+            width: 3,
+            height: 2,
+            shrink: Method::Integra,
+            enlarge: Method::Simple,
+            linear_light: false,
+            sharpen: true,
+            dpi: None,
+        };
+        let out = first.apply(&Op::Resize(r.clone()), &doc);
+        assert_eq!((out.image.dimensions(), out.dpi), ((3, 2), first.dpi));
+        (r.width, r.height, r.dpi) = (6, 4, Some((300.0, 300.0)));
+        let out = first.apply(&Op::Resize(r), &doc);
+        assert!(
+            Arc::ptr_eq(&out.image, &first.image),
+            "解像度だけなら、画素は分け合う"
+        );
+        assert_eq!(out.dpi, Some((300.0, 300.0)));
+        let canvas = Canvas {
+            width: 5,
+            height: 8,
+            x: -1,
+            y: 2,
+            background: [9, 8, 7, 255],
+        };
+        let out = first.apply(&Op::Canvas(canvas), &doc);
+        assert_eq!(out.image.dimensions(), (5, 8));
+        assert_eq!(out.image.get_pixel(0, 1).0, [9, 8, 7, 255]);
+        assert_eq!(out.image.get_pixel(0, 2).0, [1, 0, 0, 255]);
+        assert_eq!(out.image.get_pixel(4, 5).0, [5, 3, 0, 255]);
+        assert_eq!(out.image.get_pixel(4, 6).0, [9, 8, 7, 255]);
     }
 
     #[test]

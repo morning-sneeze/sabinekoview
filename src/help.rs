@@ -29,6 +29,9 @@ pub enum Topic {
     Save,
     Select,
     New,
+    Resize,
+    Canvas,
+    Rotate,
     SettingsView,
     SettingsBackground,
     SettingsFileName,
@@ -58,6 +61,9 @@ impl Topic {
             Topic::Save => "save",
             Topic::Select => "select",
             Topic::New => "new",
+            Topic::Resize => "resize",
+            Topic::Canvas => "canvas",
+            Topic::Rotate => "rotate",
             Topic::SettingsView => "settings-view",
             Topic::SettingsBackground => "settings-background",
             Topic::SettingsFileName => "settings-filename",
@@ -413,7 +419,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 23] = [
+    const TOPICS: [Topic; 26] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -424,6 +430,9 @@ mod tests {
         Topic::Save,
         Topic::Select,
         Topic::New,
+        Topic::Resize,
+        Topic::Canvas,
+        Topic::Rotate,
         Topic::SettingsView,
         Topic::SettingsBackground,
         Topic::SettingsFileName,

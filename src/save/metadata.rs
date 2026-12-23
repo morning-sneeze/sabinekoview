@@ -293,6 +293,30 @@ impl Tiff {
     }
 }
 
+/// 解像度だけの Exif。
+pub fn dpi_exif((x, y): (f32, f32)) -> Vec<u8> {
+    /// 項目の数、3つの項目、次の表の場所のあと。
+    const VALUES: u32 = 8 + 2 + 3 * 12 + 4;
+    let mut out = b"II*\0\x08\0\0\0\x03\0".to_vec();
+    let entries = [
+        (0x011a, RATIONAL, VALUES),
+        (0x011b, RATIONAL, VALUES + 8),
+        (0x0128, SHORT, 2),
+    ];
+    for (tag, kind, value) in entries {
+        out.extend(u16::to_le_bytes(tag));
+        out.extend(kind.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        out.extend(value.to_le_bytes());
+    }
+    out.extend([0; 4]);
+    for dpi in [x, y] {
+        out.extend(((dpi * 1000.0).round() as u32).to_le_bytes());
+        out.extend(1000u32.to_le_bytes());
+    }
+    out
+}
+
 fn adapt_exif(data: Vec<u8>, width: u32, height: u32, dpi: Option<(f32, f32)>) -> Option<Vec<u8>> {
     let big = match data.get(..4)? {
         b"MM\0*" => true,
