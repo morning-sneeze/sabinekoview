@@ -1,27 +1,50 @@
-//! ファイルの関連付け（Windows）。
+//! ファイルの関連付け（シート No.100）。
 //!
-//! 管理者権限の要らない HKEY_CURRENT_USER に、このアプリで開ける形式を登録する。
+//! Windows：管理者権限の要らない HKEY_CURRENT_USER に、このアプリで開ける形式を登録する。
 //! 既定のアプリにするのは、Windows の設定の画面で使う人が選ぶ（Windows 10 以降の決まりで、
-//! アプリからは決められない）。登録には実行ファイルの場所が入るので、移したら登録し直す。
-
-// Linux では、まだ画面を出さないので使わない。
-#![cfg_attr(not(windows), allow(dead_code))]
+//! アプリからは決められない）。
+//!
+//! Linux：使う人のフォルダーに .desktop ファイルを置く（assoc/linux.rs）。既定のアプリにもできる。
+//!
+//! どちらも、登録には実行ファイルの場所が入るので、移したら登録し直す。
 
 use std::path::Path;
+use std::sync::LazyLock;
 
-use crate::app_info::{APP_ID, APP_NAME};
+use crate::app_info::APP_NAME;
 use crate::file_list::IMAGE_EXTENSIONS;
 
-/// この OS で関連付けの画面を出すか。Linux は段階6で入れる。
-pub const SUPPORTED: bool = cfg!(windows);
+#[cfg(not(windows))]
+mod linux;
 
-const CLASSES: &str = r"Software\Classes";
-const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
+/// 登録できる書庫の拡張子。使う人が選んだときだけ登録する。
+const ARCHIVES: [&str; 9] = [
+    "zip", "cbz", "7z", "cb7", "tar", "cbt", "tgz", "tbz2", "txz",
+];
+
+/// 登録できる拡張子。画像、書庫の順。
+pub static EXTENSIONS: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| [IMAGE_EXTENSIONS, &ARCHIVES].concat());
+
+/// 最初に選んでおくもの：画像だけ。
+pub fn initial_checks() -> Vec<bool> {
+    (0..EXTENSIONS.len())
+        .map(|i| i < IMAGE_EXTENSIONS.len())
+        .collect()
+}
+
+/// `a` と `b` は、いっしょに登録するしかないか。Linux では、拡張子でなくファイルの種類で決まる。
+pub fn go_together(a: &str, b: &str) -> bool {
+    #[cfg(not(windows))]
+    return linux::mime_types(a) == linux::mime_types(b);
+    #[cfg(windows)]
+    return a == b;
+}
 
 /// 今の登録の様子。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Status {
-    /// `IMAGE_EXTENSIONS` と同じ順で、登録してあるか。
+    /// `EXTENSIONS` と同じ順で、登録してあるか。
     pub registered: Vec<bool>,
     /// 登録が、今動いている実行ファイルとは別の場所を指している。
     pub other_exe: bool,
@@ -33,114 +56,96 @@ impl Status {
     }
 }
 
-/// レジストリに書く値（HKEY_CURRENT_USER から）。名前が空なら、キーの既定の値。
-#[derive(Debug, Clone, PartialEq)]
-struct Entry {
-    key: String,
-    name: String,
-    value: String,
-}
-
-fn prog_id(ext: &str) -> String {
-    format!("{APP_NAME}.{ext}")
-}
-
-fn app_key() -> String {
-    format!(r"Software\{APP_NAME}")
-}
-
-fn capabilities_key() -> String {
-    format!(r"{}\Capabilities", app_key())
-}
-
-/// 「PCでアプリを選択する」で選んだときに Windows が使うキー。場所ではなくファイル名で決まるので、
-/// 前の場所のまま残っていると、同じ名前の実行ファイルを選び直しても開けない。
-fn application_key(exe: &Path) -> String {
-    let name = exe
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{APP_ID}.exe"));
-    format!(r"{CLASSES}\Applications\{name}")
-}
-
-fn open_with_key(ext: &str) -> String {
-    format!(r"{CLASSES}\.{ext}\OpenWithProgids")
-}
-
-fn open_command(exe: &Path) -> String {
-    format!("\"{}\" \"%1\"", exe.display())
-}
-
-fn entries(exe: &Path, extensions: &[&str]) -> Vec<Entry> {
-    let entry = |key: &str, name: &str, value: &str| Entry {
-        key: key.to_owned(),
-        name: name.to_owned(),
-        value: value.to_owned(),
-    };
-    let command = open_command(exe);
-    let icon = format!("\"{}\",0", exe.display());
-    let app = application_key(exe);
-    let capabilities = capabilities_key();
-
-    let mut out = vec![
-        entry(&app, "FriendlyAppName", APP_NAME),
-        entry(&format!(r"{app}\shell\open\command"), "", &command),
-        entry(&capabilities, "ApplicationName", APP_NAME),
-        entry(&capabilities, "ApplicationDescription", APP_NAME),
-        entry(&capabilities, "ApplicationIcon", &icon),
-        entry(REGISTERED_APPLICATIONS, APP_NAME, &capabilities),
-    ];
-    for ext in extensions {
-        let id = prog_id(ext);
-        let class = format!(r"{CLASSES}\{id}");
-        out.extend([
-            entry(&class, "", &format!("{} - {APP_NAME}", ext.to_uppercase())),
-            entry(&format!(r"{class}\DefaultIcon"), "", &icon),
-            entry(&format!(r"{class}\shell\open\command"), "", &command),
-            entry(&open_with_key(ext), &id, ""),
-            entry(
-                &format!(r"{capabilities}\FileAssociations"),
-                &format!(".{ext}"),
-                &id,
-            ),
-            entry(&format!(r"{app}\SupportedTypes"), &format!(".{ext}"), ""),
-        ]);
-    }
-    out
-}
-
+#[cfg(not(windows))]
+pub use linux::{register, set_default, status, unregister};
 #[cfg(windows)]
-pub use win::{open_settings, register, status, unregister};
+pub use win::{register, set_default, status, unregister};
 
-#[cfg(not(windows))]
-mod other {
-    use super::Status;
+// Linux では、テストでだけ使う。
+#[cfg_attr(not(windows), allow(dead_code))]
+mod registry {
+    use super::*;
+    use crate::app_info::APP_ID;
 
-    pub fn status() -> Status {
-        Status {
-            registered: vec![false; super::IMAGE_EXTENSIONS.len()],
-            other_exe: false,
+    pub const CLASSES: &str = r"Software\Classes";
+    pub const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
+
+    /// レジストリに書く値（HKEY_CURRENT_USER から）。名前が空なら、キーの既定の値。
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Entry {
+        pub key: String,
+        pub name: String,
+        pub value: String,
+    }
+
+    pub fn prog_id(ext: &str) -> String {
+        format!("{APP_NAME}.{ext}")
+    }
+
+    pub fn app_key() -> String {
+        format!(r"Software\{APP_NAME}")
+    }
+
+    pub fn capabilities_key() -> String {
+        format!(r"{}\Capabilities", app_key())
+    }
+
+    /// 「PCでアプリを選択する」で選んだときに Windows が使うキー。場所ではなくファイル名で決まるので、
+    /// 前の場所のまま残っていると、同じ名前の実行ファイルを選び直しても開けない。
+    pub fn application_key(exe: &Path) -> String {
+        let name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("{APP_ID}.exe"));
+        format!(r"{CLASSES}\Applications\{name}")
+    }
+
+    pub fn open_with_key(ext: &str) -> String {
+        format!(r"{CLASSES}\.{ext}\OpenWithProgids")
+    }
+
+    pub fn open_command(exe: &Path) -> String {
+        format!("\"{}\" \"%1\"", exe.display())
+    }
+
+    pub fn entries(exe: &Path, extensions: &[&str]) -> Vec<Entry> {
+        let entry = |key: &str, name: &str, value: &str| Entry {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            value: value.to_owned(),
+        };
+        let command = open_command(exe);
+        let icon = format!("\"{}\",0", exe.display());
+        let app = application_key(exe);
+        let capabilities = capabilities_key();
+
+        let mut out = vec![
+            entry(&app, "FriendlyAppName", APP_NAME),
+            entry(&format!(r"{app}\shell\open\command"), "", &command),
+            entry(&capabilities, "ApplicationName", APP_NAME),
+            entry(&capabilities, "ApplicationDescription", APP_NAME),
+            entry(&capabilities, "ApplicationIcon", &icon),
+            entry(REGISTERED_APPLICATIONS, APP_NAME, &capabilities),
+        ];
+        for ext in extensions {
+            let id = prog_id(ext);
+            let class = format!(r"{CLASSES}\{id}");
+            out.extend([
+                entry(&class, "", &format!("{} - {APP_NAME}", ext.to_uppercase())),
+                entry(&format!(r"{class}\DefaultIcon"), "", &icon),
+                entry(&format!(r"{class}\shell\open\command"), "", &command),
+                entry(&open_with_key(ext), &id, ""),
+                entry(
+                    &format!(r"{capabilities}\FileAssociations"),
+                    &format!(".{ext}"),
+                    &id,
+                ),
+                entry(&format!(r"{app}\SupportedTypes"), &format!(".{ext}"), ""),
+            ]);
         }
-    }
-
-    fn unsupported<T>() -> Result<T, String> {
-        Err("not supported on this OS yet".to_owned())
-    }
-
-    pub fn register(_extensions: &[&str]) -> Result<(), String> {
-        unsupported()
-    }
-
-    pub fn unregister() -> Result<(), String> {
-        unsupported()
-    }
-
-    pub fn open_settings() -> Result<(), String> {
-        unsupported()
+        out
     }
 }
-#[cfg(not(windows))]
-pub use other::{open_settings, register, status, unregister};
 
 #[cfg(windows)]
 mod win {
@@ -154,6 +159,7 @@ mod win {
     use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
     use windows::core::HSTRING;
 
+    use super::registry::*;
     use super::*;
 
     fn exe() -> Result<PathBuf, String> {
@@ -243,7 +249,7 @@ mod win {
     pub fn status() -> Status {
         let mut out = Status::default();
         let Ok(exe) = exe() else {
-            out.registered = vec![false; IMAGE_EXTENSIONS.len()];
+            out.registered = vec![false; EXTENSIONS.len()];
             return out;
         };
         let expected = open_command(&exe);
@@ -255,7 +261,7 @@ mod win {
             "",
         );
         out.other_exe = is_other(chosen.as_ref());
-        for ext in IMAGE_EXTENSIONS {
+        for ext in EXTENSIONS.iter() {
             let id = prog_id(ext);
             let command = read(&format!(r"{CLASSES}\{id}\shell\open\command"), "");
             let listed = read(&open_with_key(ext), &id).is_some();
@@ -281,7 +287,7 @@ mod win {
     }
 
     fn remove_all(exe: &Path) -> Result<(), String> {
-        for ext in IMAGE_EXTENSIONS {
+        for ext in EXTENSIONS.iter() {
             let id = prog_id(ext);
             delete_value(&open_with_key(ext), &id)?;
             delete_tree(&format!(r"{CLASSES}\{id}"))?;
@@ -292,7 +298,7 @@ mod win {
     }
 
     /// Windows の「既定のアプリ」の設定を、このアプリの画面で開く。
-    pub fn open_settings() -> Result<(), String> {
+    pub fn set_default() -> Result<(), String> {
         let uri = format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}");
         crate::os_open::shell_open(uri.as_ref())
     }
@@ -308,7 +314,7 @@ mod win {
             register(&["jpg", "png"]).unwrap();
             let s = status();
             assert!(!s.other_exe);
-            for (ext, on) in IMAGE_EXTENSIONS.iter().zip(&s.registered) {
+            for (ext, on) in EXTENSIONS.iter().zip(&s.registered) {
                 assert_eq!(*on, ["jpg", "png"].contains(ext), "{ext}");
             }
             // 選び直すと、外した拡張子は消える。
@@ -330,6 +336,7 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    use super::registry::entries;
     use super::*;
 
     #[test]

@@ -51,6 +51,11 @@ assoc-unregistered = Unregistered.
 assoc-error = Something went wrong: { $reason }
 assoc-step2 = 2. To open files with a double-click, choose { $app } as the default app in Windows Settings.
 assoc-open-settings = Open Windows Settings
+assoc-images = Images
+assoc-archives = Archives
+assoc-step2-linux = 2. To open files with a double-click, make { $app } the default app. Only the registered formats are affected.
+assoc-set-default = Make default
+assoc-default-set = Set as the default app.
 
 empty-hint = Drop an image file or an archive here, or choose File > Open
 drop-open = Drop to open

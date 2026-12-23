@@ -51,6 +51,11 @@ assoc-unregistered = 登録を解除しました。
 assoc-error = うまくいきませんでした：{ $reason }
 assoc-step2 = 2. ダブルクリックで開くようにするには、Windowsの設定で { $app } を既定のアプリに選びます。
 assoc-open-settings = Windowsの設定を開く
+assoc-images = 画像
+assoc-archives = 書庫
+assoc-step2-linux = 2. ダブルクリックで開くようにするには、{ $app } を既定のアプリにします。登録してある形式だけが対象です。
+assoc-set-default = 既定のアプリにする
+assoc-default-set = 既定のアプリにしました。
 
 empty-hint = 画像ファイルか書庫をここにドロップするか、「ファイル > 開く」で選んでください
 drop-open = ドロップして開く
