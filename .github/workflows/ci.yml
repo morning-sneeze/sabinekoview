@@ -1,10 +1,19 @@
 name: CI
 
-# CI は手で走らせるときだけ動かす（2026-12-22 決定。GitHub Actions の無料枠が少ないため）。
-# ふだんのビルドとテストは、開発用の Linux と Windows の PC で行う。
-# 走らせるときは、GitHub の Actions の画面で「CI」を選び「Run workflow」を押す。
+# PR を出すか、PR に変更を足すたびに、Windows と Linux でビルドとテストを行う。
+# 実行ファイルは、その実行結果の画面の「Artifacts」から落とせる。
+# 文書（.md）だけの変更では動かさない。
+# 手でも走らせられる（GitHub の Actions の画面で「CI」を選び「Run workflow」を押す）。
+# 手動だけに戻すときは、下の pull_request の3行を消す（非公開のリポジトリでは無料枠を使うため）。
 on:
+  pull_request:
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
+
+# 公開リポジトリなので、CI に渡す権限はコードを読むことだけにする。
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
