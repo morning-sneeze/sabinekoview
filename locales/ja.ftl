@@ -245,3 +245,15 @@ settings-history = 起動と履歴
 settings-open-last-file = 起動時に、前回終わったときのファイルを開く
 settings-save-history = 最近開いたフォルダーを保存する
 settings-history-folder-moves = 前・次のフォルダーなどで移ったフォルダーも履歴に入れる
+
+menu-sort-explorer = エクスプローラー準拠
+menu-sort-explorer-note = このフォルダーを開いているエクスプローラーのウィンドウと、同じ順に並べます。
+    エクスプローラーから開いたときは、自動でこの順になります（設定の「ファイルリスト」で変えられます）。
+    選んだあとでエクスプローラーの並びを変えたときは、もう一度選ぶと反映します。
+explorer-order-not-found = このフォルダーを開いているエクスプローラーが見つかりません
+settings-explorer-order = エクスプローラーから開いたとき、その並び順にする
+settings-explorer-order-note = 「開く」やドラッグ＆ドロップで開いたときは、「リスト > ファイルの並び順」で選んだ順にします。
+settings-instances = 多重起動とファイルのドロップ
+settings-single-instance = 多重起動しない（動いているウィンドウで開く。次の起動から）
+settings-activate-on-handover = 開いたとき、ウィンドウを手前に出す
+settings-activate-on-drop = ファイルをドロップしたとき、ウィンドウを手前に出す

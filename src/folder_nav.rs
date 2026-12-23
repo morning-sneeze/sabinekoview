@@ -43,7 +43,7 @@ impl Search {
         let (tx, rx) = channel();
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let list = Walker::new(rules, &stop)
+            let list = Walker::new(rules.clone(), &stop)
                 .find(&from, folder_move)
                 .and_then(|dir| FileList::open(&dir, &rules).ok())
                 .map(|mut list| {

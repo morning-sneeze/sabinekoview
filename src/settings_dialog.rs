@@ -100,6 +100,10 @@ macro_rules! for_each_field {
             history_folder_moves,
             save_history,
             open_last_file,
+            explorer_order,
+            allow_multiple,
+            activate_on_handover,
+            activate_on_drop,
             next_when_gone,
             watch_folder,
             list_hidden,
@@ -123,7 +127,7 @@ pub struct SettingsDialog {
 const LABEL_WIDTH: f32 = 160.0;
 const BUTTON_WIDTH: f32 = 72.0;
 const CONTENT_WIDTH: f32 = 440.0;
-const CONTENT_HEIGHT: f32 = 300.0;
+const CONTENT_HEIGHT: f32 = 320.0;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -469,6 +473,24 @@ impl SettingsDialog {
                 }
             });
         });
+        ui.add_space(8.0);
+        ui.strong(t("settings-instances"));
+        let mut single = !d.allow_multiple;
+        if ui
+            .checkbox(&mut single, t("settings-single-instance"))
+            .changed()
+        {
+            d.allow_multiple = !single;
+        }
+        ui.add_enabled_ui(single, |ui| {
+            ui.indent("instances", |ui| {
+                ui.checkbox(
+                    &mut d.activate_on_handover,
+                    t("settings-activate-on-handover"),
+                );
+            });
+        });
+        ui.checkbox(&mut d.activate_on_drop, t("settings-activate-on-drop"));
     }
 
     fn move_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
@@ -499,6 +521,11 @@ impl SettingsDialog {
     fn list_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
+        if cfg!(windows) {
+            with_hint(ui, &t("settings-explorer-order-note"), |ui| {
+                ui.checkbox(&mut d.explorer_order, t("settings-explorer-order"));
+            });
+        }
         with_hint(ui, &t("settings-watch-note"), |ui| {
             ui.checkbox(&mut d.watch_folder, t("settings-watch"));
         });

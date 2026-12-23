@@ -22,14 +22,17 @@ mod integrity;
 mod jump;
 mod loader;
 mod os_open;
+mod raise;
 mod resample;
 mod scaler;
 mod scrollbar;
 mod settings;
 mod settings_dialog;
+mod single_instance;
 mod sound;
 mod toolbar;
 mod view;
+mod view_order;
 mod webp_anim;
 mod window_pos;
 
@@ -58,18 +61,34 @@ fn main() -> eframe::Result {
     };
 
     // 最初の引数をファイル（またはフォルダー）として開く。/ で始まるオプションは段階6で扱う。
-    let initial_path = std::env::args_os()
+    let given_path = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists())
         // 隣や親のフォルダーをたどれるよう、完全なパスにする。
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
-        // 指定が無ければ、前回終わったときのファイルを開く（設定したときだけ）。
-        .or_else(|| {
-            let last = settings.last_file.as_deref();
-            last.filter(|_| settings.open_last_file)
-                .and_then(history::existing)
-        });
+        .map(|p| std::path::absolute(&p).unwrap_or(p));
+    let handover = single_instance::Handover {
+        path: given_path.clone(),
+        foreground: view_order::foreground_window(),
+    };
+
+    // 多重起動を許可しないときは、動いているウィンドウに渡して終わる。
+    let mut inbox = None;
+    if !settings.allow_multiple
+        && let Some(dir) = settings_path.as_deref().and_then(|p| p.parent())
+    {
+        match single_instance::start(dir, &handover) {
+            single_instance::Start::HandedOver => exit_now(),
+            single_instance::Start::Run(i) => inbox = i,
+        }
+    }
+
+    // 指定が無ければ、前回終わったときのファイルを開く（設定したときだけ）。
+    let initial_path = given_path.or_else(|| {
+        let last = settings.last_file.as_deref();
+        last.filter(|_| settings.open_last_file)
+            .and_then(history::existing)
+    });
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
     // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。
@@ -173,6 +192,7 @@ fn main() -> eframe::Result {
                 warnings,
                 initial_path,
                 startup,
+                app::Origin { handover, inbox },
             )))
         }),
     );
@@ -180,6 +200,19 @@ fn main() -> eframe::Result {
         write_error_log(&format!("起動できませんでした / failed to start: {e}"));
     }
     result
+}
+
+/// ウィンドウを出す前に終わる。
+fn exit_now() -> ! {
+    // Windows では、裏で GPU の準備をしている途中かもしれない。普通に終わると後片付けがそれと
+    // ぶつかることがあるので、すぐに終わらせる。
+    #[cfg(windows)]
+    // SAFETY: 自分のプロセスを終わらせるだけ。書きかけのファイルは無い。
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
 }
 
 const ICON: &[u8] = include_bytes!("../assets/icon.ico");
