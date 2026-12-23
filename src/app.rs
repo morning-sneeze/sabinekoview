@@ -16,7 +16,8 @@ use crate::anim_stream::Due;
 use crate::app_info;
 use crate::assoc;
 use crate::command::{Action, Menu, MethodSlot, NameKind, ScrollAmount, ScrollDir, Transfer};
-use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated};
+use crate::drop_zone;
+use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated, is_image_path};
 use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
 use crate::folder_watch::{self, FolderWatch, Scan};
@@ -2590,6 +2591,23 @@ impl SabiApp {
             || self.input_dialog.is_some()
     }
 
+    /// ウィンドウに重ねられているファイルを、開けそうか。
+    /// ファイル操作などのダイアログが出ているときは、ここでは開かないので、何も無いのと同じにする。
+    fn drop_state(&self, ctx: &egui::Context) -> drop_zone::State {
+        let hovered = drop_zone::hovered(ctx).filter(|_| !self.files.is_dialog_open());
+        drop_zone::State::of(hovered.as_deref(), |p| is_image_path(p) || p.is_dir())
+    }
+
+    /// ファイルをウィンドウに重ねている間、開けそうかどうかを画像の上に出す。
+    fn show_drop_overlay(&self, ui: &egui::Ui, area: Rect) {
+        let state = self.drop_state(ui.ctx());
+        let text = self.i18n.tr(match state {
+            drop_zone::State::Reject => "drop-reject",
+            _ => "drop-open",
+        });
+        drop_zone::overlay(ui.painter(), area, ui.visuals(), state, text);
+    }
+
     /// 押されたキーに割り当てられた機能（割り当ては keymap.rs）。
     fn keyboard_actions(&mut self, ctx: &egui::Context) -> Vec<Action> {
         let typing = self.is_typing();
@@ -3640,17 +3658,26 @@ impl SabiApp {
             if self.error.is_none() && loading {
                 return; // 最初の画像を読んでいる間は、案内の文字を出さない。
             }
-            let text = self
-                .error
-                .clone()
-                .unwrap_or_else(|| self.i18n.tr("empty-hint"));
-            painter.text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::proportional(16.0),
-                Color32::from_gray(160),
-            );
+            let color = Color32::from_gray(160);
+            // ファイルを重ねている間は、真ん中に別の案内が出る。
+            let covered = self.drop_state(ui.ctx()) != drop_zone::State::Idle;
+            match self.error.clone() {
+                _ if covered => {}
+                Some(error) => {
+                    let font = egui::FontId::proportional(16.0);
+                    painter.text(
+                        area.center(),
+                        egui::Align2::CENTER_CENTER,
+                        error,
+                        font,
+                        color,
+                    );
+                }
+                None => {
+                    let hint = self.i18n.tr("empty-hint");
+                    drop_zone::empty_view(&painter, area, hint, color);
+                }
+            }
             self.draw_toast(ui, &painter, area);
             return;
         };
@@ -4260,10 +4287,12 @@ impl eframe::App for SabiApp {
         self.info_panel(ui);
         self.show_popup_menu(&ctx, &mut actions);
         let grid = self.thumbs.is_grid_open();
-        egui::CentralPanel::no_frame().show(ui, |ui| match grid {
+        let view = egui::CentralPanel::no_frame().show(ui, |ui| match grid {
             true => self.thumb_grid(ui, &mut actions),
             false => self.image_view(ui, &mut actions),
         });
+        let view_area = view.response.rect;
+        self.show_drop_overlay(ui, view_area);
         self.drop_unused_thumbs();
         if auto_bars {
             self.auto_bars(&ctx, &mut actions);
