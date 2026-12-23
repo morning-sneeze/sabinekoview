@@ -56,6 +56,14 @@ jobs:
       - name: Test the save dialog (Windows)
         if: runner.os == 'Windows'
         run: cargo test --locked choosing_an_existing_file -- --ignored
+      # 本物のメニューを出して色を読む。先に、Windows のアプリの色をダークにしておく。
+      - name: Test the dark system menu (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value 0 -Type DWord
+          cargo test --locked os_menu_becomes_dark -- --ignored --nocapture
       - name: Pure Rust check (no C/C++ builds)
         shell: bash
         run: scripts/check-no-c.sh

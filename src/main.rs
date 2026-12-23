@@ -14,6 +14,8 @@ mod assoc;
 mod bookmarks;
 mod color;
 mod command;
+#[cfg(windows)]
+mod dark_menu;
 mod decode;
 mod dialog;
 mod drop_zone;

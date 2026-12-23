@@ -587,6 +587,8 @@ impl SabiApp {
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
         ctx.set_theme(egui::ThemePreference::Dark);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        #[cfg(windows)]
+        crate::dark_menu::allow();
 
         let (defs, report) = startup
             .fonts
