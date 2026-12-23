@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -20,6 +20,7 @@ use crate::first_paint::FirstPaint;
 use crate::fonts;
 use crate::i18n::{I18n, Language};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
+use crate::os_open;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
@@ -54,6 +55,8 @@ const DIALOG_SPACING: f32 = 8.0;
 const DIALOG_BUTTON_WIDTH: f32 = 72.0;
 /// 関連付けのダイアログの幅（論理ピクセル）。
 const ASSOC_DIALOG_WIDTH: f32 = 400.0;
+/// バージョン情報の幅。フォントの名前の並びは、この幅で折り返す。
+const ABOUT_DIALOG_WIDTH: f32 = 360.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
@@ -442,6 +445,8 @@ pub struct SabiApp {
     /// 全画面で始めるときの覆い（first_paint.rs）を外すまでに、全画面で描いた回数。外したら None。
     covered_frames: Option<u32>,
     about_open: bool,
+    /// 設定のフォルダーを開けなかった理由（バージョン情報に出す）。別のスレッドから書く。
+    about_error: Arc<Mutex<Option<String>>>,
     settings_dialog: Option<SettingsDialog>,
     title: String,
     wheel_accum: f32,
@@ -538,6 +543,7 @@ impl SabiApp {
             fullscreen_on_start: settings_fullscreen_on_start,
             covered_frames: (cfg!(windows) && settings_fullscreen_on_start).then_some(0),
             about_open: false,
+            about_error: Arc::default(),
             settings_dialog: None,
             title: String::new(),
             wheel_accum: 0.0,
@@ -1548,7 +1554,10 @@ impl SabiApp {
                 self.settings.language = lang;
                 self.i18n = I18n::new(Language::resolve(lang, self.os_locale.as_deref()));
             }
-            Action::ShowAbout => self.about_open = true,
+            Action::ShowAbout => {
+                self.about_open = true;
+                *self.about_error.lock().unwrap() = None;
+            }
             Action::ShowSettings => {
                 if self.settings_dialog.is_none() {
                     self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
@@ -2725,9 +2734,29 @@ impl SabiApp {
             .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                ui.set_max_width(ABOUT_DIALOG_WIDTH);
                 ui.label(text);
-                if let Some(p) = &self.settings_path {
-                    ui.label(p.display().to_string());
+                // 場所そのものは出さない（画面の画像を人に見せたとき、ユーザー名などが見えるため）。
+                if let Some(dir) = self.settings_path.as_deref().and_then(Path::parent) {
+                    ui.add_space(DIALOG_SPACING);
+                    if ui
+                        .button(self.i18n.tr("about-open-settings-folder"))
+                        .clicked()
+                    {
+                        *self.about_error.lock().unwrap() = None;
+                        let (error, ctx) = (self.about_error.clone(), ctx.clone());
+                        os_open::open_folder(dir, move |e| {
+                            *error.lock().unwrap() = Some(e);
+                            ctx.request_repaint();
+                        });
+                    }
+                    if let Some(e) = &*self.about_error.lock().unwrap() {
+                        let text = self
+                            .i18n
+                            .tr_args("about-open-folder-error", &[("reason", e)]);
+                        ui.colored_label(WARN_COLOR, text);
+                    }
+                    ui.add_space(DIALOG_SPACING);
                 }
                 ui.separator();
                 ui.small(self.font_families.join(", "));

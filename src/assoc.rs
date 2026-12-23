@@ -151,11 +151,8 @@ mod win {
         HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
         RegSetKeyValueW,
     };
-    use windows::Win32::UI::Shell::{
-        SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HSTRING, PCWSTR, w};
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+    use windows::core::HSTRING;
 
     use super::*;
 
@@ -296,26 +293,8 @@ mod win {
 
     /// Windows の「既定のアプリ」の設定を、このアプリの画面で開く。
     pub fn open_settings() -> Result<(), String> {
-        let uri = HSTRING::from(format!(
-            "ms-settings:defaultapps?registeredAppUser={APP_NAME}"
-        ));
-        // SAFETY: 文字列は呼び出しの間有効。
-        let result = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                &uri,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        // 32 以下はエラーの番号。
-        if result.0 as isize > 32 {
-            Ok(())
-        } else {
-            Err(format!("ShellExecute: {}", result.0 as isize))
-        }
+        let uri = format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}");
+        crate::os_open::shell_open(uri.as_ref())
     }
 
     #[cfg(test)]

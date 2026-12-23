@@ -72,6 +72,8 @@ menu-anim-prev-frame = 前のフレーム
 status-anim-paused = 一時停止
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+about-open-settings-folder = 設定のフォルダーを開く
+about-open-folder-error = フォルダーを開けませんでした：{ $reason }
 
 menu-view-display-option = 表示オプション
 menu-view-window-to-image = ウィンドウを画像に合わせる
