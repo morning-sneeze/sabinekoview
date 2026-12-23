@@ -1071,7 +1071,7 @@ fn smaller_levels(base: &RgbaImage, opaque: bool) -> Vec<RgbaImage> {
 }
 
 /// 透明な画素が1つも無いか。まとめて調べると速いので、1万画素ほどずつ見る。
-fn is_opaque(img: &RgbaImage) -> bool {
+pub fn is_opaque(img: &RgbaImage) -> bool {
     let alpha = u32::from_ne_bytes([0, 0, 0, 255]);
     img.as_raw().chunks(1 << 15).all(|block| {
         let and = block

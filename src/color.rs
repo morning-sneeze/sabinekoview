@@ -168,6 +168,7 @@ fn options() -> TransformOptions {
 }
 
 /// RGBA の画素を、元のプロファイルから sRGB に直す変換（アルファはそのまま）。
+#[derive(Clone)]
 pub struct ToSrgb {
     transform: Arc<Transform8BitExecutor>,
     gray: bool,

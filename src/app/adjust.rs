@@ -1,20 +1,27 @@
 //! 画像全体や範囲を加工するダイアログ（シート No.60〜No.72）。色の調整などは、画像を見ながら決められるように、
-//! 加工した画像を別のスレッドで作って、一時的に表示する。
+//! 加工した画像のうち画面に出す分だけを別のスレッドで作って、元の画像の代わりに描く。画像全体の加工は、
+//! OK を押したときに行う。
 
 use super::edit::Step;
 use super::*;
-use crate::adjust::Histogram;
-use crate::adjust_dialogs::{AdjustDialog, Kind};
+use crate::adjust::{self, Adjust, Histogram, Ready};
+use crate::adjust_dialogs::{AdjustDialog, Compare, Kind};
+use crate::color::ToSrgb;
 use crate::edit::{Document, Op, State};
 use crate::edit_dialogs::Outcome;
 use crate::print;
+use crate::resample::{self, Method, Params, Region};
+use crate::scaler;
 use crate::select::Area;
 use crate::size_dialogs::{CanvasDialog, ResizeDialog, RotateDialog};
+use image::RgbaImage;
 
 #[derive(Default)]
 pub struct Adjusting {
     dialog: Option<Dialog>,
     preview: Option<Preview>,
+    /// 仕切り線の位置（表示領域の幅に対する割合）。動かしていなければ None（真ん中）。
+    pub(super) divider: Option<f32>,
 }
 
 enum Dialog {
@@ -28,24 +35,115 @@ enum Dialog {
 #[derive(Default)]
 struct Preview {
     /// 加工する前の画像。読み終えるまで None。
-    base: Option<(Arc<Document>, State)>,
+    base: Option<Arc<Base>>,
     histogram: Option<(Option<Area>, Arc<Histogram>)>,
-    /// 加工した画像を出している間、元の表示をしまっておくところ。
-    original: Option<LoadedImage>,
-    /// 出している、加工した画像。
-    shown: Option<(Key, State)>,
+    /// 画面に出す分の、加工した画像。何も変えないなら None。
+    after: Option<Partial>,
+    /// アニメーションで、止めておくフレーム。
+    still: Option<Partial>,
     working: Option<Receiver<Result<Made, String>>>,
     /// OK を押したので、この加工ができたら決める。
-    committing: Option<Key>,
+    committing: Option<(Option<Area>, Adjust)>,
 }
 
-/// 何をした画像か。`Op` が None なら、元のまま（アニメーションのフレーム）。
-type Key = Option<(Option<Area>, crate::adjust::Adjust)>;
+/// 加工する前の画像。
+struct Base {
+    doc: Arc<Document>,
+    state: State,
+    /// 透明な画素が無い。
+    opaque: bool,
+    /// 画面の色に直す変換。
+    color: Option<ToSrgb>,
+    /// 縮めた画像。拡大していて、画面に出す分を作り直す間に、その外に敷いておく。
+    small: RgbaImage,
+}
 
+/// `Base::small` の、長いほうの辺の大きさ。
+const SMALL_SIDE: u32 = 1024;
+
+impl Base {
+    fn new((doc, state): (Arc<Document>, State)) -> Self {
+        let (width, height) = state.image.dimensions();
+        let scale = SMALL_SIDE as f32 / width.max(height) as f32;
+        let side = |v: u32| ((v as f32 * scale.min(1.0)).round() as u32).max(1);
+        let params = Params {
+            dst_width: side(width),
+            dst_height: side(height),
+            region: Region::full(side(width), side(height)),
+            method: Method::Integra,
+            linear_light: false,
+        };
+        Self {
+            opaque: loader::is_opaque(&state.image),
+            color: doc.to_srgb(),
+            small: resample::resize(&state.image, &params),
+            doc,
+            state,
+        }
+    }
+
+    /// 画面の色に直す。
+    fn show(&self, rgba: &mut [u8]) {
+        if let Some(color) = &self.color {
+            color.clone().apply(rgba);
+        }
+    }
+
+    /// `ready` は、同じ加工をしたときに用意したもの（あれば使い回す）。
+    fn make(
+        &self,
+        ctx: &egui::Context,
+        change: Key,
+        ready: Option<Arc<Ready>>,
+        key: ScaleKey,
+    ) -> Partial {
+        let by = change.as_ref().map(|(area, adjust)| (*area, adjust));
+        let image = &self.state.image;
+        let ready =
+            ready.or_else(|| by.map(|(area, adjust)| Arc::new(Ready::new(image, area, adjust))));
+        let params = &key.params;
+        let show = |p: &mut [u8]| self.show(p);
+        let out = adjust::scaled(image, ready.as_deref(), params, self.opaque, show);
+        let whole = params.region == Region::full(params.dst_width, params.dst_height);
+        let under = (!whole).then(|| {
+            let size = self.state.image.dimensions();
+            let mut small = match by {
+                Some((area, adjust)) => adjust::run_small(&self.small, size, area, adjust),
+                None => self.small.clone(),
+            };
+            self.show(&mut small);
+            let size = [small.width() as usize, small.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, &small);
+            ctx.load_texture("adjust-under", color, TextureOptions::LINEAR)
+        });
+        Partial {
+            change,
+            ready,
+            scaled: scaler::upload(ctx, &out, key),
+            under,
+        }
+    }
+}
+
+/// 加工した画像のうち、画面に出す分。
+pub(super) struct Partial {
+    change: Key,
+    ready: Option<Arc<Ready>>,
+    pub(super) scaled: Scaled,
+    /// `scaled` が画像の一部だけのとき、その外に敷く、縮めた画像。
+    pub(super) under: Option<TextureHandle>,
+}
+
+/// 何をした画像か。None なら、元のまま（アニメーションのフレーム）。
+type Key = Option<(Option<Area>, Adjust)>;
+
+/// 別のスレッドで作ったもの。
 struct Made {
-    base: (Arc<Document>, State),
+    base: Arc<Base>,
     histogram: Option<(Option<Area>, Arc<Histogram>)>,
-    image: Option<(Key, State, LoadedImage)>,
+    partial: Option<Partial>,
+    /// 決めた加工をした、画像の全体。
+    whole: Option<(State, LoadedImage)>,
 }
 
 impl Adjusting {
@@ -60,10 +158,47 @@ impl Adjusting {
             .is_some_and(|p| p.committing.is_some())
     }
 
+    /// 今の見比べ方。
+    pub(super) fn compare(&self) -> Compare {
+        match &self.dialog {
+            Some(Dialog::Adjust(d)) if d.draft.preview => d.draft.compare,
+            _ => Compare::None,
+        }
+    }
+
+    /// 変更後の画像。元のままなら None。
+    pub(super) fn after(&self) -> Option<&Partial> {
+        let preview = self.preview.as_ref()?;
+        preview.after.as_ref().or(preview.still.as_ref())
+    }
+
+    /// 変更前の画像を、表示中の画像の代わりに描くなら、それ。
+    pub(super) fn still(&self) -> Option<&Partial> {
+        self.preview.as_ref()?.still.as_ref()
+    }
+
+    /// 調整の画面を出している間の、画像の `x`, `y` の色。`before` なら変更前。表示中の画像の色で
+    /// よければ None。
+    pub(super) fn pixel(&self, x: u32, y: u32, before: bool) -> Option<[u8; 4]> {
+        let base = self.preview.as_ref()?.base.as_ref()?;
+        let shown = if before { self.still() } else { self.after() };
+        let image = &base.state.image;
+        if x >= image.width() || y >= image.height() {
+            return None;
+        }
+        let mut pixel = match &shown?.ready {
+            Some(ready) => ready.pixel(image, x, y),
+            None => image.get_pixel(x, y).0,
+        };
+        base.show(&mut pixel);
+        Some(pixel)
+    }
+
     /// 別の画像に替わったので、やめる。
     pub(super) fn forget(&mut self) {
         if self.preview.is_some() {
-            *self = Self::default();
+            self.dialog = None;
+            self.preview = None;
         }
     }
 }
@@ -116,24 +251,20 @@ impl SabiApp {
             return true;
         }
         let was_open = self.adjusting.is_open();
-        self.adjusting.dialog = None;
-        if let Some(mut preview) = self.adjusting.preview.take() {
-            self.show_original(&mut preview);
+        if let Some(Dialog::Adjust(d)) = self.adjusting.dialog.take() {
+            // 見比べ方は、やめたときも覚えておく。
+            self.settings.adjust.compare = d.draft.compare;
         }
+        drop_later(self.adjusting.preview.take());
         was_open
     }
 
-    /// 加工した画像を出していれば、元の表示に戻す。
-    fn show_original(&mut self, preview: &mut Preview) {
-        preview.shown = None;
-        if let Some(original) = preview.original.take() {
-            drop_later(self.swap_shown(original));
-        }
-    }
-
     pub(super) fn adjust_windows(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.adjusting.dialog.take() else {
+        if self.adjusting.is_committing() {
             self.follow_preview(ctx, None);
+            return;
+        }
+        let Some(mut dialog) = self.adjusting.dialog.take() else {
             return;
         };
         let (outcome, op, draft) = match &mut dialog {
@@ -166,24 +297,27 @@ impl SabiApp {
         let histogram = histogram.and_then(|p| p.histogram.as_ref());
         let histogram = histogram.filter(|h| h.0 == area).map(|h| h.1.clone());
         let outcome = d.show(ctx, &self.i18n, self.image_area, histogram.as_deref());
-        let key: Key = d.adjust().map(|adjust| (area, adjust));
+        let change: Key = d.adjust().map(|adjust| (area, adjust));
         match outcome {
             Outcome::Open => {
                 let wanted = Wanted {
                     histogram: d.needs_histogram().then_some(area),
-                    image: d.draft.preview.then_some(key),
+                    change: d.draft.preview.then_some(change),
                 };
                 self.adjusting.dialog = Some(dialog);
                 self.follow_preview(ctx, Some(wanted));
             }
             Outcome::Close => {
+                self.adjusting.dialog = Some(dialog);
                 self.close_adjusting();
             }
             Outcome::Go => {
                 self.settings.adjust = d.draft.clone();
-                match (&mut self.adjusting.preview, key) {
-                    (Some(preview), key @ Some(_)) => {
-                        preview.committing = Some(key);
+                match (&mut self.adjusting.preview, change) {
+                    (Some(preview), change @ Some(_)) => {
+                        preview.committing = change;
+                        // できるまで、見比べ方を変えずに待つ。
+                        self.adjusting.dialog = Some(dialog);
                         self.follow_preview(ctx, None);
                     }
                     _ => {
@@ -199,34 +333,29 @@ impl SabiApp {
         let Some(mut preview) = self.adjusting.preview.take() else {
             return;
         };
-        let wanted = match &preview.committing {
-            Some(key) => Wanted {
-                histogram: None,
-                image: Some(key.clone()),
-            },
-            None => wanted.unwrap_or_default(),
-        };
         if let Some(rx) = &preview.working {
             match rx.try_recv() {
                 Ok(Ok(made)) => {
                     preview.working = None;
+                    if let Some((state, image)) = made.whole {
+                        self.adjusting.dialog = None;
+                        let old = self.swap_shown(image);
+                        let base = (made.base.doc.clone(), made.base.state.clone());
+                        self.editing.adopt(base, state, &self.settings.edit);
+                        drop_later((old, preview, made.base));
+                        return;
+                    }
                     preview.base = Some(made.base);
                     preview.histogram = made.histogram.or(preview.histogram);
                     // 作っている間に値が変わっていても、動かしている手に付いてくるように出す。
-                    if let Some((key, state, image)) = made.image
-                        && wanted.image.is_some()
-                    {
-                        let old = self.swap_shown(image);
-                        match preview.original {
-                            Some(_) => drop_later(old),
-                            None => preview.original = old,
-                        }
-                        preview.shown = Some((key, state));
+                    match made.partial {
+                        Some(p) if p.change.is_some() => preview.after = Some(p),
+                        Some(p) => preview.still = Some(p),
+                        None => {}
                     }
                 }
                 Err(TryRecvError::Empty) => {}
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                    self.show_original(&mut preview);
                     self.adjusting.dialog = None;
                     let args = [("reason", "stopped")];
                     self.show_toast(ctx, self.i18n.tr_args("edit-error", &args));
@@ -234,77 +363,118 @@ impl SabiApp {
                 }
             }
         }
-        if let Some(key) = &preview.committing
-            && preview.shown.as_ref().is_some_and(|s| s.0 == *key)
-        {
-            if let (Some(base), Some((_, state))) = (preview.base, preview.shown) {
-                self.editing.adopt(base, state, &self.settings.edit);
+        let committing = preview.committing.clone();
+        let mut work = Work::default();
+        if committing.is_some() {
+            work.whole = committing;
+        } else {
+            let wanted = wanted.unwrap_or_default();
+            // 何も変えないなら、元の画像を描く。ただし、動いているものは、加工するフレームで止めておく。
+            let animated = self.image.as_ref().is_some_and(|img| img.stream.is_some());
+            if !matches!(wanted.change, Some(Some(_))) {
+                preview.after = None;
             }
-            drop_later(preview.original);
-            return;
+            if wanted.change.is_none() || !animated {
+                preview.still = None;
+            }
+            let known = preview.histogram.as_ref().map(|h| h.0);
+            work.histogram = wanted.histogram.filter(|area| known != Some(*area));
+            if let Some(change) = wanted.change {
+                let plan = self.plan_now(ctx);
+                let stale = |p: &Option<Partial>, change: &Key| match (p, &plan) {
+                    (Some(p), Some(plan)) => {
+                        let moved = !same_view(&p.scaled.key.params, plan);
+                        p.change != *change || (moved && !self.fast_zoom)
+                    }
+                    (None, Some(_)) => true,
+                    (_, None) => false,
+                };
+                let next = if change.is_some() && stale(&preview.after, &change) {
+                    Some(change)
+                } else {
+                    (animated && stale(&preview.still, &None)).then_some(None)
+                };
+                work.partial = next.zip(plan.map(|p| p.params)).map(|(change, params)| {
+                    let same = preview.after.as_ref().filter(|p| p.change == change);
+                    let ready = same.and_then(|p| p.ready.clone());
+                    (change, ready, params)
+                });
+            }
         }
-        // 何も変えないなら、元の表示に戻す。ただし、動いているものは、加工するフレームで止めておく。
-        let animated = preview.original.as_ref().or(self.image.as_ref());
-        let animated = animated.is_some_and(|img| img.stream.is_some());
-        let image = wanted.image.filter(|key| key.is_some() || animated);
-        if image.is_none() {
-            self.show_original(&mut preview);
-        }
-        let image = image.filter(|key| preview.shown.as_ref().is_none_or(|s| s.0 != *key));
-        let known = preview.histogram.as_ref().map(|h| h.0);
-        let histogram = wanted.histogram.filter(|area| known != Some(*area));
         if preview.working.is_none()
             && !self.editing.is_working()
-            && (preview.base.is_none() || image.is_some() || histogram.is_some())
+            && (preview.base.is_none() || work.is_needed())
         {
-            preview.working = self.start_preview(ctx, preview.base.clone(), histogram, image);
+            preview.working = self.start_preview(ctx, preview.base.clone(), work);
         }
         self.adjusting.preview = Some(preview);
+    }
+
+    /// 今の表示に合わせた、拡大縮小の計画。見えていなければ None。
+    fn plan_now(&self, ctx: &egui::Context) -> Option<ScalePlan> {
+        let rules = self.scale_rules(ctx);
+        let img = self.image.as_ref()?;
+        let rect = snap_rect(self.image_rect(ctx)?, rules.ppp);
+        let manual = self.view.manual_zoom.is_some();
+        rules.plan((img.width, img.height), rect, self.image_area, manual)
     }
 
     fn start_preview(
         &self,
         ctx: &egui::Context,
-        base: Option<(Arc<Document>, State)>,
-        histogram: Option<Option<Area>>,
-        wanted: Option<Key>,
+        base: Option<Arc<Base>>,
+        work: Work,
     ) -> Option<Receiver<Result<Made, String>>> {
-        let base = base.or_else(|| self.editing.current());
-        let opener = match base {
+        let current = match base {
             Some(_) => None,
-            None => Some(self.opener(ctx)?),
+            None => self.editing.current(),
         };
-        let look = self.image.as_ref()?.look();
+        let opener = match (&base, &current) {
+            (None, None) => Some(self.opener(ctx)?),
+            _ => None,
+        };
+        let img = self.image.as_ref()?;
+        let (path, version, look) = (img.path.clone(), img.version, img.look());
         let options = self.load_options(ctx);
-        let prescale = self.prescale_same(ctx);
+        // OK のあとは、見比べるのをやめて、表示領域の全体に出す。
+        let prescale = self.prescale_same(ctx, self.view_area);
         let (tx, rx) = channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             let make = || {
-                let base = match (base, opener) {
-                    (Some(base), _) => base,
-                    (None, Some(opener)) => opener.open().map(|(d, s)| (Arc::new(d), s))?,
-                    (None, None) => return Err("no image".to_owned()),
+                let base = match (base, current, opener) {
+                    (Some(base), ..) => base,
+                    (None, Some(current), _) => Arc::new(Base::new(current)),
+                    (None, None, Some(opener)) => {
+                        let (doc, state) = opener.open()?;
+                        Arc::new(Base::new((Arc::new(doc), state)))
+                    }
+                    (None, None, None) => return Err("no image".to_owned()),
                 };
-                let (doc, state) = &base;
-                let histogram =
-                    histogram.map(|area| (area, Arc::new(Histogram::of(&state.image, area))));
-                let image = wanted.map(|key| {
-                    let state = match &key {
-                        Some((area, adjust)) => {
-                            state.apply(&Op::Adjust(*area, adjust.clone()), doc)
-                        }
-                        None => state.clone(),
+                let histogram = work.histogram.map(|area| {
+                    let histogram = Histogram::of(&base.state.image, area);
+                    (area, Arc::new(histogram))
+                });
+                let partial = work.partial.map(|(change, ready, params)| {
+                    let key = ScaleKey {
+                        path,
+                        version,
+                        params,
                     };
-                    let shown = doc.shown(&state.image);
+                    base.make(&repaint, change, ready, key)
+                });
+                let whole = work.whole.map(|(area, adjust)| {
+                    let state = base.state.apply(&Op::Adjust(area, adjust), &base.doc);
+                    let shown = base.doc.shown(&state.image);
                     let image =
                         loader::from_pixels(&repaint, look, state.id, shown, &options, &prescale);
-                    (key, state, image)
+                    (state, image)
                 });
                 Ok(Made {
                     base,
                     histogram,
-                    image,
+                    partial,
+                    whole,
                 })
             };
             let _ = tx.send(loader::catch_panic(make));
@@ -319,10 +489,27 @@ impl SabiApp {
 struct Wanted {
     /// この範囲の、値ごとの画素の数。
     histogram: Option<Option<Area>>,
-    image: Option<Key>,
+    /// 画面に出す加工。出さないなら None。
+    change: Option<Key>,
+}
+
+/// 別のスレッドで作るもの。
+#[derive(Default)]
+struct Work {
+    histogram: Option<Option<Area>>,
+    /// 画面に出す分と、その加工のために前に用意したもの。
+    partial: Option<(Key, Option<Arc<Ready>>, Params)>,
+    /// 決めた加工をした、画像の全体。
+    whole: Option<(Option<Area>, Adjust)>,
+}
+
+impl Work {
+    fn is_needed(&self) -> bool {
+        self.histogram.is_some() || self.partial.is_some() || self.whole.is_some()
+    }
 }
 
 /// 大きなメモリの解放は時間がかかるので、画面のスレッドでは行わない。
-fn drop_later(image: Option<LoadedImage>) {
-    std::thread::spawn(move || drop(image));
+fn drop_later<T: Send + 'static>(unneeded: T) {
+    std::thread::spawn(move || drop(unneeded));
 }

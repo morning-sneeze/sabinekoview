@@ -10,7 +10,7 @@ use crate::file_dialogs::{name_of, take_enter};
 use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::save::{Failure, Format, PngFilter, SaveSettings, Transparency};
-use crate::settings_dialog::{row, with_hint};
+use crate::settings_dialog::{row, steady, with_hint};
 
 const WIDTH: f32 = 450.0;
 /// 形式ごとの設定の高さ。形式を替えても、画面の大きさを変えない。
@@ -111,7 +111,7 @@ impl SaveDialog {
             Format::Jpeg => {
                 with_hint(ui, &t("save-jpeg-quality-note"), |ui| {
                     row(ui, &t("save-jpeg-quality"), |ui| {
-                        ui.add(egui::Slider::new(&mut d.jpeg_quality, 1..=100));
+                        steady(ui, "100", egui::Slider::new(&mut d.jpeg_quality, 1..=100));
                     });
                 });
                 with_hint(ui, &t("save-jpeg-subsampling-note"), |ui| {

@@ -368,7 +368,9 @@ impl SettingsDialog {
         ui.checkbox(&mut d.checker_tile, t("settings-checker-tile"));
         ui.add_enabled_ui(d.checker_tile, |ui| {
             row(ui, &t("settings-checker-size"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "256.0 px",
                     egui::DragValue::new(&mut d.checker_size)
                         .range(1.0..=256.0)
                         .speed(0.5)
@@ -413,7 +415,9 @@ impl SettingsDialog {
                 });
         });
         row(ui, &t("settings-filename-size"), |ui| {
-            ui.add(
+            steady(
+                ui,
+                "96.0 px",
                 egui::DragValue::new(&mut d.filename_size)
                     .range(6.0..=96.0)
                     .speed(0.5)
@@ -466,17 +470,29 @@ impl SettingsDialog {
             }
             ui.add_enabled_ui(d.start_custom, |ui| {
                 row(ui, &t("settings-start-xy"), |ui| {
-                    ui.add(egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "));
-                    ui.add(egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "));
+                    steady(
+                        ui,
+                        "X -99999",
+                        egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "),
+                    );
+                    steady(
+                        ui,
+                        "Y -99999",
+                        egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "),
+                    );
                 });
                 row(ui, &t("settings-start-size"), |ui| {
-                    ui.add(
+                    steady(
+                        ui,
+                        "W 16384",
                         egui::DragValue::new(&mut d.start_width)
                             .range(200.0..=16384.0)
                             .speed(1.0)
                             .prefix("W "),
                     );
-                    ui.add(
+                    steady(
+                        ui,
+                        "H 16384",
                         egui::DragValue::new(&mut d.start_height)
                             .range(150.0..=16384.0)
                             .speed(1.0)
@@ -516,7 +532,9 @@ impl SettingsDialog {
         let d = &mut self.draft;
         with_hint(ui, &t("settings-skip-note"), |ui| {
             row(ui, &t("settings-skip-count"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "9999",
                     egui::DragValue::new(&mut d.skip_count)
                         .range(1..=9999)
                         .speed(0.1),
@@ -642,7 +660,9 @@ impl SettingsDialog {
         with_hint(ui, &t("settings-undo-note"), |ui| {
             ui.strong(t("menu-edit-undo"));
             row(ui, &t("settings-undo-steps"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "1000",
                     egui::DragValue::new(&mut e.undo_steps)
                         .range(0..=1000)
                         .speed(0.1),
@@ -650,7 +670,11 @@ impl SettingsDialog {
             });
             row(ui, &t("settings-undo-memory"), |ui| {
                 let memory = egui::DragValue::new(&mut e.undo_memory);
-                ui.add(memory.range(0..=65_536).speed(4.0).suffix(" MB"));
+                steady(
+                    ui,
+                    "65536 MB",
+                    memory.range(0..=65_536).speed(4.0).suffix(" MB"),
+                );
             });
         });
     }
@@ -852,6 +876,30 @@ pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
     .inner
 }
 
+/// 数値の欄を、`widest`（入りうるいちばん長い値）が入る幅で出す。値やフォントが変わっても、
+/// 欄やウィンドウの幅が変わらない。
+pub fn steady(ui: &mut egui::Ui, widest: &str, widget: impl egui::Widget) -> egui::Response {
+    let font = ui.style().drag_value_text_style.resolve(ui.style());
+    let text = ui.fonts_mut(|f| {
+        // 数字の幅が違うフォントでは、いちばん広い数字で数える。
+        let digit = ('0'..='9')
+            .map(|c| f.glyph_width(&font, c))
+            .fold(0.0, f32::max);
+        let width = |c: char| match c {
+            '0'..='9' => digit,
+            '-' => f.glyph_width(&font, '-').max(f.glyph_width(&font, '−')),
+            c => f.glyph_width(&font, c),
+        };
+        widest.chars().map(width).sum::<f32>()
+    });
+    let default = ui.spacing().interact_size.x;
+    let width = (text + ui.spacing().button_padding.x * 2.0).ceil() + 1.0;
+    ui.spacing_mut().interact_size.x = default.max(width);
+    let response = ui.add(widget);
+    ui.spacing_mut().interact_size.x = default;
+    response
+}
+
 /// 見出しをそろえた1行。
 pub fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
@@ -876,11 +924,12 @@ fn limited_percent(
     value: &mut u32,
     range: std::ops::RangeInclusive<u32>,
 ) {
+    let widest = format!("{} %", range.end());
     if enabled {
-        ui.add(percent(value, range));
+        steady(ui, &widest, percent(value, range));
     } else {
         let mut shown = (*value).max(*range.start());
-        ui.add_enabled(false, percent(&mut shown, range));
+        ui.add_enabled_ui(false, |ui| steady(ui, &widest, percent(&mut shown, range)));
     }
 }
 

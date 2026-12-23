@@ -295,7 +295,7 @@ impl SabiApp {
             let look = img.look();
             let base = (img.path.clone(), img.version);
             let options = self.load_options(ctx);
-            let prescale = self.prescale_same(ctx);
+            let prescale = self.prescale_same(ctx, self.image_area);
             let (tx, rx) = channel();
             let repaint = ctx.clone();
             std::thread::spawn(move || {
@@ -336,9 +336,9 @@ impl SabiApp {
     }
 
     /// 今の倍率と位置のまま描き直すときの、画面用の拡大縮小の条件。
-    pub(super) fn prescale_same(&self, ctx: &egui::Context) -> PrescaleFn {
+    pub(super) fn prescale_same(&self, ctx: &egui::Context, area: Rect) -> PrescaleFn {
         let rules = self.scale_rules(ctx);
-        let (area, fit, view) = (self.image_area, self.fit(), self.view);
+        let (fit, view) = (self.fit(), self.view);
         Arc::new(move |width, height| {
             let mut view = view;
             let rect = view.image_rect(vec2(width as f32, height as f32), area, &fit);

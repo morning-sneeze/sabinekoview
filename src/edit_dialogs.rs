@@ -10,7 +10,7 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::save_dialog::button;
 use crate::select::{Area, CustomUnit};
-use crate::settings_dialog::row;
+use crate::settings_dialog::{row, steady};
 
 const WIDTH: f32 = 340.0;
 const SPACING: f32 = 8.0;
@@ -76,7 +76,7 @@ impl AreaDialog {
             let (mut right, mut bottom) = area.last();
             let number = |ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32| {
                 let drag = egui::DragValue::new(value).range(min..=max).speed(1.0);
-                ui.add(drag).changed()
+                steady(ui, &max.to_string(), drag).changed()
             };
             row(ui, &t("select-horizontal"), |ui| {
                 if number(ui, &mut area.x, 0, size.0 - 1) {
@@ -132,7 +132,11 @@ impl UnitDialog {
                 ui.strong(t(key));
                 for (n, key) in value.iter_mut().zip(["select-unit-x", "select-unit-y"]) {
                     row(ui, &t(key), |ui| {
-                        ui.add(egui::DragValue::new(n).range(1..=4096).speed(0.1));
+                        steady(
+                            ui,
+                            "4096",
+                            egui::DragValue::new(n).range(1..=4096).speed(0.1),
+                        );
                         for preset in [1, 8, 16] {
                             ui.selectable_value(n, preset, preset.to_string());
                         }
@@ -193,9 +197,17 @@ impl NewDialog {
         let open = dialog::show(ctx, i18n, t("new-title"), Some(Topic::New), |ui| {
             ui.set_width(WIDTH);
             row(ui, &t("new-size"), |ui| {
-                ui.add(egui::DragValue::new(&mut d.width).range(1..=MAX_SIDE));
+                steady(
+                    ui,
+                    &MAX_SIDE.to_string(),
+                    egui::DragValue::new(&mut d.width).range(1..=MAX_SIDE),
+                );
                 ui.label("×");
-                ui.add(egui::DragValue::new(&mut d.height).range(1..=MAX_SIDE));
+                steady(
+                    ui,
+                    &MAX_SIDE.to_string(),
+                    egui::DragValue::new(&mut d.height).range(1..=MAX_SIDE),
+                );
             });
             row(ui, &t("new-memory"), |ui| {
                 ui.label(human_size(u64::from(d.width) * u64::from(d.height) * 4));

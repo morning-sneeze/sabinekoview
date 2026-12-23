@@ -147,7 +147,7 @@ You can turn and flip the current image and save it. The original file does not 
 
 ### Select an area {#select}
 
-Turn on "Edit > Selection mode" and drag over the image to select an area. Drag inside the area to move it, and drag its edges or corners to resize it. Press outside the area to clear it. Choose "Selection mode" again to go back to normal.
+Turn on "Edit > Selection mode" and drag over the image to select an area. Drag inside the area to move it, and drag the white handles on its corners and edges to resize it. You can also grab an edge anywhere between the handles. Press outside the area to clear it. Choose "Selection mode" again to go back to normal.
 
 - "Cut" copies the selected area to the clipboard and makes it transparent (or fills it with a color).
 - "Copy" copies the selected area to the clipboard, or the whole image when nothing is selected.
@@ -203,11 +203,14 @@ You can watch the image while you make this and the following adjustments. If an
 | {=levels-output} | The values the darkest and brightest parts get. Swapping them inverts light and dark. |
 | {=levels-each} | Sets red, green and blue separately, for example to remove a color cast. |
 | {=levels-auto} | Stretches the used range to the full range. "Auto contrast" and "Auto levels" (red, green and blue separately) do this directly from the menu. |
-| {=adjust-preview} | When off, the original image is shown, so that you can compare. |
+| {=adjust-preview} | When off, the original image is shown. |
+| {=adjust-compare} | How the image before and after the change is shown. "Divider" shows the image before the change to the left of a line, and the image after it to the right. Drag the line to move it. "Side by side" shows both images next to each other at the current zoom. Drag either image to see the parts that do not fit; both move together, and zoom together too. |
+
+The buttons marked "<<" return only that item to the initial value written on the button. "Reset" returns all items.
 
 ### Brightness {#brightness}
 
-"Image > Brightness" changes the brightness and the contrast. Gamma changes only the midtones and leaves black and white as they are.
+"Image > Brightness" changes the brightness and the contrast, from -255 to 255. The brightness is added to the pixel values as it is. A contrast of -255 makes everything gray, and 255 leaves only black and white. Gamma changes only the midtones and leaves black and white as they are.
 
 ### Hue {#hue}
 

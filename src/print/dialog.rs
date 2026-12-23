@@ -1,5 +1,6 @@
 //! 印刷の画面。
 
+use crate::settings_dialog::steady;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -396,14 +397,13 @@ fn decimals(unit: Unit) -> usize {
 /// 長さの入力欄。`mm` と `min` は mm で渡す。変えたら true。
 fn length(ui: &mut egui::Ui, mm: &mut f32, unit: Unit, min: f32) -> bool {
     let mut value = *mm / unit.mm();
-    let changed = ui
-        .add(
-            egui::DragValue::new(&mut value)
-                .range(min / unit.mm()..=MAX_LENGTH / unit.mm())
-                .speed(0.2 / unit.mm())
-                .max_decimals(decimals(unit)),
-        )
-        .changed();
+    let decimals = decimals(unit);
+    let widest = format!("{:.decimals$}", MAX_LENGTH / unit.mm());
+    let drag = egui::DragValue::new(&mut value)
+        .range(min / unit.mm()..=MAX_LENGTH / unit.mm())
+        .speed(0.2 / unit.mm())
+        .max_decimals(decimals);
+    let changed = steady(ui, &widest, drag).changed();
     if changed {
         *mm = value * unit.mm();
     }

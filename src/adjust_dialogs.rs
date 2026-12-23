@@ -10,7 +10,7 @@ use crate::dialog;
 use crate::edit_dialogs::{Outcome, buttons, finish};
 use crate::help::Topic;
 use crate::i18n::I18n;
-use crate::settings_dialog::{row, with_hint};
+use crate::settings_dialog::{row, steady, with_hint};
 
 const SPACING: f32 = 8.0;
 /// 値1つを2点の幅で描く。
@@ -20,13 +20,36 @@ const GRAPH_HEIGHT: f32 = 110.0;
 const HANDLE: f32 = 7.0;
 const WIDTH: f32 = GRAPH_WIDTH + HANDLE * 2.0;
 const SLIDER_WIDTH: f32 = 260.0;
+/// 「色彩を統一」を付けたときの、始めの鮮やかさ。
+const UNIFIED_SATURATION: f32 = 25.0;
 const GAMMA: std::ops::RangeInclusive<f32> = 0.1..=9.99;
+
+/// 変更前と変更後の見比べ方。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Compare {
+    #[default]
+    None,
+    /// 1枚の画像を仕切り線で分け、左を変更前にする。
+    Line,
+    /// 左に変更前、右に変更後を並べる。
+    Side,
+}
+
+impl Compare {
+    pub const ALL: [(Compare, &'static str); 3] = [
+        (Compare::None, "compare-none"),
+        (Compare::Line, "compare-line"),
+        (Compare::Side, "compare-side"),
+    ];
+}
 
 /// 次に出したときのために覚えておく設定。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AdjustSettings {
     pub preview: bool,
+    pub compare: Compare,
     pub gray: GrayMethod,
     pub sharpen: Sharpen,
     pub blur: Blur,
@@ -36,6 +59,7 @@ impl Default for AdjustSettings {
     fn default() -> Self {
         Self {
             preview: true,
+            compare: Compare::default(),
             gray: GrayMethod::default(),
             sharpen: Sharpen::default(),
             blur: Blur::default(),
@@ -154,40 +178,74 @@ impl AdjustDialog {
                 Kind::Levels => self.levels(ui, i18n, histogram),
                 Kind::Brightness => {
                     let b = &mut self.brightness;
+                    let range = [-Brightness::MAX, Brightness::MAX];
+                    let default = Brightness::default();
                     slider(
                         ui,
-                        &t("brightness-brightness"),
+                        i18n,
+                        "brightness-brightness",
                         &mut b.brightness,
-                        -100.0,
-                        100.0,
+                        range,
+                        default.brightness,
                     );
                     slider(
                         ui,
-                        &t("brightness-contrast"),
+                        i18n,
+                        "brightness-contrast",
                         &mut b.contrast,
-                        -100.0,
-                        100.0,
+                        range,
+                        default.contrast,
                     );
                     row(ui, &t("brightness-gamma"), |ui| {
                         // 対数にすると、ちょうど真ん中が 1 になる。
                         let slider = Slider::new(&mut b.gamma, 0.4..=2.5).logarithmic(true);
-                        ui.add(slider.fixed_decimals(2));
+                        steady(ui, "2.50", slider.fixed_decimals(2));
+                        back(
+                            ui,
+                            i18n,
+                            format!("{:.2}", default.gamma),
+                            &mut b.gamma,
+                            default.gamma,
+                        );
                     });
                 }
                 Kind::Hue => self.hue(ui, i18n),
                 Kind::Sharpen => {
                     let s = &mut self.draft.sharpen;
-                    radius(ui, &t("sharpen-radius"), &mut s.radius);
-                    percent(ui, &t("sharpen-amount"), &mut s.amount, 500.0);
+                    let default = Sharpen::default();
+                    radius(ui, i18n, &mut s.radius, default.radius);
+                    percent(
+                        ui,
+                        i18n,
+                        "sharpen-amount",
+                        &mut s.amount,
+                        500.0,
+                        default.amount,
+                    );
                     with_hint(ui, &t("sharpen-threshold-note"), |ui| {
-                        slider(ui, &t("sharpen-threshold"), &mut s.threshold, 0.0, 255.0);
+                        slider(
+                            ui,
+                            i18n,
+                            "sharpen-threshold",
+                            &mut s.threshold,
+                            [0.0, 255.0],
+                            default.threshold,
+                        );
                     });
                 }
                 Kind::Blur => {
                     let b = &mut self.draft.blur;
-                    radius(ui, &t("sharpen-radius"), &mut b.radius);
+                    let default = Blur::default();
+                    radius(ui, i18n, &mut b.radius, default.radius);
                     with_hint(ui, &t("blur-transparency-note"), |ui| {
-                        percent(ui, &t("blur-transparency"), &mut b.transparency, 100.0);
+                        percent(
+                            ui,
+                            i18n,
+                            "blur-transparency",
+                            &mut b.transparency,
+                            100.0,
+                            default.transparency,
+                        );
                     });
                 }
             }
@@ -197,6 +255,13 @@ impl AdjustDialog {
                 if ui.button(t("adjust-reset")).clicked() {
                     self.reset();
                 }
+            });
+            ui.add_enabled_ui(self.draft.preview, |ui| {
+                row(ui, &t("adjust-compare"), |ui| {
+                    for (compare, key) in Compare::ALL {
+                        ui.radio_value(&mut self.draft.compare, compare, t(key));
+                    }
+                });
             });
             outcome = buttons(ui, i18n, "button-ok", true);
         });
@@ -226,19 +291,34 @@ impl AdjustDialog {
     fn hue(&mut self, ui: &mut Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let h = &mut self.hue;
-        let (hues, least) = match h.unify {
-            true => ((0.0, 360.0), 0.0),
-            false => ((-180.0, 180.0), -100.0),
+        let (hues, least, saturation) = match h.unify {
+            true => ([0.0, 360.0], 0.0, UNIFIED_SATURATION),
+            false => ([-180.0, 180.0], -100.0, 0.0),
         };
-        slider(ui, &t("hue-hue"), &mut h.hue, hues.0, hues.1);
-        slider(ui, &t("hue-saturation"), &mut h.saturation, least, 100.0);
-        slider(ui, &t("hue-lightness"), &mut h.lightness, -100.0, 100.0);
+        let saturations = [least, 100.0];
+        slider(ui, i18n, "hue-hue", &mut h.hue, hues, 0.0);
+        slider(
+            ui,
+            i18n,
+            "hue-saturation",
+            &mut h.saturation,
+            saturations,
+            saturation,
+        );
+        slider(
+            ui,
+            i18n,
+            "hue-lightness",
+            &mut h.lightness,
+            [-100.0, 100.0],
+            0.0,
+        );
         ui.add_space(SPACING);
         with_hint(ui, &t("hue-unify-note"), |ui| {
             if ui.checkbox(&mut h.unify, t("hue-unify")).changed() {
                 // 範囲も意味も変わるので、使いやすい値から始める。
                 h.hue = 0.0;
-                h.saturation = if h.unify { 25.0 } else { 0.0 };
+                h.saturation = if h.unify { UNIFIED_SATURATION } else { 0.0 };
             }
         });
         with_hint(ui, &t("hue-gray-note"), |ui| {
@@ -292,15 +372,22 @@ impl AdjustDialog {
             None => {}
         }
         row(ui, &t("levels-input"), |ui| {
-            ui.add(DragValue::new(&mut level.black).range(0..=level.white - 1));
-            ui.add(
-                DragValue::new(&mut level.gamma)
-                    .range(GAMMA)
-                    .speed(0.01)
-                    .fixed_decimals(2),
-            )
-            .on_hover_text(t("brightness-gamma"));
-            ui.add(DragValue::new(&mut level.white).range(level.black + 1..=255));
+            let black = DragValue::new(&mut level.black).range(0..=level.white - 1);
+            steady(ui, "255", black);
+            let gamma = DragValue::new(&mut level.gamma).range(GAMMA);
+            steady(ui, "9.99", gamma.speed(0.01).fixed_decimals(2))
+                .on_hover_text(t("brightness-gamma"));
+            let white = DragValue::new(&mut level.white).range(level.black + 1..=255);
+            steady(ui, "255", white);
+            let mut now = (level.black, level.gamma, level.white);
+            back(
+                ui,
+                i18n,
+                "0 / 1.00 / 255".to_owned(),
+                &mut now,
+                (0, 1.0, 255),
+            );
+            (level.black, level.gamma, level.white) = now;
         });
         ui.add_space(SPACING);
         gradient(ui);
@@ -318,8 +405,11 @@ impl AdjustDialog {
         }
         with_hint(ui, &t("levels-output-note"), |ui| {
             row(ui, &t("levels-output"), |ui| {
-                ui.add(DragValue::new(&mut level.low));
-                ui.add(DragValue::new(&mut level.high));
+                steady(ui, "255", DragValue::new(&mut level.low));
+                steady(ui, "255", DragValue::new(&mut level.high));
+                let mut now = (level.low, level.high);
+                back(ui, i18n, "0 / 255".to_owned(), &mut now, (0, 255));
+                (level.low, level.high) = now;
             });
         });
         ui.add_space(SPACING);
@@ -334,29 +424,45 @@ impl AdjustDialog {
     }
 }
 
-/// 名前と、1 きざみのスライダー。
-fn slider(ui: &mut Ui, label: &str, value: &mut f32, min: f32, max: f32) {
-    row(ui, label, |ui| {
-        ui.add(Slider::new(value, min..=max).step_by(1.0).fixed_decimals(0));
+/// 名前と、1 きざみのスライダーと、`default` に戻すボタン。
+fn slider(ui: &mut Ui, i18n: &I18n, label: &str, value: &mut f32, range: [f32; 2], default: f32) {
+    let [min, max] = range;
+    let widest = [min, max].map(|v| format!("{v:.0}"));
+    let widest = widest.iter().max_by_key(|s| s.len()).cloned();
+    row(ui, &i18n.tr(label), |ui| {
+        let slider = Slider::new(value, min..=max).step_by(1.0).fixed_decimals(0);
+        steady(ui, &widest.unwrap_or_default(), slider);
+        back(ui, i18n, format!("{default:.0}"), value, default);
     });
 }
 
-fn percent(ui: &mut Ui, label: &str, value: &mut f32, max: f32) {
-    row(ui, label, |ui| {
-        ui.add(
-            Slider::new(value, 0.0..=max)
-                .step_by(1.0)
-                .fixed_decimals(0)
-                .suffix(" %"),
-        );
+fn percent(ui: &mut Ui, i18n: &I18n, label: &str, value: &mut f32, max: f32, default: f32) {
+    row(ui, &i18n.tr(label), |ui| {
+        let slider = Slider::new(value, 0.0..=max).step_by(1.0);
+        let slider = slider.fixed_decimals(0).suffix(" %");
+        steady(ui, &format!("{max:.0} %"), slider);
+        back(ui, i18n, format!("{default:.0} %"), value, default);
     });
 }
 
-fn radius(ui: &mut Ui, label: &str, value: &mut f32) {
-    row(ui, label, |ui| {
+fn radius(ui: &mut Ui, i18n: &I18n, value: &mut f32, default: f32) {
+    row(ui, &i18n.tr("sharpen-radius"), |ui| {
         let slider = Slider::new(value, 0.1..=100.0).logarithmic(true);
-        ui.add(slider.fixed_decimals(1));
+        steady(ui, "100.0", slider.fixed_decimals(1));
+        back(ui, i18n, format!("{default:.1}"), value, default);
     });
+}
+
+/// その項目だけを初期値に戻すボタン。MassiGra と同じように、戻る値を名前にする。
+fn back<T: PartialEq>(ui: &mut Ui, i18n: &I18n, shown: String, value: &mut T, default: T) {
+    let button = egui::Button::new(format!("<< {shown}"));
+    if ui
+        .add_enabled(*value != default, button)
+        .on_hover_text(i18n.tr("adjust-back"))
+        .clicked()
+    {
+        *value = default;
+    }
 }
 
 /// 0〜255 の値の、`rect` の中での横の位置。
