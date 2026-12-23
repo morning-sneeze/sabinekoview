@@ -97,8 +97,12 @@ impl SabiApp {
         let on_disk = !source::is_clipboard(&img.path);
         ui.strong(t("info-image"));
         row(ui, &t("info-name"), &self.shown_name(&img.path, false));
-        if let Some(dir) = img.path.parent().filter(|_| on_disk) {
-            row(ui, &t("info-folder"), &dir.display().to_string());
+        let (key, dir) = match self.list.is_archive() && img.path.starts_with(&self.list.dir) {
+            true => ("info-archive", Some(self.list.dir.as_path())),
+            false => ("info-folder", img.path.parent()),
+        };
+        if let Some(dir) = dir.filter(|_| on_disk) {
+            row(ui, &t(key), &dir.display().to_string());
         }
         row(ui, &t("info-format"), &img.format);
         row(ui, &t("info-size"), &format!("{w} × {h}  ({pixels:.1} MP)"));

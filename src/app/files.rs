@@ -86,7 +86,9 @@ impl SabiApp {
             self.files.apps = Some(AppsDialog::new(&self.settings.apps, &self.i18n));
             return;
         }
-        let Some(launch) = app.launch(self.target_file(), exe_dir, cfg!(windows)) else {
+        let archive = self.list.is_archive().then_some(self.list.dir.as_path());
+        let launch = app.launch(self.target_file(), archive, exe_dir, cfg!(windows));
+        let Some(launch) = launch else {
             return;
         };
         let (error, repaint) = (self.files.launch_error.clone(), ctx.clone());
@@ -110,7 +112,11 @@ impl SabiApp {
     pub(super) fn apply_file_action(&mut self, ctx: &egui::Context, action: Action) {
         if action == Action::ShowOpen {
             if !self.files.is_picking() {
-                let dir = Some(self.list.dir.clone()).filter(|d| d.is_dir());
+                let dir = match self.list.is_archive() {
+                    true => self.list.dir.parent().map(Path::to_path_buf),
+                    false => Some(self.list.dir.clone()),
+                };
+                let dir = dir.filter(|d| d.is_dir());
                 self.files.pick = Some((Purpose::Open, dir));
             }
             return;
@@ -146,6 +152,14 @@ impl SabiApp {
             self.copy_name(ctx, &path, kind);
             return;
         }
+        let copies = matches!(
+            action,
+            Action::ShowTransfer(Transfer::Copy) | Action::TransferTo(Transfer::Copy, _)
+        );
+        if self.list.is_archive() && !copies {
+            self.show_toast(ctx, self.i18n.tr("archive-read-only"));
+            return;
+        }
         if self.pending_path.is_some() {
             // 次の画像がまだ出ていない。出してから行う。
             self.files.deferred = Some(action);
@@ -158,7 +172,7 @@ impl SabiApp {
             Action::ShowRename => self.files.rename = Some(RenameDialog::new(path)),
             Action::ShowTransfer(kind) => self.show_transfer(kind, path),
             Action::TransferTo(kind, i) => {
-                let base = path.parent().unwrap_or(Path::new(""));
+                let base = source::folder(&path);
                 let settings = settings_of(&mut self.settings, kind);
                 let dir = file_ops::resolve_dir(settings.registered(usize::from(i)), base);
                 let Some(dir) = dir else {
@@ -195,7 +209,11 @@ impl SabiApp {
     }
 
     fn copy_name(&mut self, ctx: &egui::Context, path: &Path, kind: NameKind) {
-        let dir = path.parent().unwrap_or(Path::new(""));
+        // 書庫は、1つのフォルダーとして扱う。
+        let dir = match self.list.is_archive() {
+            true => self.list.dir.as_path(),
+            false => path.parent().unwrap_or(Path::new("")),
+        };
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
         let text = match kind {
             NameKind::File => name(path),
@@ -474,7 +492,7 @@ impl SabiApp {
             TransferOutcome::Close => self.close_transfer(),
             TransferOutcome::Browse(dir) => {
                 if self.files.picker.is_none() {
-                    let dir = dir.or_else(|| dialog.path.parent().map(Path::to_path_buf));
+                    let dir = dir.or_else(|| Some(dialog.base.clone()));
                     self.files.pick = Some((Purpose::Destination, dir));
                 }
             }

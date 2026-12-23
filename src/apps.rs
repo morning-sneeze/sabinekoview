@@ -48,6 +48,11 @@ pub struct App {
     pub verb: String,
     /// メニューで、下に区切りを出す。
     pub separator: bool,
+    /// 書庫の中のファイルのとき、ファイルのパスに中のパスも付ける（外すと、書庫のパスを渡す）。
+    pub inner_path: bool,
+    /// 書庫の中のファイルのとき、フォルダーのパスとして書庫のパスを渡す
+    /// （外すと、書庫のあるフォルダー）。
+    pub archive_as_folder: bool,
 }
 
 /// `i` 番目（0 から）の初期状態。8 は今のファイル、9 は今のフォルダーを、関連付けで開く。
@@ -119,13 +124,22 @@ impl App {
     }
 
     /// 起動のしかたを決める。何も起動できなければ None。
+    /// `archive` は、`file` が書庫の中にあるときの、その書庫。
     /// `exe_dir` は、相対パスの基点にする SabiNekoView のフォルダー。
-    pub fn launch(&self, file: Option<&Path>, exe_dir: &Path, windows: bool) -> Option<Launch> {
+    pub fn launch(
+        &self,
+        file: Option<&Path>,
+        archive: Option<&Path>,
+        exe_dir: &Path,
+        windows: bool,
+    ) -> Option<Launch> {
         if self.needs_file() && file.is_none() {
             return None;
         }
-        let file = file.unwrap_or(Path::new(""));
-        let folder = file.parent().unwrap_or(Path::new(""));
+        let on_disk = archive.or(file).unwrap_or(Path::new(""));
+        let file = file.filter(|_| self.inner_path).unwrap_or(on_disk);
+        let folder = archive.filter(|_| self.archive_as_folder);
+        let folder = folder.unwrap_or_else(|| on_disk.parent().unwrap_or(Path::new("")));
         let sent = match self.send {
             Send::Nothing => None,
             Send::File => Some(file),
@@ -233,16 +247,37 @@ mod tests {
     }
 
     fn params(app: &App, file: &str, windows: bool) -> Params {
-        match app.launch(Some(Path::new(file)), Path::new("/none"), windows) {
+        match app.launch(Some(Path::new(file)), None, Path::new("/none"), windows) {
             Some(Launch::Run { params, .. }) => params,
             other => panic!("{other:?}"),
         }
     }
 
     #[test]
+    fn files_in_archives() {
+        let archive = Path::new("/a/b.zip");
+        let file = archive.join("1/c.png");
+        let send = |app: App| match app.launch(Some(&file), Some(archive), archive, false) {
+            Some(Launch::Associated(path)) => path,
+            other => panic!("{other:?}"),
+        };
+        let (path, folder) = (app("", Send::File), app("", Send::Folder));
+        assert_eq!(send(path.clone()), archive);
+        assert_eq!(send(folder.clone()), Path::new("/a"));
+        let inner_path = true;
+        assert_eq!(send(App { inner_path, ..path }), file);
+        let archive_as_folder = true;
+        let folder = App {
+            archive_as_folder,
+            ..folder
+        };
+        assert_eq!(send(folder), archive);
+    }
+
+    #[test]
     fn an_empty_command_uses_the_association() {
         let file = Some(Path::new("/a/b.png"));
-        let launch = |send| app(" ", send).launch(file, Path::new("/"), false);
+        let launch = |send| app(" ", send).launch(file, None, Path::new("/"), false);
         assert_eq!(
             launch(Send::File),
             Some(Launch::Associated("/a/b.png".into()))
@@ -266,7 +301,7 @@ mod tests {
         assert_eq!(params(&nothing, "/a", false), Params::List(vec![]));
         assert!(!nothing.needs_file());
         assert!(a.needs_file());
-        assert_eq!(a.launch(None, Path::new("/"), false), None);
+        assert_eq!(a.launch(None, None, Path::new("/"), false), None);
     }
 
     #[test]
@@ -276,7 +311,7 @@ mod tests {
         assert_eq!(params(&a, "/a b/c.png", false), Params::List(list.into()));
         let line = r#"/o "/a b/c.png" --dir=/a b ($x)"#;
         assert_eq!(params(&a, "/a b/c.png", true), Params::Line(line.into()));
-        match a.launch(Some(Path::new("/c")), Path::new("/none"), false) {
+        match a.launch(Some(Path::new("/c")), None, Path::new("/none"), false) {
             Some(Launch::Run { program, .. }) => assert_eq!(program, Path::new("/x y/app")),
             other => panic!("{other:?}"),
         }
@@ -294,7 +329,7 @@ mod tests {
     fn relative_programs_start_from_our_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tool"), "").unwrap();
-        let program = |name| match app(name, Send::Nothing).launch(None, dir.path(), false) {
+        let program = |name| match app(name, Send::Nothing).launch(None, None, dir.path(), false) {
             Some(Launch::Run { program, .. }) => program,
             other => panic!("{other:?}"),
         };

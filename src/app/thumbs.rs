@@ -183,8 +183,7 @@ impl SabiApp {
                         actions.push(Action::GoTo(i));
                     }
                     if let Some(path) = self.list.path_at(i) {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        response.on_hover_text(name);
+                        response.on_hover_text(self.list.label(path));
                     }
                 }
                 let paths = order(columns, total).filter_map(|c| self.list.path_at(column(c)));
@@ -268,7 +267,7 @@ impl SabiApp {
                     let at =
                         egui::Align2::CENTER_CENTER.align_size_within_rect(galley.size(), name_at);
                     ui.painter().galley(at.min, galley, color);
-                    response.on_hover_text(name);
+                    response.on_hover_text(self.list.label(path));
                 }
                 let paths = order(shown, total).filter_map(|i| self.list.path_at(i));
                 if let Some(cache) = &self.thumbs.cache {

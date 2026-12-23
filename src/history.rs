@@ -3,12 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::{archive, source};
+
 /// 覚えるファイルの数。
 const MAX_FILES: usize = 20;
 
 /// `file` を、履歴の先頭に入れる（もうあれば、先頭に移す）。
-pub fn remember(history: &mut Vec<PathBuf>, file: &Path) {
-    history.retain(|p| p != file);
+/// `archive` の中のファイルなら、その書庫の分は、最後に見ていた1つだけを残す。
+pub fn remember(history: &mut Vec<PathBuf>, file: &Path, archive: Option<&Path>) {
+    history.retain(|p| p != file && !archive.is_some_and(|a| p.starts_with(a)));
     history.insert(0, file.to_path_buf());
     history.truncate(MAX_FILES);
 }
@@ -20,14 +23,21 @@ pub fn rename(history: &mut [PathBuf], old: &Path, new: &Path) {
     }
 }
 
-/// メニューに出すファイル名。長ければ真ん中を省く（番号や拡張子の付く終わりは残す）。
+/// メニューに出すファイル名。書庫の中のファイルなら「書庫 › ファイル」。
+pub fn name(file: &Path) -> String {
+    let name = |p: &Path| {
+        let name = p.file_name().unwrap_or(p.as_os_str());
+        name.to_string_lossy().into_owned()
+    };
+    match archive::guess_container(file) {
+        Some(archive) => format!("{} › {}", name(archive), name(file)),
+        None => name(file),
+    }
+}
+
+/// `name` が長ければ真ん中を省く（番号や拡張子の付く終わりは残す）。
 pub fn short_name(file: &Path, max_chars: usize) -> String {
-    let name: Vec<char> = file
-        .file_name()
-        .unwrap_or(file.as_os_str())
-        .to_string_lossy()
-        .chars()
-        .collect();
+    let name: Vec<char> = name(file).chars().collect();
     if name.len() <= max_chars {
         return name.into_iter().collect();
     }
@@ -41,9 +51,10 @@ pub fn short_name(file: &Path, max_chars: usize) -> String {
 }
 
 /// 覚えていたファイルを開く場所。ファイルが無くなっていれば、フォルダー（先頭のファイルを開く）。
+/// 書庫の中のファイルなら、書庫があるかだけを見る（中に無ければ、開いたときに先頭を選ぶ）。
 /// フォルダーも無ければ None。
 pub fn existing(file: &Path) -> Option<PathBuf> {
-    if file.is_file() {
+    if source::is_on_disk(file) {
         return Some(file.to_path_buf());
     }
     file.parent().filter(|d| d.is_dir()).map(Path::to_path_buf)
@@ -80,13 +91,13 @@ mod tests {
     fn keeps_recent_files_once() {
         let mut h = Vec::new();
         for f in ["/a/1.png", "/b/1.png", "/a/2.png", "/a/1.png"] {
-            remember(&mut h, Path::new(f));
+            remember(&mut h, Path::new(f), None);
         }
         assert_eq!(h, ["/a/1.png", "/a/2.png", "/b/1.png"].map(PathBuf::from));
         rename(&mut h, Path::new("/a/2.png"), Path::new("/a/3.png"));
         assert_eq!(h[1], PathBuf::from("/a/3.png"));
         for i in 0..30 {
-            remember(&mut h, &PathBuf::from(format!("/d{i}/x.png")));
+            remember(&mut h, &PathBuf::from(format!("/d{i}/x.png")), None);
         }
         assert_eq!(h.len(), MAX_FILES);
         assert_eq!(h[0], PathBuf::from("/d29/x.png"));

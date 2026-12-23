@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use egui::{Vec2, vec2};
 
 use crate::apps::{self, APPS, App, Send, WindowState};
+use crate::archive::is_archive_path;
 use crate::drop_zone::{self, State};
 use crate::file_list::is_image_path;
 use crate::i18n::I18n;
@@ -37,7 +38,7 @@ impl AppsDialog {
 
     /// ドロップされたものを、実行ファイルとして受け取れるか。
     pub fn accepts(path: &Path) -> bool {
-        path.is_file() && !is_image_path(path)
+        path.is_file() && !is_image_path(path) && !is_archive_path(path)
     }
 
     /// 選んだ実行ファイルや、ドロップされた実行ファイルを入れる。
@@ -139,6 +140,8 @@ impl AppsDialog {
                 });
             });
         }
+        ui.checkbox(&mut app.inner_path, t("apps-inner-path"));
+        ui.checkbox(&mut app.archive_as_folder, t("apps-archive-as-folder"));
         let exit = i18n.tr_args("apps-exit-after", &[("app", crate::app_info::APP_NAME)]);
         ui.checkbox(&mut app.exit_after, exit);
         ui.checkbox(&mut app.separator, t("apps-separator"));

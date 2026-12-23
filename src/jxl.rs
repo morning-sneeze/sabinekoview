@@ -13,6 +13,7 @@ use jxl_oxide::{
 
 use crate::decode::normalize_delay;
 use crate::manga::PageInfo;
+use crate::source;
 
 /// 中身の先頭で、JPEG XL かを見分ける（画素のデータだけのものと、入れ物に入ったもの）。
 pub fn is_jxl(bytes: &[u8]) -> bool {
@@ -245,7 +246,7 @@ fn start(bytes: &[u8]) -> Result<(JxlImage, &[u8]), String> {
 
 /// 大きさと、アニメーションか。画素は読まない。
 pub fn probe(path: &Path) -> Option<PageInfo> {
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = source::open(path).ok()?;
     let mut uninit: UninitializedJxlImage = JxlImage::builder().build_uninit();
     let mut buf = Vec::new();
     loop {

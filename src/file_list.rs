@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::view_order::ViewOrder;
+use crate::{archive, source};
 
 /// 段階1で読める形式の拡張子（小文字）。
 pub const IMAGE_EXTENSIONS: &[&str] = &[
@@ -126,11 +127,11 @@ pub struct Entry {
 impl Entry {
     /// `path` を調べて作る。無くなっていれば、日時と大きさは空にする。
     fn of(path: &Path) -> Self {
-        let meta = path.metadata().ok();
+        let meta = source::metadata(path).ok();
         Self {
             path: path.to_path_buf(),
-            modified: meta.as_ref().and_then(|m| m.modified().ok()),
-            size: meta.map_or(0, |m| m.len()),
+            modified: meta.and_then(|m| m.modified),
+            size: meta.map_or(0, |m| m.len),
         }
     }
 }
@@ -175,15 +176,24 @@ fn cmp_plain(a: &Name, b: &Name) -> Ordering {
 }
 
 /// 決まった順に並べる。日時などが同じものは、名前の順にする。
-fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
+/// `archive` は、書庫の中の一覧なら、その書庫。中のフォルダーごとにまとめる（ランダムのほかは）。
+fn sort(entries: &mut Vec<Entry>, rules: &ListRules, archive: Option<&Path>) {
     let extension = |path: &Path| {
         let ext = path.extension().unwrap_or_default();
         ext.to_string_lossy().to_lowercase()
     };
-    let shuffled = |name: &Name| {
+    let shuffled = |path: &Path| {
         let mut h = DefaultHasher::new();
-        (rules.seed, name).hash(&mut h);
+        (rules.seed, name_of(path)).hash(&mut h);
+        // 書庫の中では、別のフォルダーに同じ名前のファイルがよくある。
+        archive.map(|_| path).hash(&mut h);
         h.finish()
+    };
+    let archive_folder = archive.filter(|_| rules.sort != SortKey::Random);
+    let folder = |path: &Path| -> Vec<Name> {
+        let inner = archive_folder.and_then(|a| path.parent()?.strip_prefix(a).ok());
+        let parts = inner.into_iter().flat_map(Path::components);
+        parts.map(|c| name_of(c.as_ref())).collect()
     };
     let mut keyed: Vec<_> = std::mem::take(entries)
         .into_iter()
@@ -197,13 +207,14 @@ fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
             let name = name_of(shown);
             let ext = (rules.sort == SortKey::Extension).then(|| extension(shown));
             // ランダムとエクスプローラーの並びは、名前の順ではないので、変える前の場所のままにする。
-            let random = (rules.sort == SortKey::Random).then(|| shuffled(&name_of(original)));
+            let random = (rules.sort == SortKey::Random).then(|| shuffled(original));
             let place = rules.view_order.as_ref().map(|o| o.position(original));
-            (place, (ext, random), name, e)
+            (place, folder(&e.path), (ext, random), name, e)
         })
         .collect();
     keyed.sort_by(
-        |(place_a, (ext_a, rnd_a), name_a, a), (place_b, (ext_b, rnd_b), name_b, b)| {
+        |(place_a, dir_a, (ext_a, rnd_a), name_a, a),
+         (place_b, dir_b, (ext_b, rnd_b), name_b, b)| {
             let first = match rules.sort {
                 SortKey::Name => Ordering::Equal,
                 SortKey::Modified => a.modified.cmp(&b.modified),
@@ -217,10 +228,22 @@ fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
             } else {
                 order
             };
-            place_a.cmp(place_b).then(order)
+            let folders = cmp_folders(dir_a, dir_b, rules);
+            let folders = match rules.reverse && rules.sort == SortKey::Name {
+                true => folders.reverse(),
+                false => folders,
+            };
+            place_a.cmp(place_b).then(folders).then(order)
         },
     );
     entries.extend(keyed.into_iter().map(|(.., e)| e));
+}
+
+/// 書庫の中のフォルダーの順。上のフォルダーのファイルを、下のフォルダーより先にする。
+fn cmp_folders(a: &[Name], b: &[Name], rules: &ListRules) -> Ordering {
+    let mut parts = a.iter().zip(b).map(|(a, b)| cmp_name_keys(a, b, rules));
+    let first = parts.find(|o| o.is_ne());
+    first.unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
 /// 名前の自然順の比較（数字の並びは数として比べ、英字の大文字小文字は区別しない）。
@@ -285,14 +308,34 @@ fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     s
 }
 
-/// フォルダー内の画像ファイルを、決まった順に並べて返す。
+/// フォルダー（または書庫）の中の画像ファイルを、決まった順に並べて返す。
 pub fn scan(dir: &Path, rules: &ListRules) -> std::io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
+    if dir.is_file() {
+        let archive = archive::open(dir)?;
+        let members = archive.members().iter();
+        let listed = members.filter(|m| is_member_listed(m, rules));
+        entries.extend(listed.map(|m| Entry {
+            path: archive.path_of(m),
+            modified: m.modified,
+            size: m.len,
+        }));
+        sort(&mut entries, rules, Some(dir));
+        return Ok(entries);
+    }
     for e in std::fs::read_dir(dir)? {
         entries.extend(entry_of(&e?, rules));
     }
-    sort(&mut entries, rules);
+    sort(&mut entries, rules, None);
     Ok(entries)
+}
+
+/// 書庫の中のファイルを、一覧に入れるか。書庫には属性が無いので、Linux で . から始まるものだけを隠す。
+pub fn is_member_listed(member: &archive::Member, rules: &ListRules) -> bool {
+    let path = Path::new(&member.name);
+    let is_dot = |c: std::path::Component| c.as_os_str().as_encoded_bytes().starts_with(b".");
+    let hidden = !cfg!(windows) && path.components().any(is_dot);
+    is_image_path(path) && rules.allows(hidden, false)
 }
 
 /// 隠しファイルなどの設定で、除かれないものか（フォルダーにも使う）。
@@ -379,7 +422,9 @@ pub enum Updated {
 /// 表示中のフォルダーと、その中での位置。
 #[derive(Debug, Default, Clone)]
 pub struct FileList {
+    /// フォルダー。書庫の中を見ているときは、書庫のパス。
     pub dir: PathBuf,
+    archive: bool,
     entries: Vec<Entry>,
     pub index: Option<usize>,
     /// 無くなったのに、表示中なので一覧に残しているファイル。ほかのファイルに移ったら外す。
@@ -388,8 +433,11 @@ pub struct FileList {
 
 impl FileList {
     /// ファイルかフォルダーを受け取り、そのフォルダーの一覧を作る。
-    /// フォルダーを渡した場合は先頭のファイルを選ぶ。
+    /// フォルダーを渡した場合は先頭のファイルを選ぶ。書庫は、中身を1つのフォルダーとして開く。
     pub fn open(path: &Path, rules: &ListRules) -> std::io::Result<Self> {
+        if let Some(archive) = Self::archive_of(path) {
+            return Self::open_archive(archive, path, rules);
+        }
         let (dir, target) = if path.is_dir() {
             (path.to_path_buf(), None)
         } else {
@@ -408,17 +456,70 @@ impl FileList {
             Some(t) => match position_of(&entries, t) {
                 Some(i) => Some(i),
                 // 拡張子などが一覧の対象外でも、指定されたファイルは開いてみる。
-                None => insert(&mut entries, Entry::of(t), rules),
+                None => insert(&mut entries, Entry::of(t), rules, None),
             },
             None if entries.is_empty() => None,
             None => Some(0),
         };
         Ok(Self {
             dir,
+            archive: false,
             entries,
             index,
             gone: None,
         })
+    }
+
+    /// 開くと書庫の中を見ることになるなら、その書庫のパス。
+    pub fn archive_of(path: &Path) -> Option<PathBuf> {
+        match path.is_file() {
+            true => archive::is_archive(path).then(|| path.to_path_buf()),
+            false => archive::container(path),
+        }
+    }
+
+    /// 書庫の中の `path` を選ぶ（無ければ先頭のファイル）。
+    fn open_archive(dir: PathBuf, path: &Path, rules: &ListRules) -> std::io::Result<Self> {
+        let mut entries = scan(&dir, rules)?;
+        let index = match entries.iter().position(|e| e.path == path) {
+            // 一覧の対象外でも、指定されたファイルは開いてみる。
+            None if path != dir && source::is_file(path) => {
+                insert(&mut entries, Entry::of(path), rules, Some(&dir))
+            }
+            None => (!entries.is_empty()).then_some(0),
+            index => index,
+        };
+        Ok(Self {
+            entries,
+            index,
+            ..Self::unreadable_archive(dir)
+        })
+    }
+
+    /// 中を読めない書庫（中身は空として扱う）。
+    pub fn unreadable_archive(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            archive: true,
+            ..Self::default()
+        }
+    }
+
+    /// 書庫の中を見ているか。
+    pub fn is_archive(&self) -> bool {
+        self.archive
+    }
+
+    fn archive(&self) -> Option<&Path> {
+        self.archive.then_some(self.dir.as_path())
+    }
+
+    /// 画面に出すファイルの名前。書庫の中では、中のフォルダーも付ける。
+    pub fn label(&self, path: &Path) -> String {
+        let inner = self.archive().and_then(|a| path.strip_prefix(a).ok());
+        let name = path.file_name().unwrap_or_default();
+        let name = inner.map_or(name, Path::as_os_str);
+        name.to_string_lossy().into_owned()
     }
 
     /// フォルダーに無い、1つだけの画像（クリップボードの画像）。
@@ -450,6 +551,8 @@ impl FileList {
         keep_missing: bool,
     ) -> Updated {
         let find = |entries: &[Entry], p: &Path| entries.iter().position(|e| e.path == p);
+        let archive = self.archive().map(Path::to_path_buf);
+        let archive = archive.as_deref();
         self.gone = None;
         let Some(current) = self.index.and_then(|i| self.entries.get(i)).cloned() else {
             self.index = (!entries.is_empty()).then_some(0);
@@ -473,14 +576,14 @@ impl FileList {
         } else if let Some(i) = find(&entries, &renamed) {
             self.index = Some(i);
             result = Updated::Renamed(renamed);
-        } else if current.path.is_file() {
+        } else if source::is_file(&current.path) {
             // 一覧の対象外の（指定して開いた）ファイル。
-            self.index = insert(&mut entries, current, rules);
+            self.index = insert(&mut entries, current, rules, archive);
             result = Updated::Kept;
         } else {
             let path = current.path.clone();
             // 無くなったファイルがあった場所を求める。
-            let at = insert(&mut entries, current, rules).unwrap_or(0);
+            let at = insert(&mut entries, current, rules, archive).unwrap_or(0);
             if keep_missing {
                 self.gone = Some(path);
                 self.index = Some(at);
@@ -588,10 +691,15 @@ impl FileList {
 }
 
 /// 並び順に合う場所に入れて、その位置を返す。
-fn insert(entries: &mut Vec<Entry>, entry: Entry, rules: &ListRules) -> Option<usize> {
+fn insert(
+    entries: &mut Vec<Entry>,
+    entry: Entry,
+    rules: &ListRules,
+    archive: Option<&Path>,
+) -> Option<usize> {
     let path = entry.path.clone();
     entries.push(entry);
-    sort(entries, rules);
+    sort(entries, rules, archive);
     entries.iter().position(|e| e.path == path)
 }
 
@@ -922,5 +1030,63 @@ mod tests {
             assert!(list.go_random(r));
             assert_ne!(list.index, before);
         }
+    }
+
+    #[test]
+    fn archives_are_one_folder() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let names = [
+            "10/1.png",
+            "2/1.png",
+            "2/b/1.png",
+            "2/9.png",
+            "z.png",
+            "x.txt",
+        ];
+        for (i, name) in names.into_iter().enumerate() {
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&vec![0; 100 - i]).unwrap();
+        }
+        zip.finish().unwrap();
+        let list = |rules: &ListRules| -> Vec<String> {
+            let list = FileList::open(&path, rules).unwrap();
+            let labels = list.entries.iter().map(|e| list.label(&e.path));
+            labels.map(|l| l.replace('\\', "/")).collect()
+        };
+        let rules = ListRules::default();
+        let by_name = ["z.png", "2/1.png", "2/9.png", "2/b/1.png", "10/1.png"];
+        assert_eq!(list(&rules), by_name);
+        let reverse = ListRules {
+            reverse: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            list(&reverse),
+            by_name.into_iter().rev().collect::<Vec<_>>()
+        );
+        let by_size = ListRules {
+            sort: SortKey::Size,
+            ..Default::default()
+        };
+        let sizes = ["z.png", "2/9.png", "2/1.png", "2/b/1.png", "10/1.png"];
+        assert_eq!(list(&by_size), sizes);
+
+        let inner = path.join("2").join("9.png");
+        let mut opened = FileList::open(&inner, &rules).unwrap();
+        assert_eq!(opened.current(), Some(inner.as_path()));
+        assert!(opened.is_archive() && opened.dir == path);
+        // 無い名前なら、先頭のファイル。
+        let first = FileList::open(&path.join("none.png"), &rules).unwrap();
+        assert_eq!(first.index, Some(0));
+        // 画像でないものも、指定すれば開いてみる。
+        let odd = FileList::open(&path.join("x.txt"), &rules).unwrap();
+        assert_eq!((odd.len(), odd.index), (6, Some(0)));
+        let entries = scan(&path, &rules).unwrap();
+        assert_eq!(opened.update(entries, &rules, &[], false), Updated::Kept);
+        assert_eq!(opened.current(), Some(inner.as_path()));
     }
 }

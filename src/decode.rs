@@ -14,7 +14,7 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageRead
 use crate::anim_stream::{AnimKind, AnimSource};
 use crate::manga::PageInfo;
 use crate::svg::{self, Drawing};
-use crate::{color, integrity, jxl};
+use crate::{color, integrity, jxl, source};
 
 /// 1枚のフレーム。
 pub struct DecodedFrame {
@@ -158,7 +158,8 @@ fn decode_svg(bytes: &[u8]) -> Result<Decoded, String> {
 
 /// 画像の大きさ（Exif の向きを直したあと）と、アニメーションかどうか。画素は読まない。
 pub fn probe(path: &Path) -> Option<PageInfo> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut file = source::open(path).ok()?;
+    let mut reader = ImageReader::new(&mut file).with_guessed_format().ok()?;
     reader.no_limits();
     let format = reader.format();
     if format.is_none() {
@@ -173,7 +174,7 @@ pub fn probe(path: &Path) -> Option<PageInfo> {
     drop(decoder);
     let animated = match format {
         Some(ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Png) => {
-            let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+            file.rewind().ok()?;
             match format {
                 Some(ImageFormat::Png) => {
                     PngDecoder::new(file).is_ok_and(|d| d.is_apng().unwrap_or(false))
@@ -198,7 +199,7 @@ fn probe_other(path: &Path) -> Option<PageInfo> {
     if let Some(info) = jxl::probe(path) {
         return Some(info);
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = source::read(path).ok()?;
     let drawing = svg::is_svg(&bytes).then(|| Drawing::parse(&bytes).ok())??;
     let (width, height) = drawing.dimensions();
     Some(PageInfo {

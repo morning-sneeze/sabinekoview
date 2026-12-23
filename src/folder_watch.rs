@@ -224,8 +224,12 @@ impl Worker {
                 }
                 Ok(Message::Rescan) => true,
                 Ok(Message::Check(path)) => {
-                    let here = self.target.as_ref().map(|t| t.dir.as_path()) == path.parent();
-                    here && is_missing(&path)
+                    let dir = self.target.as_ref().map(|t| t.dir.as_path());
+                    dir.is_some_and(|d| {
+                        // 書庫の中なら、書庫があるかを見る。
+                        let in_folder = path.parent() == Some(d) && d.is_dir();
+                        path.starts_with(d) && is_missing(if in_folder { &path } else { d })
+                    })
                 }
                 Ok(Message::Event(event)) => {
                     if let Some(target) = &self.target {
@@ -268,7 +272,9 @@ impl Worker {
             self.pending = Pending::default();
             // 前のフォルダーの見張りを、先に終わらせる。
             self.watcher = None;
-            self.watcher = target.watch.then(|| self.watch(&target.dir)).flatten();
+            // 書庫の中は変わらないので、見張らない（手前に出したときに、書き換えられていないかを見る）。
+            let watch = target.watch && target.dir.is_dir();
+            self.watcher = watch.then(|| self.watch(&target.dir)).flatten();
             self.watching
                 .store(self.watcher.is_some(), Ordering::Release);
         }
