@@ -313,7 +313,7 @@ explorer-order-not-found = No Explorer window shows this folder
 settings-explorer-order = Use Explorer's order when opened from Explorer
 settings-explorer-order-note = Files opened with "Open" or by drag and drop use the order chosen in "List > Sort files".
 settings-instances = Instances and dropped files
-settings-single-instance = Single window (open files in the running window; from the next start)
+settings-single-instance = Single window (open files in the running window)
 settings-activate-on-handover = Bring the window to the front when it opens a file
 settings-activate-on-drop = Bring the window to the front when a file is dropped
 

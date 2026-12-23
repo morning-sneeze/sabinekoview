@@ -37,7 +37,7 @@ use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
 use crate::scrollbar;
 use crate::settings::{self, Corner, EndAction, LanguageSetting, Saver, Settings, ZoomStepMode};
 use crate::settings_dialog::SettingsDialog;
-use crate::single_instance::{Handover, Inbox};
+use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
 use crate::toolbar::{self, Icon, Item};
@@ -372,6 +372,10 @@ pub struct SabiApp {
     /// ウィンドウが手前に来た時刻（秒）。
     focused_at: f64,
     inbox: Option<Inbox>,
+    /// 起動した後で受け付け口を開くのを、待っている。
+    inbox_rx: Option<Receiver<Inbox>>,
+    /// 「多重起動を許可する」の、設定ファイルで最後に見た（保存した）値。
+    saved_allow_multiple: bool,
     /// エクスプローラーから開いたファイルと、そのとき手前にあったウィンドウ。並び順を読み始めたら None。
     from_explorer: Option<(PathBuf, u64)>,
     /// 裏で読んでいる並び順（読めなければ None が届く）と、メニューで選んだかどうか。
@@ -452,6 +456,7 @@ impl SabiApp {
         os_input::set_context(ctx);
         let keymap = Keymap::new(&settings.input.keys);
         let mouse_map = MouseMap::new(&settings.input.mouse);
+        let allow_multiple = settings.allow_multiple;
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
         ctx.set_theme(egui::ThemePreference::Dark);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
@@ -520,6 +525,8 @@ impl SabiApp {
             fast_zoom: false,
             focused_at: f64::NEG_INFINITY,
             inbox: origin.inbox,
+            inbox_rx: None,
+            saved_allow_multiple: allow_multiple,
             from_explorer: None,
             view_order_rx: None,
             view_order: None,
@@ -624,6 +631,41 @@ impl SabiApp {
                     .tr_args("warn-settings-broken", &[("reason", reason)]);
             }
         }
+    }
+
+    /// ほかのウィンドウが「多重起動しない」を変えて保存していたら、それに合わせる。
+    /// 合わせないと、古い値を持ったウィンドウを閉じたときに、元の設定に書き戻してしまう。
+    fn sync_allow_multiple(&mut self) {
+        // 自分の保存が済む前のファイルは、古い。
+        if self.saver.as_ref().is_some_and(|s| !s.is_idle()) {
+            return;
+        }
+        let path = self.settings_path.as_deref();
+        if let Some(saved) = path.and_then(Settings::saved_allow_multiple)
+            && saved != self.saved_allow_multiple
+        {
+            self.saved_allow_multiple = saved;
+            self.settings.allow_multiple = saved;
+        }
+    }
+
+    /// 多重起動を許可しなくなったら、渡されたファイルを受け取る役になる。ほかのウィンドウが
+    /// 受け取っていれば任せ、それが終わったら代わる。
+    /// 一度開いた受け付け口は、許可する設定に戻しても閉じない（使われないだけで、害が無い）。
+    fn follow_allow_multiple(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
+        if focused {
+            self.sync_allow_multiple();
+        }
+        if let Some(inbox) = self.inbox_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.inbox = Some(inbox);
+            self.inbox_rx = None;
+        }
+        if self.settings.allow_multiple || self.inbox.is_some() || self.inbox_rx.is_some() {
+            return;
+        }
+        let dir = self.settings_path.as_deref().and_then(Path::parent);
+        self.inbox_rx = dir.map(|d| single_instance::open_when_free(d, ctx.clone()));
     }
 
     /// 後から起動したものから渡されたファイルを開く。
@@ -3593,7 +3635,6 @@ impl SabiApp {
     /// 設定やウィンドウの状態が変わったら、落ち着いてから保存する。
     /// 閉じるときにだけ保存すると、すぐに開き直したときに間に合わないことがある。
     fn save_when_settled(&mut self, ctx: &egui::Context) {
-        let Some(saver) = &mut self.saver else { return };
         let now = ctx.input(|i| i.time);
         if self.settings != self.last_settings {
             self.last_settings = self.settings.clone();
@@ -3602,7 +3643,11 @@ impl SabiApp {
         let Some(at) = self.save_at else { return };
         if now >= at {
             self.save_at = None;
-            saver.save_in_background(self.settings.clone());
+            self.sync_allow_multiple();
+            if let Some(saver) = &mut self.saver {
+                saver.save_in_background(self.settings.clone());
+                self.saved_allow_multiple = self.settings.allow_multiple;
+            }
         } else {
             ctx.request_repaint_after(Duration::from_secs_f64(at - now));
         }
@@ -3875,6 +3920,7 @@ impl SabiApp {
 impl eframe::App for SabiApp {
     /// 最小化しているときは ui が呼ばれないので、その間にも要ることはここで行う。
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.follow_allow_multiple(ctx);
         self.poll_inbox(ctx, frame);
     }
 
@@ -4012,6 +4058,7 @@ impl eframe::App for SabiApp {
         if self.slide.as_ref().is_some_and(|s| s.entered_fullscreen) {
             self.settings.window_fullscreen = false;
         }
+        self.sync_allow_multiple();
         self.remember_folder();
         let last = self.list.current().map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);

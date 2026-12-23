@@ -313,7 +313,7 @@ explorer-order-not-found = このフォルダーを開いているエクスプ�
 settings-explorer-order = エクスプローラーから開いたとき、その並び順にする
 settings-explorer-order-note = 「開く」やドラッグ＆ドロップで開いたときは、「リスト > ファイルの並び順」で選んだ順にします。
 settings-instances = 多重起動とファイルのドロップ
-settings-single-instance = 多重起動しない（動いているウィンドウで開く。次の起動から）
+settings-single-instance = 多重起動しない（動いているウィンドウで開く）
 settings-activate-on-handover = 開いたとき、ウィンドウを手前に出す
 settings-activate-on-drop = ファイルをドロップしたとき、ウィンドウを手前に出す
 
