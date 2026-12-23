@@ -17,6 +17,7 @@ use crate::print::PrintSettings;
 use crate::resample::Method;
 use crate::save::SaveSettings;
 use crate::select::SelectSettings;
+use crate::size_dialogs::SizeSettings;
 use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
@@ -361,6 +362,9 @@ pub struct Settings {
     pub save: SaveSettings,
     pub edit: EditSettings,
     pub select: SelectSettings,
+    pub size: SizeSettings,
+    /// 画像の情報で、使われている色の数を数える。
+    pub count_colors: bool,
     pub new_image: NewImage,
     pub thumbnails: ThumbSettings,
     /// 「他のアプリで開く」のアプリ。空なら初期状態。
@@ -572,6 +576,8 @@ impl Default for Settings {
             save: SaveSettings::default(),
             edit: EditSettings::default(),
             select: SelectSettings::default(),
+            size: SizeSettings::default(),
+            count_colors: false,
             new_image: NewImage::default(),
             thumbnails: ThumbSettings::default(),
             apps: Vec::new(),

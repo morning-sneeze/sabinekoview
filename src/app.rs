@@ -59,6 +59,7 @@ use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
+mod adjust;
 mod edit;
 mod files;
 mod info;
@@ -505,6 +506,7 @@ pub struct SabiApp {
     files: files::Files,
     editing: edit::Editing,
     selecting: select::Selecting,
+    adjusting: adjust::Adjusting,
     thumbs: thumbs::ThumbView,
     info: info::InfoPanel,
     output: output::Output,
@@ -672,6 +674,7 @@ impl SabiApp {
             files: files::Files::default(),
             editing: edit::Editing::default(),
             selecting: select::Selecting::default(),
+            adjusting: adjust::Adjusting::default(),
             thumbs: thumbs::ThumbView::default(),
             info: info::InfoPanel::default(),
             output: output::Output::default(),
@@ -2562,6 +2565,9 @@ impl SabiApp {
             Action::Edit(_) | Action::Undo | Action::Redo | Action::Save | Action::SaveAs => {
                 self.apply_edit_action(ctx, action);
             }
+            Action::ShowResize | Action::ShowCanvas | Action::ShowRotate => {
+                self.apply_adjust_action(action);
+            }
             Action::ToggleSelect
             | Action::ShowSelect
             | Action::SetSelectUnit(_)
@@ -2841,7 +2847,8 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.selecting.close_dialog()
+                if self.adjusting.close()
+                    || self.selecting.close_dialog()
                     || self.close_edit_dialog()
                     || self.close_file_dialog()
                 {
@@ -3001,6 +3008,7 @@ impl SabiApp {
             || self.files.is_dialog_open()
             || self.editing.is_dialog_open()
             || self.selecting.is_dialog_open()
+            || self.adjusting.is_open()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.bookmarks_dialog.is_some()
@@ -3017,7 +3025,8 @@ impl SabiApp {
     fn drop_state(&self, ctx: &egui::Context) -> drop_zone::State {
         let busy = self.files.is_dialog_open()
             || self.editing.is_dialog_open()
-            || self.selecting.is_dialog_open();
+            || self.selecting.is_dialog_open()
+            || self.adjusting.is_open();
         let hovered = drop_zone::hovered(ctx).filter(|_| !busy);
         drop_zone::State::of(hovered.as_deref(), |p| {
             is_image_path(p) || archive::is_archive_path(p) || p.is_dir()
@@ -3376,6 +3385,21 @@ impl SabiApp {
                     let action = Action::Edit(quick);
                     let item = button(quick.label(), action);
                     if ui.add_enabled(self.can_edit(), item).clicked() {
+                        actions.push(action);
+                    }
+                }
+                for (key, action, separated) in [
+                    ("menu-image-rotate", Action::ShowRotate, false),
+                    ("menu-image-resize", Action::ShowResize, true),
+                    ("menu-image-canvas", Action::ShowCanvas, false),
+                ] {
+                    if separated {
+                        ui.separator();
+                    }
+                    if ui
+                        .add_enabled(self.can_edit(), button(key, action))
+                        .clicked()
+                    {
                         actions.push(action);
                     }
                 }

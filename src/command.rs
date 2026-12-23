@@ -34,6 +34,10 @@ pub enum Action {
     Redo,
     /// ダイアログを出さずに行う加工。
     Edit(Quick),
+    /// 拡大縮小、画像サイズ、角度を決めた回転の画面を出す。
+    ShowResize,
+    ShowCanvas,
+    ShowRotate,
     /// 選択モードにする・やめる。
     ToggleSelect,
     /// 選択範囲を数値で決める画面を出す。
@@ -899,6 +903,27 @@ pub static COMMANDS: &[Command] = {
             Quick::FlipHorizontal.label(),
             A::Edit(Quick::FlipHorizontal),
             &["H"],
+        ),
+        c(
+            Group::Image,
+            "rotate",
+            "menu-image-rotate",
+            A::ShowRotate,
+            &[],
+        ),
+        c(
+            Group::Image,
+            "resize",
+            "menu-image-resize",
+            A::ShowResize,
+            &["Ctrl+R"],
+        ),
+        c(
+            Group::Image,
+            "canvas",
+            "menu-image-canvas",
+            A::ShowCanvas,
+            &[],
         ),
         c(
             Group::List,

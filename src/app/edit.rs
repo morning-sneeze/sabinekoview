@@ -102,6 +102,16 @@ impl Editing {
         self.edit.is_some()
     }
 
+    /// 編集している画像の解像度。編集していなければ None。
+    pub fn dpi(&self) -> Option<Option<(f32, f32)>> {
+        self.edit.as_ref().map(|e| e.state().dpi)
+    }
+
+    /// 編集を始めたときの大きさ。
+    pub fn original_size(&self) -> Option<(u32, u32)> {
+        self.edit.as_ref().map(|e| e.original)
+    }
+
     /// 画像から離れる用意ができているか（保存する場所を選んでいる間などは、できない）。
     pub fn can_leave(&self) -> bool {
         self.choosing.is_none() && self.saving.is_none()
@@ -396,12 +406,13 @@ impl SabiApp {
             editing.after_work = Some(pending);
             return true;
         }
-        if editing.dialog.is_some() || editing.confirm.is_some() {
-            // 保存のダイアログを出している間は、ホイールなどで画像を替えない。
+        if editing.dialog.is_some() || editing.confirm.is_some() || self.adjusting.is_open() {
+            // 保存や加工のダイアログを出している間は、ホイールなどで画像を替えない。
             if matches!(pending, Pending::Action(_)) {
                 return true;
             }
             self.close_edit_dialog();
+            self.adjusting.close();
         }
         if !self.editing.needs_saving() || !self.settings.save.confirm_unsaved {
             return false;

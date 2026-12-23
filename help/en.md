@@ -164,6 +164,33 @@ Turn on "Edit > Selection mode" and drag over the image to select an area. Drag 
 
 "Edit > New image" makes a blank image with the size and background you choose. "Paste as new image" opens the image on the clipboard. Neither becomes a file until you save it.
 
+### Resize {#resize}
+
+"Image > Resize" changes the number of pixels, or the resolution used for printing.
+
+| Item | Description |
+| --- | --- |
+| {=resize-resample} | When off, only the resolution (the size when printed) changes and the pixels stay as they are. |
+| {=resize-ratio} | The size relative to the current image (100%). |
+| {=resize-keep-ratio} | Changing the width also changes the height, and the other way around. |
+| {=resize-shrink} / {=resize-enlarge} | Lanczos3 is a good choice for most images. Simple suits pixel art enlarged by a whole number. |
+| {=resize-linear} | Prevents fine patterns and night scenes from getting darker when shrunk. |
+| {=resize-sharpen} | Restores the slight blur caused by shrinking. |
+| {=resize-dpi} | The number of pixels per inch (or per cm). It decides the printed size when printing by the resolution of the image. |
+
+### Canvas size {#canvas}
+
+"Image > Canvas size" adds a margin around the image or cuts it off. The image itself is not resized.
+
+| Item | Description |
+| --- | --- |
+| {=canvas-anchor} | Where the current image is placed. In the middle, the margin is the same on all sides. |
+| {=new-background} | The color of the added area. |
+
+### Rotate by angle {#rotate}
+
+"Image > Rotate by angle" rotates the image by any angle. A positive angle is clockwise, a negative one counterclockwise. The image grows so that no corner is cut off, and the added area gets the background color.
+
 ### Saving {#save}
 
 "File > Save" replaces the original file with the current image. "File > Save as" lets you choose the format and quality and saves another file.

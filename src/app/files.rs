@@ -463,6 +463,7 @@ impl SabiApp {
         self.follow_picker(ctx, frame);
         self.edit_windows(ctx);
         self.select_windows(ctx);
+        self.adjust_windows(ctx);
         self.apps_window(ctx);
         if let Some(mut confirm) = self.files.confirm.take() {
             match confirm.show(ctx, &self.i18n) {

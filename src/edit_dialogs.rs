@@ -15,9 +15,9 @@ use crate::settings_dialog::row;
 const WIDTH: f32 = 340.0;
 const SPACING: f32 = 8.0;
 /// 新しい画像の、縦と横の上限。
-const MAX_SIDE: u32 = 65_535;
+pub const MAX_SIDE: u32 = 65_535;
 /// 新しい画像の、画素の数の上限（メモリで 2 GB）。
-const MAX_PIXELS: u64 = 1 << 29;
+pub const MAX_PIXELS: u64 = 1 << 29;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -27,7 +27,7 @@ pub enum Outcome {
 }
 
 /// 決めるボタンとキャンセルを並べて、押されたものを返す。
-fn buttons(ui: &mut egui::Ui, i18n: &I18n, ok: &str, usable: bool) -> Outcome {
+pub fn buttons(ui: &mut egui::Ui, i18n: &I18n, ok: &str, usable: bool) -> Outcome {
     let mut outcome = Outcome::Open;
     ui.add_space(SPACING);
     ui.horizontal(|ui| {
@@ -43,7 +43,7 @@ fn buttons(ui: &mut egui::Ui, i18n: &I18n, ok: &str, usable: bool) -> Outcome {
     outcome
 }
 
-fn finish(ctx: &Context, open: bool, outcome: Outcome, usable: bool) -> Outcome {
+pub fn finish(ctx: &Context, open: bool, outcome: Outcome, usable: bool) -> Outcome {
     if !open {
         Outcome::Close
     } else if outcome == Outcome::Open && usable && take_enter(ctx) {

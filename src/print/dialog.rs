@@ -31,6 +31,15 @@ struct Loaded {
     texture: TextureHandle,
 }
 
+/// 印刷するもの。
+pub struct Subject {
+    pub image: ShownImage,
+    /// `dpi` が無いときに、解像度を調べるファイル。
+    pub path: PathBuf,
+    pub dpi: Option<(f32, f32)>,
+    pub title: String,
+}
+
 pub struct PrintDialog {
     pub draft: PrintSettings,
     title: String,
@@ -49,21 +58,25 @@ pub enum Outcome {
 }
 
 impl PrintDialog {
-    /// `path` は、解像度を調べるファイル。`printer` は、前に選んだプリンター。
+    /// `printer` は、前に選んだプリンター。
     pub fn new(
         ctx: &egui::Context,
-        image: ShownImage,
-        path: PathBuf,
-        title: String,
+        subject: Subject,
         settings: &PrintSettings,
         printer: Option<Printer>,
         owner: isize,
     ) -> Self {
+        let Subject {
+            image,
+            path,
+            dpi,
+            title,
+        } = subject;
         let (tx, reading) = channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             let loaded = image.read().map(|source| Loaded {
-                dpi: dpi_of(&path),
+                dpi: dpi.unwrap_or_else(|| dpi_of(&path)),
                 texture: preview(&repaint, &source),
                 source,
             });
