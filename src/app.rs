@@ -2956,45 +2956,58 @@ impl SabiApp {
                 }
             }
             Menu::View => {
-                for menu in [Menu::DisplayOption, Menu::FitOption, Menu::RotateOption] {
+                for (key, action) in [
+                    ("menu-view-fullscreen", Action::ToggleFullscreen),
+                    ("menu-view-original-size", Action::OriginalSize),
+                    ("menu-view-fit-to-window", Action::FitToWindow),
+                ] {
+                    if ui.add(button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                }
+                self.submenu(ui, Menu::Zoom, actions);
+                ui.separator();
+                for menu in [
+                    Menu::DisplayOption,
+                    Menu::FitOption,
+                    Menu::RotateOption,
+                    Menu::Quality,
+                    Menu::Animation,
+                ] {
                     self.submenu(ui, menu, actions);
                 }
-                let manga = Action::ToggleManga;
-                if check(ui, s.manga.on, "menu-view-manga", manga).clicked() {
-                    actions.push(manga);
-                }
+                ui.separator();
                 self.submenu(ui, Menu::Manga, actions);
                 self.submenu(ui, Menu::Thumbnails, actions);
                 let info = Action::ToggleInfo;
                 if check(ui, self.info.is_open(), "menu-image-info", info).clicked() {
                     actions.push(info);
                 }
-                let center = Action::ToggleCenterImage;
-                if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
-                    actions.push(center);
-                }
                 let hover = Action::ToggleHoverScroll;
                 if check(ui, s.hover_scroll, "menu-view-hover-scroll", hover).clicked() {
                     actions.push(hover);
                 }
                 ui.separator();
+                self.submenu(ui, Menu::Bars, actions);
+                self.submenu(ui, Menu::Window, actions);
+            }
+            Menu::Zoom => {
                 for (key, action) in [
                     ("menu-view-zoom-in", Action::ZoomIn),
                     ("menu-view-zoom-out", Action::ZoomOut),
                     ("menu-view-zoom-dialog", Action::ShowZoomDialog),
-                    ("menu-view-original-size", Action::OriginalSize),
-                    ("menu-view-fit-to-window", Action::FitToWindow),
-                    ("menu-view-fullscreen", Action::ToggleFullscreen),
                 ] {
                     if ui.add(button(key, action)).clicked() {
                         actions.push(action);
                     }
                 }
+                ui.separator();
                 let lock = Action::ToggleZoomLock;
                 if check(ui, s.zoom_lock, "menu-view-zoom-lock", lock).clicked() {
                     actions.push(lock);
                 }
-                ui.separator();
+            }
+            Menu::Quality => {
                 for (on, key, action) in [
                     (
                         s.interpolate_on_zoom_in,
@@ -3011,8 +3024,11 @@ impl SabiApp {
                         actions.push(action);
                     }
                 }
-                self.submenu(ui, Menu::Method, actions);
-                self.submenu(ui, Menu::Animation, actions);
+                ui.separator();
+                // 奥へ何段も開かずに済むよう、拡大縮小の方式はここに並べる。
+                self.menu_items(ui, Menu::Method, actions);
+            }
+            Menu::Bars => {
                 for (on, key, action) in [
                     (s.show_menu_bar, "menu-view-menu-bar", Action::ToggleMenuBar),
                     (
@@ -3031,8 +3047,8 @@ impl SabiApp {
                         actions.push(action);
                     }
                 }
+                ui.separator();
                 self.submenu(ui, Menu::ToolbarOption, actions);
-                self.submenu(ui, Menu::Window, actions);
             }
             Menu::DisplayOption => {
                 for (mode, key) in DisplayMode::ALL {
@@ -3047,6 +3063,11 @@ impl SabiApp {
                         actions.push(Action::SetFitOption(option));
                     }
                 }
+                ui.separator();
+                let center = Action::ToggleCenterImage;
+                if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
+                    actions.push(center);
+                }
             }
             Menu::RotateOption => {
                 for (rotate, key) in RotateOption::ALL {
@@ -3056,6 +3077,11 @@ impl SabiApp {
                 }
             }
             Menu::Manga => {
+                let manga = Action::ToggleManga;
+                if check(ui, s.manga.on, "menu-view-manga", manga).clicked() {
+                    actions.push(manga);
+                }
+                ui.separator();
                 for (key, action) in [
                     ("menu-manga-one-back", Action::OneBack),
                     ("menu-manga-one-forward", Action::OneForward),
