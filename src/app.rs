@@ -33,7 +33,7 @@ use crate::os_input::{self, OsInput};
 use crate::os_open;
 use crate::raise;
 use crate::resample::{Method, Params, Region};
-use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler};
+use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler, Source};
 use crate::scrollbar;
 use crate::settings::{
     self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
@@ -49,6 +49,7 @@ use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
 mod files;
+mod info;
 mod thumbs;
 
 /// 画像のまわりの背景色。
@@ -399,6 +400,7 @@ pub struct SabiApp {
     folder_search: Option<folder_nav::Search>,
     files: files::Files,
     thumbs: thumbs::ThumbView,
+    info: info::InfoPanel,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
     /// 最近開いたフォルダー（新しい順）。
@@ -549,6 +551,7 @@ impl SabiApp {
             folder_search: None,
             files: files::Files::default(),
             thumbs: thumbs::ThumbView::default(),
+            info: info::InfoPanel::default(),
             owner: 0,
             history: Vec::new(),
             end_sound_at: f64::NEG_INFINITY,
@@ -812,6 +815,7 @@ impl SabiApp {
             }
             let repaint = ctx.clone();
             self.folder_watch = Some(FolderWatch::new(move || repaint.request_repaint()));
+            self.was_focused = true; // 読んだばかりなので、すぐには読み直さない。
         }
         let target = folder_watch::Target {
             dir: self.list.dir.clone(),
@@ -822,9 +826,10 @@ impl SabiApp {
             return;
         };
         watch.set_target(target);
-        // 見張れない場所（一部のネットワークの場所など）では、ウィンドウが手前に来たときに読み直す。
+        // 場所によっては、見張れなかったり、変化の知らせが届かなかったりするので、
+        // ウィンドウが手前に来たときにも読み直す（裏で行うので、操作は待たせない）。
         let focused = ctx.input(|i| i.focused);
-        if focused && !self.was_focused && !watch.is_watching() {
+        if focused && !self.was_focused {
             watch.rescan();
         }
         self.was_focused = focused;
@@ -835,12 +840,14 @@ impl SabiApp {
 
     /// 読み直した一覧に替える。
     fn apply_scan(&mut self, ctx: &egui::Context, scan: Scan) {
+        let mut scan = scan;
         let entries = match scan.entries {
             Ok(entries) => entries,
             // フォルダーごと無くなった。
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return, // 一時的に読めないなど。今の一覧のままにする。
         };
+        scan.changed.extend(self.list.changed_in(&entries));
         for path in &scan.changed {
             self.pages.forget(path);
             self.thumbs.forget(path);
@@ -849,14 +856,20 @@ impl SabiApp {
         self.cache.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
         // 自分で削除・移動して、そのまま表示を続けているものは、もう外さない。
-        let keep = !self.settings.next_when_gone || self.list.is_current_gone();
+        let keep = !self.settings.leave_when_gone || self.list.is_current_gone();
         let rules = &scan.target.rules;
         match self.list.update(entries, rules, &scan.renames, keep) {
             Updated::Kept => {
                 // 書いている途中で開いて読めなかった（途中までだった）ものは、読み直す。
-                let incomplete =
-                    self.error.is_some() || self.image.as_ref().is_some_and(|img| img.truncated);
-                if incomplete && old.is_some_and(|p| scan.changed.contains(&p)) {
+                // ほかのアプリで上書きされたものも、新しい中身を出す。
+                let is_old = |p: &PathBuf| {
+                    self.error.is_some()
+                        || self
+                            .image
+                            .as_ref()
+                            .is_some_and(|img| img.truncated || img.is_outdated(p))
+                };
+                if old.is_some_and(|p| scan.changed.contains(&p) && is_old(&p)) {
                     self.request_current(ctx);
                 }
             }
@@ -865,6 +878,7 @@ impl SabiApp {
             Updated::Moved => {
                 // 1つも無くなった。
                 self.clear_image();
+                self.error = Some(self.empty_folder_text());
             }
         }
         self.prefetch_neighbors(ctx);
@@ -1378,6 +1392,10 @@ impl SabiApp {
         if let Some(slide) = &mut self.slide {
             slide.restart();
         }
+        // 先読みした画像は、ファイルが消えたあとでも出せてしまうので、まだあるかを裏で確かめる。
+        if let Some(watch) = &self.folder_watch {
+            watch.check(path.clone());
+        }
         let partner = self.list.index.and_then(|i| self.partner_at(i));
         let cached = self.cache.remove(&path).filter(|img| {
             if img.partner != partner {
@@ -1629,7 +1647,7 @@ impl SabiApp {
                 && img.partner == resp.partner
                 && source.dimensions() == (img.width, img.height)
             {
-                img.source = Some(source);
+                img.source = Some(Source::Pixels(source));
                 ctx.request_repaint();
             }
         }
@@ -1658,7 +1676,7 @@ impl SabiApp {
                 .filter(|img| {
                     img.source.is_some()
                         && img.stream.is_none()
-                        && img.is_large()
+                        && img.has_large_source()
                         && is_prescaled_for(img, &prescale)
                 })
                 .filter_map(|img| img.source.take())
@@ -2366,6 +2384,7 @@ impl SabiApp {
                     self.request_current(ctx);
                 }
             }
+            Action::ToggleInfo => self.info.toggle(),
             Action::ToggleGrid => self.toggle_grid(),
             Action::ToggleStrip => {
                 self.settings.thumbnails.strip = !self.settings.thumbnails.strip;
@@ -2796,6 +2815,10 @@ impl SabiApp {
                 }
                 self.submenu(ui, Menu::Manga, actions);
                 self.submenu(ui, Menu::Thumbnails, actions);
+                let info = Action::ToggleInfo;
+                if check(ui, self.info.is_open(), "menu-image-info", info).clicked() {
+                    actions.push(info);
+                }
                 let center = Action::ToggleCenterImage;
                 if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
                     actions.push(center);
@@ -3670,10 +3693,8 @@ impl SabiApp {
                 let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
-            None => match self.list.dir.file_name() {
-                Some(dir) => format!("{} - {}", dir.to_string_lossy(), app_info::APP_NAME),
-                None => app_info::APP_NAME.to_owned(),
-            },
+            // フォルダー名は出さない（アプリの名前のように見えるため）。画面の中の知らせに出る。
+            None => app_info::APP_NAME.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -4190,6 +4211,7 @@ impl eframe::App for SabiApp {
                 .exact_size(self.settings.strip_height())
                 .show(ui, |ui| self.thumb_strip(ui, &mut actions));
         }
+        self.info_panel(ui);
         self.show_popup_menu(&ctx, &mut actions);
         let grid = self.thumbs.is_grid_open();
         egui::CentralPanel::no_frame().show(ui, |ui| match grid {

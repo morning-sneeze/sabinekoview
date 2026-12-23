@@ -34,10 +34,16 @@ sys-locale = "0.3"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 # 更新日時をその土地の時刻で出す（Windows ではタイムゾーンのデータを同梱、Linux は /usr/share/zoneinfo）。
+# 撮影の情報（Exif）を読む（純Rust。BSD-2-Clause）。
+kamadak-exif = "0.6.1"
 # クリップボードの画像を読む（文字のコピーは egui が同じクレートで行う）。
 arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 image-webp = "0.2"
+# JPEG XL を読む（純Rust。MIT OR Apache-2.0）。埋め込みの色の情報は moxcms で直す。
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["rayon", "moxcms"] }
+# SVG を、表示する大きさで描く（純Rust。Apache-2.0 OR MIT）。文字には OS のフォントを使う。
+resvg = { version = "0.51", default-features = false, features = ["text", "memmap-fonts", "system-fonts", "raster-images", "svgz"] }
 # 表示中のフォルダーの変化を知る（Windows は ReadDirectoryChangesW、Linux は inotify）。
 notify = { version = "8", default-features = false }
 

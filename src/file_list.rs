@@ -13,7 +13,7 @@ use crate::view_order::ViewOrder;
 
 /// 段階1で読める形式の拡張子（小文字）。
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "bmp", "dib", "gif", "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp",
+    "bmp", "dib", "gif", "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "jxl", "svg", "svgz",
 ];
 
 pub fn is_image_path(path: &Path) -> bool {
@@ -287,10 +287,10 @@ fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 
 /// フォルダー内の画像ファイルを、決まった順に並べて返す。
 pub fn scan(dir: &Path, rules: &ListRules) -> std::io::Result<Vec<Entry>> {
-    let mut entries: Vec<Entry> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| entry_of(&e, rules))
-        .collect();
+    let mut entries = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        entries.extend(entry_of(&e?, rules));
+    }
     sort(&mut entries, rules);
     Ok(entries)
 }
@@ -428,6 +428,16 @@ impl FileList {
             index: Some(0),
             ..Self::default()
         }
+    }
+
+    /// 読み直した一覧と比べて、日時か大きさが変わったファイル。日時を調べていないものは分からない。
+    pub fn changed_in(&self, entries: &[Entry]) -> Vec<PathBuf> {
+        let old: HashMap<_, _> = self.entries.iter().map(|e| (&e.path, e)).collect();
+        let changed = entries.iter().filter(|e| {
+            old.get(&e.path)
+                .is_some_and(|o| o.modified.is_some() && e.modified.is_some() && **o != **e)
+        });
+        changed.map(|e| e.path.clone()).collect()
     }
 
     /// 読み直した一覧に置き換える。`renames` は、その間に変わった名前（古い順に、前と後）。
