@@ -1,9 +1,11 @@
 //! Windows のファイル操作（IFileOperation）。エクスプローラーと同じ仕組みなので、時間がかかるときは
 //! 進み具合の画面が出て、ごみ箱へ送ったものは元に戻せる。
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_ABORT, HWND};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
@@ -11,9 +13,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING,
     FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation,
-    IFileOperation, IShellItem, SHCreateItemFromParsingName,
+    IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+    SHCreateItemFromParsingName, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
-use windows::core::{HSTRING, PCWSTR, Result};
+use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
 /// 何をするか。フォルダーは、移す先・コピーする先。
 #[derive(Debug, Clone, Copy)]
@@ -23,9 +26,23 @@ pub enum Operation<'a> {
     Trash,
 }
 
+/// 操作の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// 使う人が途中でやめた。
+    Canceled,
+    /// ごみ箱に入れられない場所なので、何もしなかった。
+    NoTrash,
+}
+
 /// `path` のファイルを操作する。同じ名前のファイルは、確かめずに上書きする（先に確かめておくこと）。
-/// 使う人が途中でやめたら false。`owner` は、画面を出すときの親のウィンドウ（無ければ 0）。
-pub fn run(path: &Path, operation: Operation, owner: isize) -> std::result::Result<bool, String> {
+/// `owner` は、画面を出すときの親のウィンドウ（無ければ 0）。
+pub fn run(
+    path: &Path,
+    operation: Operation,
+    owner: isize,
+) -> std::result::Result<Outcome, String> {
     // 終わりの点や空白は、シェルが取り除いて別のファイルとみなすことがある。
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     if name.is_empty() || name.ends_with(['.', ' ']) {
@@ -44,11 +61,12 @@ pub fn run(path: &Path, operation: Operation, owner: isize) -> std::result::Resu
 
 /// # Safety
 /// COM を使い始めたスレッドで呼ぶこと。
-unsafe fn perform(path: &Path, operation: Operation, owner: isize) -> Result<bool> {
+unsafe fn perform(path: &Path, operation: Operation, owner: isize) -> Result<Outcome> {
     let base = FOF_NOCONFIRMATION | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
     let flags: FILEOPERATION_FLAGS = match operation {
         Operation::Move(_) | Operation::Copy(_) => base,
-        // ごみ箱に入れられない場所（USBメモリーなど）では、完全に消してよいかを Windows が尋ねる。
+        // ごみ箱に入れられない場所（USBメモリーなど）では、`TrashOnly` が止める。大きすぎて入らない
+        // ときなど、そこで分からなかったものは、完全に消してよいかを Windows が尋ねる。
         Operation::Trash => base | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING,
     };
     // SAFETY: 文字列とオブジェクトは、呼び出しの間有効。
@@ -62,12 +80,135 @@ unsafe fn perform(path: &Path, operation: Operation, owner: isize) -> Result<boo
             op.SetOwnerWindow(HWND(owner as *mut _))?;
         }
         let source = item(path)?;
+        let refused = Rc::new(Cell::new(false));
         match operation {
             Operation::Move(dir) => op.MoveItem(&source, &item(dir)?, PCWSTR::null(), None)?,
             Operation::Copy(dir) => op.CopyItem(&source, &item(dir)?, PCWSTR::null(), None)?,
-            Operation::Trash => op.DeleteItem(&source, None)?,
+            Operation::Trash => {
+                let sink: IFileOperationProgressSink = TrashOnly(refused.clone()).into();
+                op.DeleteItem(&source, &sink)?;
+            }
         }
-        op.PerformOperations()?;
-        Ok(!op.GetAnyOperationsAborted()?.as_bool())
+        let result = op.PerformOperations();
+        if refused.get() {
+            return Ok(Outcome::NoTrash);
+        }
+        result?;
+        Ok(if op.GetAnyOperationsAborted()?.as_bool() {
+            Outcome::Canceled
+        } else {
+            Outcome::Done
+        })
+    }
+}
+
+/// ごみ箱に入らず完全に消えるときは、消す前に止めて、そのことを覚える。
+#[implement(IFileOperationProgressSink)]
+struct TrashOnly(Rc<Cell<bool>>);
+
+impl IFileOperationProgressSink_Impl for TrashOnly_Impl {
+    fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
+        if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            self.0.set(true);
+            return Err(E_ABORT.into());
+        }
+        Ok(())
+    }
+
+    // ほかの知らせは使わない。
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PostDeleteItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: &PCWSTR,
+        _: u32,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> Result<()> {
+        Ok(())
+    }
+    fn StartOperations(&self) -> Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> Result<()> {
+        Ok(())
     }
 }

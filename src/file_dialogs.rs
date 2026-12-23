@@ -62,6 +62,7 @@ fn name_of(path: &Path) -> String {
 pub fn failure_text(i18n: &I18n, failure: &Failure) -> String {
     match failure {
         Failure::Exists(path) => i18n.tr_args("files-error-exists", &[("name", &name_of(path))]),
+        Failure::NoTrash => i18n.tr("files-error-no-trash"),
         Failure::SameFile => i18n.tr("files-error-same"),
         Failure::NoFolder => i18n.tr("files-error-no-folder"),
         Failure::Canceled => i18n.tr("files-canceled"),
@@ -368,7 +369,15 @@ impl TransferDialog {
 
 /// 元に戻せない操作の前の確認。
 pub enum Confirm {
-    Delete(Job),
+    Delete {
+        job: Job,
+        /// 次からは確かめずにごみ箱へ入れる。
+        dont_ask: bool,
+        /// ごみ箱に入れようとしたが、使えない場所だった。
+        no_trash: bool,
+        /// 「削除」のボタンが選ばれている（完全に消すときだけ使う）。
+        act_chosen: bool,
+    },
     /// 行き先に、同じ名前のファイルがある。
     Overwrite {
         job: Job,
@@ -384,30 +393,79 @@ pub enum ConfirmOutcome {
 }
 
 impl Confirm {
+    pub fn delete(job: Job) -> Self {
+        Confirm::Delete {
+            job,
+            dont_ask: false,
+            no_trash: false,
+            act_chosen: false,
+        }
+    }
+
+    /// ごみ箱が使えない場所なので、完全に消してよいか。
+    pub fn delete_without_trash(job: Job) -> Self {
+        let kind = file_ops::Kind::Delete;
+        Confirm::Delete {
+            job: Job { kind, ..job },
+            dont_ask: false,
+            no_trash: true,
+            act_chosen: false,
+        }
+    }
+
     pub fn overwrite(job: Job, target: &Path) -> Self {
         let details = [describe(&job.path), describe(target)];
         Confirm::Overwrite { job, details }
     }
 
-    pub fn show(&self, ctx: &egui::Context, i18n: &I18n) -> ConfirmOutcome {
+    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> ConfirmOutcome {
         let t = |k: &str| i18n.tr(k);
         let (title, act, job) = match self {
-            Confirm::Delete(job) => ("confirm-delete-title", "confirm-delete", job),
+            Confirm::Delete { job, .. } => ("confirm-delete-title", "confirm-delete", job),
             Confirm::Overwrite { job, .. } => ("confirm-overwrite-title", "confirm-overwrite", job),
         };
         let args = [("name", name_of(&job.path)), ("folder", name_of(&job.dir))];
         let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
+        let trash = job.kind == file_ops::Kind::Trash;
+        let forever = matches!(self, Confirm::Delete { .. }) && !trash;
+        let mut act_chosen = matches!(
+            self,
+            Confirm::Delete {
+                act_chosen: true,
+                ..
+            }
+        );
+        if forever {
+            // ボタンは2つなので、どのキーでも、もう一方を選ぶ。
+            for key in [Key::Tab, Key::ArrowLeft, Key::ArrowRight] {
+                let moved = ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, key) || i.consume_key(Modifiers::SHIFT, key)
+                });
+                act_chosen ^= moved;
+            }
+        }
         let mut go = false;
         let mut cancel = false;
+        // チェックの欄をキーで選んでいるときの Enter は、チェックの切り替えに使う。
+        let mut enter_checks = false;
         let open = window(ctx, t(title), |ui| {
             ui.set_max_width(CONFIRM_WIDTH);
             match self {
-                Confirm::Delete(job) if job.kind == file_ops::Kind::Trash => {
+                Confirm::Delete { dont_ask, .. } if trash => {
                     ui.label(i18n.tr_args("confirm-trash-text", &args));
+                    ui.add_space(SPACING / 2.0);
+                    let check = ui.checkbox(dont_ask, t("confirm-dont-ask"));
+                    let check = check.on_hover_text(t("confirm-dont-ask-tip"));
+                    enter_checks = check.has_focus();
                 }
-                Confirm::Delete(_) => {
+                Confirm::Delete { no_trash, .. } => {
                     ui.label(i18n.tr_args("confirm-delete-text", &args));
-                    ui.colored_label(WARN_COLOR, t("confirm-delete-note"));
+                    let note = if *no_trash {
+                        "confirm-delete-no-trash"
+                    } else {
+                        "confirm-delete-note"
+                    };
+                    ui.colored_label(WARN_COLOR, t(note));
                 }
                 Confirm::Overwrite { details, .. } => {
                     ui.label(i18n.tr_args("confirm-overwrite-text", &args));
@@ -416,7 +474,7 @@ impl Confirm {
                     egui::Grid::new("overwrite").show(ui, |ui| {
                         for (label, detail) in labels.iter().zip(details) {
                             ui.label(t(label));
-                            ui.label(detail);
+                            ui.label(&*detail);
                             ui.end_row();
                         }
                     });
@@ -426,13 +484,53 @@ impl Confirm {
             ui.horizontal(|ui| {
                 let button = |ui: &mut egui::Ui, text: &str, key: &str| {
                     let b = egui::Button::new(t(text)).min_size(BUTTON_SIZE);
-                    ui.add(b.shortcut_text(key.to_owned())).clicked()
+                    ui.add(b.shortcut_text(key.to_owned()))
                 };
-                go = button(ui, act, "Enter");
-                cancel = button(ui, "button-cancel", "Esc");
+                if !forever {
+                    go = button(ui, act, "Enter").clicked();
+                    cancel = button(ui, "button-cancel", "Esc").clicked();
+                    return;
+                }
+                // 元に戻せない削除では、うっかり Enter を押しても消えないよう、
+                // はじめは「キャンセル」を選んでおく。
+                let (on_act, on_cancel) = if act_chosen {
+                    ("Enter", "Esc")
+                } else {
+                    ("", "Enter / Esc")
+                };
+                let act = button(ui, act, on_act);
+                let no = button(ui, "button-cancel", on_cancel);
+                let chosen = if act_chosen { &act } else { &no };
+                // Tab と矢印は上で見るので、egui には選ぶものを動かさせない。
+                let filter = egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                };
+                ui.memory_mut(|m| {
+                    m.request_focus(chosen.id);
+                    m.set_focus_lock_filter(chosen.id, filter);
+                });
+                let stroke = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
+                let kind = egui::StrokeKind::Outside;
+                ui.painter()
+                    .rect_stroke(chosen.rect.expand(1.0), 4.0, stroke, kind);
+                go = act.clicked();
+                cancel = no.clicked();
             });
         });
-        go |= take_enter(ctx);
+        if !enter_checks && take_enter(ctx) {
+            // 選んであるほうを押したことにする。
+            go |= !forever || act_chosen;
+            cancel |= forever && !act_chosen;
+        }
+        if let Confirm::Delete {
+            act_chosen: chosen, ..
+        } = self
+        {
+            *chosen = act_chosen;
+        }
         if cancel || !open {
             ConfirmOutcome::Close
         } else if go {
