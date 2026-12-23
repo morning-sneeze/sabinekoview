@@ -16,6 +16,7 @@ use crate::anim_stream::Due;
 use crate::app_info;
 use crate::archive;
 use crate::assoc;
+use crate::bookmarks::{self, Bookmarks, BookmarksDialog};
 use crate::command::{Action, Menu, MethodSlot, NameKind, ScrollAmount, ScrollDir, Transfer};
 use crate::drop_zone;
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated, is_image_path};
@@ -102,6 +103,8 @@ const ACTIVATING_CLICK_SECONDS: f64 = 0.15;
 
 /// 履歴のメニューに出すフォルダーの場所の、長さの上限（文字数）。
 const HISTORY_LABEL_CHARS: usize = 40;
+/// メニューに並べるしおりの数（残りは一覧の画面で選ぶ）。
+const MENU_BOOKMARKS: usize = 10;
 /// 一覧の端に着いた音を、続けて鳴らさない間隔（秒）。
 const END_SOUND_INTERVAL_SECONDS: f64 = 0.5;
 
@@ -488,6 +491,10 @@ pub struct SabiApp {
     /// 一覧の端に着いたときのダイアログ（開いていれば、+1 は最後、-1 は最初）。
     end_dialog: Option<isize>,
     jump_dialog: Option<JumpDialog>,
+    bookmarks: Bookmarks,
+    bookmarks_dialog: Option<BookmarksDialog>,
+    /// しおりを読む前か、ウィンドウが手前に無い（手前に来たら、読み直す）。
+    bookmarks_stale: bool,
     /// 前・次のフォルダーなどを探している最中。
     folder_search: Option<folder_nav::Search>,
     /// 開いている最中の書庫。
@@ -497,8 +504,9 @@ pub struct SabiApp {
     info: info::InfoPanel,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
-    /// 最近開いたフォルダー（新しい順）。
+    /// 最近開いたファイル（新しい順）。
     history: Vec<PathBuf>,
+    visit: history::Visit,
     /// 端に着いた音を、最後に鳴らした時刻（egui の時計で秒）。
     end_sound_at: f64,
     image: Option<LoadedImage>,
@@ -591,6 +599,11 @@ impl SabiApp {
         // Windows では全画面にならないことがあり、戻したときの位置も正しく残らない。
         let settings_fullscreen_on_start = settings.starts_fullscreen();
         let mut app = Self {
+            bookmarks: Bookmarks::new(
+                settings_path
+                    .as_ref()
+                    .map(|p| p.with_file_name(app_info::bookmarks_file_name())),
+            ),
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
             save_at: None,
@@ -643,6 +656,8 @@ impl SabiApp {
             was_focused: true,
             end_dialog: None,
             jump_dialog: None,
+            bookmarks_dialog: None,
+            bookmarks_stale: true,
             folder_search: None,
             opening: None,
             files: files::Files::default(),
@@ -650,6 +665,7 @@ impl SabiApp {
             info: info::InfoPanel::default(),
             owner: 0,
             history: Vec::new(),
+            visit: history::Visit::default(),
             end_sound_at: f64::NEG_INFINITY,
             image: None,
             view: ViewState::default(),
@@ -889,24 +905,32 @@ impl SabiApp {
             archive::close_all();
         }
         self.list = list;
+        self.visit = history::Visit::default();
     }
 
     /// 開いた一覧を表示する。
     fn show_opened(&mut self, ctx: &egui::Context, path: &Path, list: std::io::Result<FileList>) {
         match list {
             Ok(list) if list.current().is_some() => {
-                self.remember_current();
+                self.remember_shown();
                 if let Some(slide) = &mut self.slide {
                     slide.root = list.dir.clone();
                 }
                 self.set_list(list);
                 // フォルダーを開いたときの先頭のファイルは、選んだものではないので入れない。
                 if source::is_on_disk(path) {
-                    self.remember_current();
+                    self.visit = history::Visit::open(path);
                 }
                 self.end_dialog = None;
                 self.folder_search = None;
                 self.request_current(ctx);
+                // 書庫の中に、指定されたファイルが無い（先頭のファイルを出している）。
+                let current = self.list.current();
+                if self.list.is_archive() && path != self.list.dir && current != Some(path) {
+                    let file = path.display().to_string();
+                    let text = self.i18n.tr_args("history-gone", &[("file", &file)]);
+                    self.show_toast(ctx, text);
+                }
             }
             Ok(list) if list.is_archive() => {
                 let text = self.empty_text(&list);
@@ -1055,6 +1079,9 @@ impl SabiApp {
 
     /// 表示中のファイルの名前が変わった。読み直さずに、覚えている場所だけを直す。
     fn rename_shown(&mut self, ctx: &egui::Context, old: Option<&Path>, new: &Path) {
+        if let Some(old) = old {
+            self.visit.rename(old, new);
+        }
         match &mut self.image {
             Some(img) if Some(img.path.as_path()) == old && self.pending_path.is_none() => {
                 img.path = new.to_path_buf();
@@ -1069,9 +1096,11 @@ impl SabiApp {
         }
     }
 
-    /// 今のファイルを履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
-    fn remember_current(&mut self) {
-        if let Some(path) = self.list.current().filter(|p| !source::is_clipboard(p)) {
+    /// 今の一覧で最後に出した画像を、履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
+    /// パスワード付きや壊れているなどで、何も出せていなければ入れない。
+    fn remember_shown(&mut self) {
+        let shown = self.visit.shown().filter(|p| !source::is_clipboard(p));
+        if let Some(path) = shown.filter(|p| self.list.contains(p)) {
             let archive = self.list.is_archive().then_some(self.list.dir.as_path());
             history::remember(&mut self.history, path, archive);
         }
@@ -1127,7 +1156,7 @@ impl SabiApp {
             return;
         };
         if self.settings.history_folder_moves {
-            self.remember_current();
+            self.remember_shown();
         }
         self.forget_explorer();
         self.set_list(list);
@@ -1189,6 +1218,75 @@ impl SabiApp {
         let name = file.display().to_string();
         let text = self.i18n.tr_args("history-gone", &[("file", &name)]);
         self.show_toast(ctx, text);
+    }
+
+    /// しおりのファイルを読む（起動してすぐと、ウィンドウが手前に来たとき）。
+    fn follow_bookmarks(&mut self, ctx: &egui::Context) {
+        // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから読む。
+        if self.bookmarks_stale && !self.is_waiting() {
+            self.bookmarks.refresh();
+            self.bookmarks_stale = false;
+        }
+        self.bookmarks_stale |= !ctx.input(|i| i.focused);
+    }
+
+    fn add_bookmark(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.target_file().map(Path::to_path_buf) else {
+            return;
+        };
+        let mut name = self.list.label(&path);
+        if self.list.is_archive() {
+            let archive = self.list.dir.file_name().unwrap_or_default();
+            name = format!("{} › {name}", archive.to_string_lossy());
+        }
+        match self.bookmarks.add(&path, name.clone()) {
+            Ok(added) => {
+                let key = match added {
+                    true => "bookmark-added",
+                    false => "bookmark-moved",
+                };
+                self.show_toast(ctx, self.i18n.tr_args(key, &[("name", &name)]));
+            }
+            Err(e) => self.show_bookmark_error(ctx, &e),
+        }
+    }
+
+    fn show_bookmark_error(&mut self, ctx: &egui::Context, e: &std::io::Error) {
+        let args = [("reason", &*e.to_string())];
+        self.show_toast(ctx, self.i18n.tr_args("bookmark-error", &args));
+    }
+
+    fn open_bookmark(&mut self, ctx: &egui::Context, path: &Path) {
+        if source::is_on_disk(path) {
+            self.open_path(ctx, path);
+        } else {
+            let file = path.display().to_string();
+            let text = self.i18n.tr_args("history-gone", &[("file", &file)]);
+            self.show_toast(ctx, text);
+        }
+    }
+
+    fn bookmarks_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.bookmarks_dialog else {
+            return;
+        };
+        let result = match dialog.show(ctx, &self.i18n, self.bookmarks.items()) {
+            bookmarks::Outcome::Open => Ok(()),
+            bookmarks::Outcome::Close => {
+                self.bookmarks_dialog = None;
+                Ok(())
+            }
+            bookmarks::Outcome::Go(path) => {
+                self.bookmarks_dialog = None;
+                self.open_bookmark(ctx, &path);
+                Ok(())
+            }
+            bookmarks::Outcome::Rename(path, name) => self.bookmarks.set_name(&path, &name),
+            bookmarks::Outcome::Remove(path) => self.bookmarks.remove(&path),
+        };
+        if let Err(e) = result {
+            self.show_bookmark_error(ctx, &e);
+        }
     }
 
     fn jump_window(&mut self, ctx: &egui::Context) {
@@ -1696,6 +1794,9 @@ impl SabiApp {
         let prescaled = img.prescaled.take();
         if self.image.as_ref().is_some_and(|old| old.path != img.path) {
             self.leave_animation();
+        }
+        if self.visit.show(&img.path, self.list.is_archive()) {
+            self.remember_shown();
         }
         let now = ctx.input(|i| i.time);
         // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
@@ -2468,6 +2569,19 @@ impl SabiApp {
                 }
             }
             Action::OpenHistory(i) => self.open_history(ctx, i),
+            Action::AddBookmark => self.add_bookmark(ctx),
+            Action::ShowBookmarks => {
+                if self.bookmarks_dialog.is_none() {
+                    self.bookmarks.refresh();
+                    let dialog = BookmarksDialog::new(ctx, self.bookmarks.items());
+                    self.bookmarks_dialog = Some(dialog);
+                }
+            }
+            Action::OpenBookmark(i) => {
+                if let Some(path) = self.bookmarks.items().get(i).map(|b| b.path.clone()) {
+                    self.open_bookmark(ctx, &path);
+                }
+            }
             Action::ClearHistory => {
                 self.history.clear();
                 self.settings.history.clear();
@@ -2650,6 +2764,10 @@ impl SabiApp {
                 if self.close_file_dialog() {
                 } else if self.end_dialog.is_some() {
                     self.end_dialog = None;
+                } else if let Some(dialog) = &mut self.bookmarks_dialog {
+                    if !dialog.cancel_rename() {
+                        self.bookmarks_dialog = None;
+                    }
                 } else if self.jump_dialog.is_some() {
                     self.jump_dialog = None;
                 } else if self.slide_dialog.is_some() {
@@ -2793,6 +2911,7 @@ impl SabiApp {
             || self.files.is_dialog_open()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
+            || self.bookmarks_dialog.is_some()
             || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.settings_dialog.is_some()
@@ -2981,6 +3100,7 @@ impl SabiApp {
                     actions.push(Action::PasteImage);
                 }
                 self.submenu(ui, Menu::History, actions);
+                self.submenu(ui, Menu::Bookmarks, actions);
                 self.submenu(ui, Menu::OpenWith, actions);
                 let reload = button("menu-file-reload", Action::Reload);
                 if ui
@@ -3085,6 +3205,27 @@ impl SabiApp {
                 let clear = egui::Button::new(t("history-clear"));
                 if ui.add_enabled(!self.history.is_empty(), clear).clicked() {
                     actions.push(Action::ClearHistory);
+                }
+            }
+            Menu::Bookmarks => {
+                let add = button("menu-bookmark-add", Action::AddBookmark);
+                if ui.add_enabled(self.target_file().is_some(), add).clicked() {
+                    actions.push(Action::AddBookmark);
+                }
+                let list = button("menu-bookmark-list", Action::ShowBookmarks);
+                if ui.add(list).clicked() {
+                    actions.push(Action::ShowBookmarks);
+                }
+                let items = self.bookmarks.items().iter().take(MENU_BOOKMARKS);
+                for (i, item) in items.enumerate() {
+                    if i == 0 {
+                        ui.separator();
+                    }
+                    let name = history::short(&item.name, HISTORY_LABEL_CHARS);
+                    let path = item.path.display().to_string();
+                    if ui.button(name).on_hover_text(path).clicked() {
+                        actions.push(Action::OpenBookmark(i));
+                    }
                 }
             }
             Menu::View => {
@@ -4587,6 +4728,7 @@ impl eframe::App for SabiApp {
         self.input_window(&ctx);
         self.end_window(&ctx);
         self.jump_window(&ctx);
+        self.bookmarks_window(&ctx);
         self.slide_window(&ctx);
         self.file_windows(&ctx, frame);
 
@@ -4601,6 +4743,7 @@ impl eframe::App for SabiApp {
         self.load_all_fonts(&ctx);
         self.follow_explorer(&ctx);
         self.follow_folder(&ctx);
+        self.follow_bookmarks(&ctx);
         self.update_title(&ctx);
         self.save_when_settled(&ctx);
         self.hide_idle_cursor(&ctx);
@@ -4614,7 +4757,7 @@ impl eframe::App for SabiApp {
             self.settings.window_fullscreen = false;
         }
         self.sync_allow_multiple();
-        self.remember_current();
+        self.remember_shown();
         let last = self.list.current().filter(|p| !source::is_clipboard(p));
         let last = last.map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);

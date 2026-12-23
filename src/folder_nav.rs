@@ -85,8 +85,10 @@ impl Drop for Search {
 /// 調べたフォルダーの中身。
 #[derive(Default)]
 struct Folder {
-    /// 下のフォルダーと書庫（名前順）。
+    /// 下のフォルダー、その後に書庫（それぞれ名前順）。エクスプローラーなどの並びに合わせる。
     children: Vec<PathBuf>,
+    /// `children` のうち、フォルダーの数。
+    folders: usize,
     has_images: bool,
 }
 
@@ -161,14 +163,21 @@ impl<'a> Walker<'a> {
     }
 
     fn sibling(&mut self, dir: &Path, forward: bool) -> Option<PathBuf> {
-        let siblings = &self.read(dir.parent()?).children;
+        let parent = self.read(dir.parent()?);
+        let (folders, archives) = parent.children.split_at(parent.folders);
+        // もう無くなっていれば、名前で見分ける。
+        let is_archive = dir.is_file() || (!dir.is_dir() && archive::is_archive_path(dir));
+        let same_kind = if is_archive { archives } else { folders };
         // 自分が一覧に無くても（隠しフォルダーなど）、名前の順で前後を決める。
         let order = |p: &PathBuf| file_list::cmp_names(p, dir, &self.rules);
-        if forward {
-            siblings.iter().find(|p| order(p).is_gt()).cloned()
+        let found = if forward {
+            let next = same_kind.iter().find(|p| order(p).is_gt());
+            next.or_else(|| archives.first().filter(|_| !is_archive))
         } else {
-            siblings.iter().rfind(|p| order(p).is_lt()).cloned()
-        }
+            let prev = same_kind.iter().rfind(|p| order(p).is_lt());
+            prev.or_else(|| folders.last().filter(|_| is_archive))
+        };
+        found.cloned()
     }
 
     fn read(&mut self, dir: &Path) -> Arc<Folder> {
@@ -186,6 +195,7 @@ impl<'a> Walker<'a> {
 
     fn read_uncached(&self, dir: &Path) -> std::io::Result<Folder> {
         let mut folder = Folder::default();
+        let mut archives = Vec::new();
         // Linux の、ファイルではないもの（カーネルの情報など）が並ぶ場所には入らない。
         if cfg!(target_os = "linux")
             && ["/proc", "/sys", "/dev"]
@@ -212,13 +222,16 @@ impl<'a> Walker<'a> {
             } else if archive::is_archive_path(&e.path()) {
                 // 書庫も、画像の入ったフォルダーとしてたどる。
                 if file_list::is_allowed(&e, &self.rules) && e.path().is_file() {
-                    folder.children.push(e.path());
+                    archives.push(e.path());
                 }
             } else if !folder.has_images {
                 folder.has_images = file_list::is_listed(&e, &self.rules);
             }
         }
         file_list::sort_by_name(&mut folder.children, &self.rules);
+        file_list::sort_by_name(&mut archives, &self.rules);
+        folder.folders = folder.children.len();
+        folder.children.append(&mut archives);
         Ok(folder)
     }
 }
@@ -305,7 +318,10 @@ mod tests {
     fn archives_are_like_folders() {
         let root = tempfile::tempdir().unwrap();
         let path = |n: &str| root.path().join(n);
-        std::fs::create_dir(path("a")).unwrap();
+        for dir in ["a", "z", "z/y"] {
+            std::fs::create_dir(path(dir)).unwrap();
+        }
+        std::fs::write(path("z/1.png"), b"").unwrap();
         for (name, file) in [("b.zip", "1/1.png"), ("c.zip", "1.txt"), ("e.cbz", "1.png")] {
             let mut zip = zip::ZipWriter::new(std::fs::File::create(path(name)).unwrap());
             let options = zip::write::SimpleFileOptions::default();
@@ -316,7 +332,15 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut w = Walker::new(ListRules::default(), &cancel);
         let mut go = |from: &str, m| w.find(&path(from), m);
-        assert_eq!(go("a", FolderMove::Next), Some(path("b.zip")));
+        // フォルダーが先で、その後に書庫。名前の順では後ろのフォルダーも、書庫より前にある。
+        assert_eq!(go("a", FolderMove::Next), Some(path("z")));
+        assert_eq!(go("z", FolderMove::Next), Some(path("b.zip")));
+        assert_eq!(go("b.zip", FolderMove::Prev), Some(path("z")));
+        assert_eq!(go("z", FolderMove::NextSibling), Some(path("b.zip")));
+        assert_eq!(go("b.zip", FolderMove::PrevSibling), Some(path("z")));
+        assert_eq!(go("a", FolderMove::PrevSibling), None);
+        assert_eq!(go("d.7z", FolderMove::NextSibling), Some(path("e.cbz")));
+        assert_eq!(go("e.cbz", FolderMove::NextSibling), None);
         assert_eq!(go("b.zip", FolderMove::Next), Some(path("e.cbz")));
         assert_eq!(go("e.cbz", FolderMove::Prev), Some(path("b.zip")));
         assert_eq!(go("b.zip", FolderMove::NextSibling), Some(path("c.zip")));

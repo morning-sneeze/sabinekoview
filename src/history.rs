@@ -1,5 +1,5 @@
 //! 最近開いたファイルの履歴（シート No.44）。直接開いたファイルと、ほかの場所へ移る前や終わるときに
-//! 見ていたファイルを覚える。送っただけの画像は入れない。
+//! 見ていたファイルを覚える。送っただけの画像と、読み込めなかったファイルは入れない。
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +23,44 @@ pub fn rename(history: &mut [PathBuf], old: &Path, new: &Path) {
     }
 }
 
+/// 今の一覧で、履歴に入れるファイルを決めるための覚え。一覧を替えるたびに、新しくする。
+#[derive(Default)]
+pub struct Visit {
+    /// 直接開いたファイル。画像が出るまで、履歴に入れるのを待っている。
+    opened: Option<PathBuf>,
+    /// 最後に画像を出せたファイル。
+    shown: Option<PathBuf>,
+}
+
+impl Visit {
+    pub fn open(path: &Path) -> Self {
+        Self {
+            opened: Some(path.to_path_buf()),
+            shown: None,
+        }
+    }
+
+    /// `path` の画像を出した。直接開いたものがこれで開けたことになるなら true（履歴に入れる）。
+    /// 書庫は、どれか1つでも出せれば開けたことにする。
+    pub fn show(&mut self, path: &Path, in_archive: bool) -> bool {
+        self.shown = Some(path.to_path_buf());
+        let opened = self.opened.take_if(|p| in_archive || p == path);
+        opened.is_some()
+    }
+
+    pub fn rename(&mut self, old: &Path, new: &Path) {
+        for p in [&mut self.opened, &mut self.shown].into_iter().flatten() {
+            if p == old {
+                *p = new.to_path_buf();
+            }
+        }
+    }
+
+    pub fn shown(&self) -> Option<&Path> {
+        self.shown.as_deref()
+    }
+}
+
 /// メニューに出すファイル名。書庫の中のファイルなら「書庫 › ファイル」。
 pub fn name(file: &Path) -> String {
     let name = |p: &Path| {
@@ -37,7 +75,11 @@ pub fn name(file: &Path) -> String {
 
 /// `name` が長ければ真ん中を省く（番号や拡張子の付く終わりは残す）。
 pub fn short_name(file: &Path, max_chars: usize) -> String {
-    let name: Vec<char> = name(file).chars().collect();
+    short(&name(file), max_chars)
+}
+
+pub fn short(name: &str, max_chars: usize) -> String {
+    let name: Vec<char> = name.chars().collect();
     if name.len() <= max_chars {
         return name.into_iter().collect();
     }
@@ -101,6 +143,26 @@ mod tests {
         }
         assert_eq!(h.len(), MAX_FILES);
         assert_eq!(h[0], PathBuf::from("/d29/x.png"));
+    }
+
+    #[test]
+    fn waits_until_an_image_is_shown() {
+        let [a, b, c] = ["/a/1.png", "/a/2.png", "/a/3.png"].map(Path::new);
+        // 読めなかったファイルから、読めるファイルに送った：開いたことにはしない。
+        let mut visit = Visit::open(a);
+        assert_eq!(visit.shown(), None);
+        assert!(!visit.show(b, false));
+        assert_eq!(visit.shown(), Some(b));
+        // 名前を変えても、続きとして扱う。入れるのは1回だけ。
+        let mut visit = Visit::open(a);
+        visit.rename(a, c);
+        assert!(visit.show(c, false));
+        assert!(!visit.show(c, false));
+        visit.rename(c, a);
+        assert_eq!(visit.shown(), Some(a));
+        // 書庫は、先頭が読めなくても、ほかの画像が出れば開けたことにする。
+        let mut visit = Visit::open(Path::new("/a/book.zip"));
+        assert!(visit.show(Path::new("/a/book.zip/2.png"), true));
     }
 
     #[test]

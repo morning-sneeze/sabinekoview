@@ -41,7 +41,7 @@ fn button(ui: &mut egui::Ui, enabled: bool, text: String) -> bool {
 }
 
 /// 入力欄に入力を向け、中身をすべて選ぶ。
-fn focus_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+pub fn focus_all(ctx: &egui::Context, id: egui::Id, text: &str) {
     ctx.memory_mut(|m| m.request_focus(id));
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
     let end = CCursor::new(text.chars().count());

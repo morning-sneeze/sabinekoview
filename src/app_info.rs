@@ -15,6 +15,11 @@ pub fn settings_file_name() -> String {
     format!("{APP_ID}.toml")
 }
 
+/// しおりのファイルの名前（設定ファイルと同じフォルダに置く）。
+pub fn bookmarks_file_name() -> String {
+    format!("{APP_ID}-bookmarks.toml")
+}
+
 /// 前の名前のときの設定ファイル。新しい名前のファイルが無ければ、これを読んで引き継ぐ
 /// （保存は新しい名前で行う）。
 pub const OLD_SETTINGS_FILE_NAMES: &[&str] = &["sabiview.toml"];

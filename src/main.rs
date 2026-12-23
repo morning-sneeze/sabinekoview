@@ -9,6 +9,7 @@ mod apps;
 mod apps_dialog;
 mod archive;
 mod assoc;
+mod bookmarks;
 mod color;
 mod command;
 mod decode;

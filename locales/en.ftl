@@ -620,3 +620,16 @@ exif-copyright = Copyright
 exif-description = Description
 exif-location = Location (latitude, longitude)
 exif-altitude = Altitude
+
+menu-bookmarks = Bookmarks
+menu-bookmark-add = Add Bookmark
+menu-bookmark-list = Show Bookmarks…
+bookmark-added = Bookmark added: { $name }
+bookmark-moved = Moved to the top of the bookmarks: { $name }
+bookmark-error = Could not save the bookmarks: { $reason }
+bookmarks-title = Bookmarks
+bookmarks-empty = No bookmarks yet. Open an image and choose File > Bookmarks > Add Bookmark.
+bookmarks-missing = Not found
+bookmarks-open = Open
+bookmarks-rename = Rename
+bookmarks-remove = Remove
