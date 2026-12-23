@@ -24,18 +24,20 @@ enum Tab {
     Window,
     Move,
     List,
+    Files,
     Manga,
     Font,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 9] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
         Tab::Window,
         Tab::Move,
         Tab::List,
+        Tab::Files,
         Tab::Manga,
         Tab::Font,
     ];
@@ -48,6 +50,7 @@ impl Tab {
             Tab::Window => "settings-tab-window",
             Tab::Move => "settings-tab-move",
             Tab::List => "settings-tab-list",
+            Tab::Files => "settings-tab-files",
             Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
         }
@@ -114,6 +117,12 @@ macro_rules! for_each_field {
             list_hidden,
             list_system,
             list_protected,
+            files.sort_after_rename,
+            files.confirm_delete,
+            files.use_trash,
+            files.next_after_removal,
+            files.move_to.confirm,
+            files.copy_to.confirm,
             manga.rotate_first,
             manga.heights,
             manga.fill_color,
@@ -244,6 +253,7 @@ impl SettingsDialog {
                     Tab::Window => self.window_tab(ui, i18n, current),
                     Tab::Move => self.move_tab(ui, i18n),
                     Tab::List => self.list_tab(ui, i18n),
+                    Tab::Files => self.files_tab(ui, i18n),
                     Tab::Manga => self.manga_tab(ui, i18n),
                     Tab::Font => self.font_tab(ui, i18n),
                 });
@@ -539,6 +549,32 @@ impl SettingsDialog {
             &mut d.history_folder_moves,
             t("settings-history-folder-moves"),
         );
+    }
+
+    fn files_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let f = &mut self.draft.files;
+        ui.strong(t("settings-files-delete"));
+        ui.checkbox(&mut f.confirm_delete, t("settings-files-confirm-delete"));
+        with_hint(ui, &t("settings-files-use-trash-note"), |ui| {
+            ui.checkbox(&mut f.use_trash, t("settings-files-use-trash"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-files-transfer"));
+        ui.checkbox(&mut f.move_to.confirm, t("settings-files-confirm-move"));
+        ui.checkbox(&mut f.copy_to.confirm, t("settings-files-confirm-copy"));
+        ui.add_space(8.0);
+        ui.strong(t("settings-files-after"));
+        ui.checkbox(
+            &mut f.next_after_removal,
+            t("settings-files-next-after-removal"),
+        );
+        with_hint(ui, &t("settings-files-sort-after-rename-note"), |ui| {
+            ui.checkbox(
+                &mut f.sort_after_rename,
+                t("settings-files-sort-after-rename"),
+            );
+        });
     }
 
     fn manga_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {

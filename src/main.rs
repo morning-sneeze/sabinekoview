@@ -9,7 +9,9 @@ mod assoc;
 mod color;
 mod command;
 mod decode;
+mod file_dialogs;
 mod file_list;
+mod file_ops;
 // Linux では使わないが、計算の部分のテストはどちらでも行う。
 #[cfg_attr(not(windows), allow(dead_code))]
 mod first_paint;
@@ -28,17 +30,22 @@ mod manga;
 mod mouse;
 mod os_input;
 mod os_open;
+mod pick;
 mod raise;
 mod resample;
 mod scaler;
 mod scrollbar;
 mod settings;
 mod settings_dialog;
+#[cfg(windows)]
+mod shell_ops;
 mod single_instance;
 mod slide;
 mod sound;
 mod toolbar;
 mod touch;
+#[cfg(not(windows))]
+mod trash;
 mod view;
 mod view_order;
 mod webp_anim;

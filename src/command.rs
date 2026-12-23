@@ -10,6 +10,19 @@ use crate::view::{DisplayMode, FitOption, RotateOption};
 /// メニューやキーから起こす操作。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
+    /// 「開く」の画面を出す。
+    ShowOpen,
+    ShowRename,
+    /// 移動・コピーのダイアログを出す。
+    ShowTransfer(Transfer),
+    /// 登録したフォルダー（0 から）へ、ダイアログを出さずに移動・コピーする。
+    TransferTo(Transfer, u8),
+    /// 設定に従って削除する。
+    DeleteFile,
+    /// ごみ箱に入れずに、直接削除する。
+    DeleteForever,
+    /// 名前や場所を、クリップボードに入れる。
+    CopyName(NameKind),
     Next,
     Prev,
     /// 前・次のファイル。漫画モード（右から左）のときは逆。
@@ -123,6 +136,30 @@ impl Action {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Move,
+    Copy,
+}
+
+/// クリップボードに入れるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    File,
+    FilePath,
+    Folder,
+    FolderPath,
+}
+
+impl NameKind {
+    pub const ALL: [(NameKind, &'static str); 4] = [
+        (NameKind::File, "menu-copy-file-name"),
+        (NameKind::FilePath, "menu-copy-file-path"),
+        (NameKind::Folder, "menu-copy-folder-name"),
+        (NameKind::FolderPath, "menu-copy-folder-path"),
+    ];
+}
+
 /// キーでスクロールする向き（見える範囲を動かす向き）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ScrollDir {
@@ -192,6 +229,8 @@ impl MethodSlot {
 pub enum Menu {
     Root,
     File,
+    Edit,
+    CopyName,
     View,
     List,
     Other,
@@ -210,12 +249,14 @@ pub enum Menu {
 
 impl Menu {
     /// 右クリックメニューとメニューバーに並ぶもの。
-    pub const TOP: [Menu; 4] = [Menu::File, Menu::View, Menu::List, Menu::Other];
+    pub const TOP: [Menu; 5] = [Menu::File, Menu::Edit, Menu::View, Menu::List, Menu::Other];
 
     pub fn label(self) -> &'static str {
         match self {
             Menu::Root => "menu-root",
             Menu::File => "menu-file",
+            Menu::Edit => "menu-edit",
+            Menu::CopyName => "menu-copy-name",
             Menu::View => "menu-view",
             Menu::List => "menu-list",
             Menu::Other => "menu-other",
@@ -238,6 +279,8 @@ impl Menu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
     File,
+    Registered,
+    Edit,
     List,
     View,
     Window,
@@ -250,8 +293,10 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 12] = [
         Group::File,
+        Group::Registered,
+        Group::Edit,
         Group::List,
         Group::View,
         Group::Window,
@@ -266,6 +311,8 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Group::File => "menu-file",
+            Group::Registered => "group-registered",
+            Group::Edit => "menu-edit",
             Group::List => "menu-list",
             Group::View => "menu-view",
             Group::Window => "menu-window",
@@ -312,6 +359,7 @@ pub static COMMANDS: &[Command] = {
         }
     }
     &[
+        c(Group::File, "open", "menu-file-open", A::ShowOpen, &["O"]),
         c(
             Group::File,
             "reload",
@@ -319,7 +367,210 @@ pub static COMMANDS: &[Command] = {
             A::Reload,
             &["Shift+R"],
         ),
+        c(
+            Group::File,
+            "rename",
+            "menu-file-rename",
+            A::ShowRename,
+            &["F2"],
+        ),
+        c(
+            Group::File,
+            "move",
+            "menu-file-move",
+            A::ShowTransfer(Transfer::Move),
+            &["F7"],
+        ),
+        c(
+            Group::File,
+            "copy",
+            "menu-file-copy",
+            A::ShowTransfer(Transfer::Copy),
+            &["F8"],
+        ),
+        c(
+            Group::File,
+            "delete",
+            "menu-file-delete",
+            A::DeleteFile,
+            &["Delete"],
+        ),
+        c(
+            Group::File,
+            "delete_forever",
+            "command-delete-forever",
+            A::DeleteForever,
+            &["Shift+Delete"],
+        ),
         c(Group::File, "exit", "menu-file-exit", A::Exit, &["Escape"]),
+        c(
+            Group::Registered,
+            "move_to_1",
+            "command-move-to-1",
+            A::TransferTo(Transfer::Move, 0),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_2",
+            "command-move-to-2",
+            A::TransferTo(Transfer::Move, 1),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_3",
+            "command-move-to-3",
+            A::TransferTo(Transfer::Move, 2),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_4",
+            "command-move-to-4",
+            A::TransferTo(Transfer::Move, 3),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_5",
+            "command-move-to-5",
+            A::TransferTo(Transfer::Move, 4),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_6",
+            "command-move-to-6",
+            A::TransferTo(Transfer::Move, 5),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_7",
+            "command-move-to-7",
+            A::TransferTo(Transfer::Move, 6),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_8",
+            "command-move-to-8",
+            A::TransferTo(Transfer::Move, 7),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_9",
+            "command-move-to-9",
+            A::TransferTo(Transfer::Move, 8),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "move_to_10",
+            "command-move-to-10",
+            A::TransferTo(Transfer::Move, 9),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_1",
+            "command-copy-to-1",
+            A::TransferTo(Transfer::Copy, 0),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_2",
+            "command-copy-to-2",
+            A::TransferTo(Transfer::Copy, 1),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_3",
+            "command-copy-to-3",
+            A::TransferTo(Transfer::Copy, 2),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_4",
+            "command-copy-to-4",
+            A::TransferTo(Transfer::Copy, 3),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_5",
+            "command-copy-to-5",
+            A::TransferTo(Transfer::Copy, 4),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_6",
+            "command-copy-to-6",
+            A::TransferTo(Transfer::Copy, 5),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_7",
+            "command-copy-to-7",
+            A::TransferTo(Transfer::Copy, 6),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_8",
+            "command-copy-to-8",
+            A::TransferTo(Transfer::Copy, 7),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_9",
+            "command-copy-to-9",
+            A::TransferTo(Transfer::Copy, 8),
+            &[],
+        ),
+        c(
+            Group::Registered,
+            "copy_to_10",
+            "command-copy-to-10",
+            A::TransferTo(Transfer::Copy, 9),
+            &[],
+        ),
+        c(
+            Group::Edit,
+            "copy_file_name",
+            "menu-copy-file-name",
+            A::CopyName(NameKind::File),
+            &["Ctrl+N"],
+        ),
+        c(
+            Group::Edit,
+            "copy_file_path",
+            "menu-copy-file-path",
+            A::CopyName(NameKind::FilePath),
+            &["Ctrl+Shift+N"],
+        ),
+        c(
+            Group::Edit,
+            "copy_folder_name",
+            "menu-copy-folder-name",
+            A::CopyName(NameKind::Folder),
+            &["Alt+N"],
+        ),
+        c(
+            Group::Edit,
+            "copy_folder_path",
+            "menu-copy-folder-path",
+            A::CopyName(NameKind::FolderPath),
+            &["Alt+Shift+N"],
+        ),
         c(
             Group::List,
             "prev",
@@ -922,6 +1173,20 @@ pub static COMMANDS: &[Command] = {
             "popup_file",
             "menu-file",
             A::Popup(Menu::File),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_edit",
+            "menu-edit",
+            A::Popup(Menu::Edit),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_copy_name",
+            "menu-copy-name",
+            A::Popup(Menu::CopyName),
             &[],
         ),
         c(
