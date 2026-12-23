@@ -576,17 +576,13 @@ fn programs_folder() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-/// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
+/// OS の画面の親にする、このウィンドウの番号（Windows と、Linux の X11。ほかは 0）。
 pub fn owner_window(frame: &eframe::Frame) -> isize {
-    #[cfg(windows)]
-    {
-        use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-        if let Ok(handle) = frame.window_handle()
-            && let RawWindowHandle::Win32(h) = handle.as_raw()
-        {
-            return h.hwnd.get();
-        }
+    use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    match frame.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        Ok(RawWindowHandle::Xlib(h)) => h.window as isize,
+        Ok(RawWindowHandle::Xcb(h)) => h.window.get() as isize,
+        _ => 0,
     }
-    let _ = frame;
-    0
 }
