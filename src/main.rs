@@ -68,7 +68,7 @@ fn main() -> eframe::Result {
     install_error_log();
     // GPU の準備は一番時間がかかるので、最初に始める。
     #[cfg(windows)]
-    let warm_up = gpu::uses_default_backend().then(gpu::warm_up);
+    let warm_up = gpu::warm_up();
 
     // 設定は実行ファイルと同じフォルダ（ポータブル運用）。
     let settings_path = settings::settings_path();
@@ -129,8 +129,7 @@ fn main() -> eframe::Result {
     // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。
     // 開く画像が無くても、ウィンドウだけは先に出す。
     #[cfg(windows)]
-    let first_paint =
-        gpu::uses_default_backend().then(|| first_paint::FirstPaint::start(&settings));
+    let first_paint = Some(first_paint::FirstPaint::start(&settings));
     #[cfg(not(windows))]
     let first_paint = None;
     #[cfg(windows)]

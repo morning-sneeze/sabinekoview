@@ -5,17 +5,10 @@ use std::sync::Arc;
 use eframe::egui_wgpu::WgpuSetupCreateNew;
 use eframe::wgpu::{Adapter, DeviceType, MemoryHints, Surface};
 
-/// 描画方式を環境変数で指定されていないか。Windows では DirectX 12 だけを使う。
-/// 動かない環境のために、環境変数 WGPU_BACKEND で変えられるようにしておく。
-#[cfg(windows)]
-pub fn uses_default_backend() -> bool {
-    std::env::var_os("WGPU_BACKEND").is_none()
-}
-
 pub fn configure(setup: &mut WgpuSetupCreateNew) {
-    // 既定では Vulkan と OpenGL も調べるので、その分起動が遅れる。
-    #[cfg(windows)]
-    if uses_default_backend() {
+    // Windows では DirectX 12 だけを組み込んでいる（Cargo.toml）。環境変数 WGPU_BACKEND で
+    // ほかの方式を指定されても、起動できるようにする。
+    if cfg!(windows) {
         setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
     }
     // 任せると、GPU を全部調べたあと、選ぶためにもう一度全部調べ直す。
