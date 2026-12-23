@@ -556,14 +556,17 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
         let f = &mut self.draft.files;
         ui.strong(t("settings-files-delete"));
+        with_hint(ui, &t("settings-files-delete-note"), |ui| {
+            ui.radio_value(&mut f.use_trash, true, t("settings-files-delete-trash"));
+            ui.radio_value(&mut f.use_trash, false, t("settings-files-delete-forever"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-files-confirm"));
         ui.checkbox(&mut f.confirm_delete, t("settings-files-confirm-trash"));
         ui.checkbox(
             &mut f.confirm_delete_forever,
             t("settings-files-confirm-delete"),
         );
-        with_hint(ui, &t("settings-files-use-trash-note"), |ui| {
-            ui.checkbox(&mut f.use_trash, t("settings-files-use-trash"));
-        });
         ui.add_space(8.0);
         ui.strong(t("settings-files-transfer"));
         ui.checkbox(&mut f.move_to.confirm, t("settings-files-confirm-move"));
