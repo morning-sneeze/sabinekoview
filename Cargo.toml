@@ -79,6 +79,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# `windows::core::implement` マクロが、この名前を直接使う（windows の中身の一部で、版も同じ）。
+windows-core = "0.62"
 # GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。
 pollster = "1"
 # テンキーと、ウィンドウの枠の上のボタンを見分けるため、eframe が使っている winit の Windows 用の口を使う。

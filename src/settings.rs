@@ -171,8 +171,10 @@ impl TransferSettings {
 pub struct FileSettings {
     /// 名前を変えたら、新しい名前の場所に並べ直す。
     pub sort_after_rename: bool,
-    /// 削除する前に確かめる。
+    /// ごみ箱に入れる前に確かめる。
     pub confirm_delete: bool,
+    /// ごみ箱に入れずに消す前に確かめる。
+    pub confirm_delete_forever: bool,
     /// 削除したファイルをごみ箱に入れる（外すと、直接消す）。
     pub use_trash: bool,
     /// 削除や移動をしたら、次のファイルを表示する（外すと、そのまま表示を続ける）。
@@ -186,6 +188,7 @@ impl Default for FileSettings {
         Self {
             sort_after_rename: true,
             confirm_delete: true,
+            confirm_delete_forever: true,
             use_trash: true,
             next_after_removal: true,
             move_to: TransferSettings::default(),
@@ -771,6 +774,14 @@ mod tests {
         let (s, err) = Settings::load_from(&dir.path().join("none.toml"));
         assert!(err.is_none());
         assert_eq!(s, Settings::default());
+    }
+
+    /// 1つだった削除の確認の設定は、ごみ箱に入れるときの確認として引き継ぐ。
+    #[test]
+    fn old_delete_confirmation_is_only_for_the_trash() {
+        let s: Settings = toml::from_str("[files]\nconfirm_delete = false\n").unwrap();
+        assert!(!s.files.confirm_delete);
+        assert!(s.files.confirm_delete_forever);
     }
 
     #[test]

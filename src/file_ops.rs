@@ -38,6 +38,9 @@ pub enum Failure {
     /// 使う人がやめた。
     #[cfg_attr(not(windows), expect(dead_code))]
     Canceled,
+    /// ごみ箱が使えない場所にある（ファイルは残っている）。
+    #[cfg_attr(not(windows), expect(dead_code))]
+    NoTrash,
     Other(String),
 }
 
@@ -158,9 +161,11 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 
 #[cfg(windows)]
 fn shell(job: &Path, op: crate::shell_ops::Operation, owner: isize) -> Result<(), Failure> {
+    use crate::shell_ops::Outcome;
     match crate::shell_ops::run(job, op, owner) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(Failure::Canceled),
+        Ok(Outcome::Done) => Ok(()),
+        Ok(Outcome::Canceled) => Err(Failure::Canceled),
+        Ok(Outcome::NoTrash) => Err(Failure::NoTrash),
         Err(e) => Err(Failure::Other(e)),
     }
 }
@@ -317,6 +322,33 @@ mod tests {
             path: path.to_path_buf(),
             dir: dir.to_path_buf(),
             overwrite,
+        }
+    }
+
+    /// ごみ箱に入れられるファイルは入れ、入れられない場所（ネットワーク）のファイルは消さずに知らせる。
+    #[cfg(windows)]
+    #[test]
+    fn never_deletes_where_there_is_no_trash() {
+        let (_dir, path, to) = place();
+        let shared = to.join("b.png");
+        fs::write(&shared, "new").unwrap();
+        // 自分のPCの管理用の共有を通して、ネットワークの場所として開く。
+        let text = shared.to_str().unwrap();
+        let shared = PathBuf::from(format!(r"\\localhost\{}$\{}", &text[..1], &text[3..]));
+        // OS の画面が出て止まったら、待ち続けずに失敗させる。
+        let run_in_time = |path: PathBuf| {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || tx.send(trash(&path, 0)));
+            rx.recv_timeout(Duration::from_secs(60)).unwrap()
+        };
+        run_in_time(path.clone()).unwrap();
+        assert!(!path.exists());
+        if shared.exists() {
+            assert_eq!(run_in_time(shared.clone()), Err(Failure::NoTrash));
+            assert!(shared.exists());
+        } else {
+            // 管理者でなければ、共有は開けない。GitHub Actions では必ず確かめる。
+            assert!(std::env::var_os("GITHUB_ACTIONS").is_none());
         }
     }
 

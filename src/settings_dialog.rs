@@ -119,6 +119,7 @@ macro_rules! for_each_field {
             list_protected,
             files.sort_after_rename,
             files.confirm_delete,
+            files.confirm_delete_forever,
             files.use_trash,
             files.next_after_removal,
             files.move_to.confirm,
@@ -555,7 +556,11 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
         let f = &mut self.draft.files;
         ui.strong(t("settings-files-delete"));
-        ui.checkbox(&mut f.confirm_delete, t("settings-files-confirm-delete"));
+        ui.checkbox(&mut f.confirm_delete, t("settings-files-confirm-trash"));
+        ui.checkbox(
+            &mut f.confirm_delete_forever,
+            t("settings-files-confirm-delete"),
+        );
         with_hint(ui, &t("settings-files-use-trash-note"), |ui| {
             ui.checkbox(&mut f.use_trash, t("settings-files-use-trash"));
         });

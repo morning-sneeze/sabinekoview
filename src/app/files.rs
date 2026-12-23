@@ -171,14 +171,21 @@ impl SabiApp {
             }
             Action::DeleteFile | Action::DeleteForever => {
                 let trash = self.settings.files.use_trash && action == Action::DeleteFile;
+                let files = &self.settings.files;
+                // ごみ箱が使えない場所では、確かめない設定でも、消す前に尋ねる（`finish_job`）。
+                let (kind, confirm) = if trash {
+                    (Kind::Trash, files.confirm_delete)
+                } else {
+                    (Kind::Delete, files.confirm_delete_forever)
+                };
                 let job = Job {
-                    kind: if trash { Kind::Trash } else { Kind::Delete },
+                    kind,
                     path,
                     dir: PathBuf::new(),
                     overwrite: false,
                 };
-                if self.settings.files.confirm_delete {
-                    self.files.confirm = Some(Confirm::Delete(job));
+                if confirm {
+                    self.files.confirm = Some(Confirm::delete(job));
                 } else {
                     self.start_job(ctx, job);
                 }
@@ -283,6 +290,9 @@ impl SabiApp {
             }
             Err(Failure::Exists(target)) if self.files.confirm.is_none() => {
                 self.files.confirm = Some(Confirm::overwrite(job, &target));
+            }
+            Err(Failure::NoTrash) if self.files.confirm.is_none() => {
+                self.files.confirm = Some(Confirm::delete_without_trash(job));
             }
             Err(Failure::Canceled) => {}
             Err(failure) => {
@@ -415,12 +425,20 @@ impl SabiApp {
         }
         self.follow_picker(ctx, frame);
         self.apps_window(ctx);
-        if let Some(confirm) = self.files.confirm.take() {
+        if let Some(mut confirm) = self.files.confirm.take() {
             match confirm.show(ctx, &self.i18n) {
                 ConfirmOutcome::Open => self.files.confirm = Some(confirm),
                 ConfirmOutcome::Close => {}
                 ConfirmOutcome::Go => {
-                    let (Confirm::Delete(job) | Confirm::Overwrite { job, .. }) = confirm;
+                    let job = match confirm {
+                        Confirm::Delete { job, dont_ask, .. } => {
+                            if dont_ask {
+                                self.settings.files.confirm_delete = false;
+                            }
+                            job
+                        }
+                        Confirm::Overwrite { job, .. } => job,
+                    };
                     if let Some(dialog) = &mut self.files.transfer {
                         dialog.busy = true;
                     }

@@ -4640,6 +4640,13 @@ mod tests {
         (text, paste)
     }
 
+    /// 押し続けて、次々に消えてはいけない。
+    #[test]
+    fn deleting_does_not_repeat() {
+        assert!(!repeats(Action::DeleteFile));
+        assert!(!repeats(Action::DeleteForever));
+    }
+
     #[test]
     fn clipboard_keys_work_in_text_edits() {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
