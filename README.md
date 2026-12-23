@@ -3,7 +3,7 @@
 MassiGra 0.45 の操作の仕様を受け継ぐ画像ビューアーです。Rust で書いています。
 対象は Windows 10/11 と Linux（X11・Wayland）の 64bit です。
 
-> いまは段階1（表示の中核）の土台です。仕様の正本は機能一覧のシートにあります。
+> 開発中です。いまは段階1（表示の中核）までできています。
 
 ## できること
 
@@ -72,4 +72,8 @@ CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開�
 
 ## ライセンス
 
-MIT
+MIT（[LICENSE](LICENSE)）
+
+使っている部品の著作権とライセンスは [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にあります。
+実行ファイルを配るときは、この2つのファイルを必ず添えてください。
+依存を変えたら `cargo about generate about.hbs -o THIRD-PARTY-LICENSES.md` で作り直します。

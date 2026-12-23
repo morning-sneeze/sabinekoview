@@ -1,7 +1,7 @@
 name: CI
 
 # CI は手で走らせるときだけ動かす（2026-12-22 決定。GitHub Actions の無料枠が少ないため）。
-# ふだんのビルドとテストは、クラウドの Linux とご本人の Windows の PC で行う。
+# ふだんのビルドとテストは、開発用の Linux と Windows の PC で行う。
 # 走らせるときは、GitHub の Actions の画面で「CI」を選び「Run workflow」を押す。
 on:
   workflow_dispatch:
@@ -55,13 +55,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -czf dist/sabinekoview-linux-x86_64.tar.gz -C target/release sabinekoview
+          tar -czf dist/sabinekoview-linux-x86_64.tar.gz -C target/release sabinekoview -C ../.. LICENSE THIRD-PARTY-LICENSES.md
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p dist
-          cp target/release/sabinekoview.exe dist/
+          cp target/release/sabinekoview.exe LICENSE THIRD-PARTY-LICENSES.md dist/
       - name: Upload release binary
         uses: actions/upload-artifact@v4
         with:

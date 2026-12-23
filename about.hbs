@@ -1,0 +1,18 @@
+# 使っている部品のライセンス / Third-party licenses
+
+SabiNekoView は、次のオープンソースの部品を使っています。それぞれの著作権とライセンスを示します。
+
+SabiNekoView uses the following open source components.
+
+{{#each licenses}}
+## {{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+~~~text
+{{{text}}}
+~~~
+
+{{/each}}
