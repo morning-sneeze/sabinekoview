@@ -71,6 +71,8 @@ pub struct Palette {
     stripe: Color32,
     pub text: Color32,
     text_weak: Color32,
+    /// メニューの右に添えるキー。選んだ色の上でも読めるようにする。
+    text_key: Color32,
     text_button: Color32,
     text_strong: Color32,
     /// 区切り線。
@@ -119,6 +121,7 @@ static DARK: Palette = Palette {
     stripe: gray(43),
     text: gray(208),
     text_weak: gray(174),
+    text_key: gray(202),
     text_button: gray(228),
     text_strong: gray(255),
     line: gray(66),
@@ -126,11 +129,11 @@ static DARK: Palette = Palette {
     button: gray(52),
     hover: gray(66),
     press: gray(46),
-    select: rgb(0x0a4c70),
+    select: rgb(0x0a5278),
     select_text: gray(255),
     accent: rgb(0x5cb8ec),
     link: rgb(0x7cc4f5),
-    warn: rgb(0xf8c650),
+    warn: rgb(0xfacd62),
     graph: gray(180),
     channels: [rgb(0xff7a6b), rgb(0x4fc08a), rgb(0x7aa7ff)],
     radius: 3,
@@ -151,6 +154,7 @@ static LIGHT: Palette = Palette {
     stripe: gray(240),
     text: gray(48),
     text_weak: gray(98),
+    text_key: gray(88),
     text_button: gray(32),
     text_strong: gray(0),
     line: gray(208),
@@ -184,6 +188,7 @@ static SABINEKO: Palette = Palette {
     stripe: rgb(0x332c2d),
     text: rgb(0xddd3cb),
     text_weak: rgb(0xbfb2aa),
+    text_key: rgb(0xcfc3ba),
     text_button: rgb(0xf3e9e0),
     text_strong: rgb(0xfff8ef),
     line: rgb(0x4a4041),
@@ -467,11 +472,37 @@ pub fn warn_label(ui: &mut Ui, text: impl Into<String>) -> Response {
     }
 }
 
-/// メニューの中のチェックや丸に、枠を付ける（egui のメニューは、枠をすべて消すため）。
-pub fn framed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+/// メニューの中身を描く前に呼ぶ。カーソルを重ねた項目と、開いている項目を、選んだ色にする。
+pub fn menu_colors(ui: &mut Ui) {
+    let palette = palette();
+    let visuals = ui.visuals_mut();
+    visuals.weak_text_color = Some(palette.text_key);
+    let w = &mut visuals.widgets;
+    for widget in [&mut w.hovered, &mut w.active, &mut w.open] {
+        widget.bg_fill = palette.select;
+        widget.weak_bg_fill = palette.select;
+        widget.fg_stroke.color = palette.select_text;
+    }
+}
+
+/// メニューの中のチェックや丸。ほかの項目と同じように、重ねた行に色を付ける。
+/// egui のメニューは枠をすべて消すので、枠も付け直す。
+pub fn menu_choice(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    let palette = palette();
     ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, palette().border);
-        add(ui)
+        let row = ui.painter().add(Shape::Noop);
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.bg_stroke = Stroke::new(1.0, palette.border);
+        w.hovered.bg_stroke = Stroke::new(1.0, palette.select_text);
+        w.active.bg_stroke = w.hovered.bg_stroke;
+        let (radius, expansion) = (w.hovered.corner_radius, w.hovered.expansion);
+        let response = add(ui);
+        if response.hovered() || response.has_focus() {
+            let rect = response.rect.expand(expansion);
+            let fill = Shape::rect_filled(rect, radius, palette.select);
+            ui.painter().set(row, fill);
+        }
+        response
     })
     .inner
 }
@@ -623,6 +654,8 @@ mod tests {
                 ("入力欄の文字", p.text_button, p.field, TEXT),
                 ("薄い文字", p.text_weak, p.window, TEXT),
                 ("帯の薄い文字", p.text_weak, p.panel, TEXT),
+                ("メニューのキー", p.text_key, p.window, TEXT),
+                ("選んだ所のキー", p.text_key, p.select, TEXT),
                 ("ボタンの薄い文字", p.text_weak, p.button, TEXT),
                 ("重ねたボタンの薄い文字", p.text_weak, p.hover, TEXT),
                 ("選んだ所の文字", p.select_text, p.select, TEXT),

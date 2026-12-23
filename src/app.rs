@@ -3186,6 +3186,7 @@ impl SabiApp {
 
     fn menu_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::MenuBar::new().ui(ui, |ui| {
+            theme::menu_colors(ui);
             for menu in Menu::TOP {
                 self.submenu(ui, menu, actions);
             }
@@ -3225,6 +3226,7 @@ impl SabiApp {
 
     /// メニューの中身。メニューバーと右クリックメニューで同じものを使う。
     fn menu_items(&self, ui: &mut egui::Ui, menu: Menu, actions: &mut Vec<Action>) {
+        theme::menu_colors(ui);
         let t = |k: &str| self.i18n.tr(k);
         let s = &self.settings;
         // 項目。キーがあれば右に添える。
@@ -3239,7 +3241,7 @@ impl SabiApp {
         // オン・オフの項目。
         let check = |ui: &mut egui::Ui, on: bool, key: &str, action: Action| {
             let text = self.with_key(t(key), action);
-            theme::framed(ui, |ui| ui.checkbox(&mut on.clone(), text))
+            theme::menu_choice(ui, |ui| ui.checkbox(&mut on.clone(), text))
         };
         match menu {
             Menu::Root => {
@@ -3360,7 +3362,8 @@ impl SabiApp {
                 }
                 ui.separator();
                 for (size, key) in ThumbSize::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.thumbnails.size == size, t(key))).clicked()
+                    if theme::menu_choice(ui, |ui| ui.radio(s.thumbnails.size == size, t(key)))
+                        .clicked()
                     {
                         actions.push(Action::SetThumbSize(size));
                     }
@@ -3418,7 +3421,8 @@ impl SabiApp {
                         Unit::Square(n) => format!("{n} × {n}"),
                         Unit::Custom => t("select-unit-custom"),
                     };
-                    if theme::framed(ui, |ui| ui.radio(s.select.unit == unit, text)).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.select.unit == unit, text)).clicked()
+                    {
                         actions.push(Action::SetSelectUnit(unit));
                     }
                 }
@@ -3637,14 +3641,18 @@ impl SabiApp {
             }
             Menu::DisplayOption => {
                 for (mode, key) in DisplayMode::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.display_mode == mode, t(key))).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.display_mode == mode, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetDisplayMode(mode));
                     }
                 }
             }
             Menu::FitOption => {
                 for (option, key) in FitOption::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.fit_option == option, t(key))).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.fit_option == option, t(key)))
+                        .clicked()
+                    {
                         actions.push(Action::SetFitOption(option));
                     }
                 }
@@ -3656,7 +3664,7 @@ impl SabiApp {
             }
             Menu::RotateOption => {
                 for (rotate, key) in RotateOption::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.rotate == rotate, t(key))).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.rotate == rotate, t(key))).clicked() {
                         actions.push(Action::SetRotate(rotate));
                     }
                 }
@@ -3680,7 +3688,7 @@ impl SabiApp {
                     (true, "menu-manga-right-to-left"),
                     (false, "menu-manga-left-to-right"),
                 ] {
-                    if theme::framed(ui, |ui| ui.radio(s.manga.right_to_left == on, t(key)))
+                    if theme::menu_choice(ui, |ui| ui.radio(s.manga.right_to_left == on, t(key)))
                         .clicked()
                     {
                         actions.push(Action::SetRightToLeft(on));
@@ -3704,9 +3712,12 @@ impl SabiApp {
             Menu::Method => {
                 for (slot, key) in MethodSlot::ALL {
                     ui.menu_button(t(key), |ui| {
+                        theme::menu_colors(ui);
                         let current = slot.get(s);
                         for m in Method::ALL {
-                            if theme::framed(ui, |ui| ui.radio(current == m, m.label())).clicked() {
+                            if theme::menu_choice(ui, |ui| ui.radio(current == m, m.label()))
+                                .clicked()
+                            {
                                 actions.push(Action::SetMethod(slot, m));
                             }
                         }
@@ -3894,7 +3905,7 @@ impl SabiApp {
                     actions.push(Action::SortLikeExplorer);
                 }
                 for (sort, key) in SortKey::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.sort == sort && !explorer, t(key)))
+                    if theme::menu_choice(ui, |ui| ui.radio(s.sort == sort && !explorer, t(key)))
                         .clicked()
                     {
                         actions.push(Action::SetSort(sort));
@@ -3934,14 +3945,14 @@ impl SabiApp {
             }
             Menu::Theme => {
                 for (setting, key) in ThemeSetting::ALL {
-                    if theme::framed(ui, |ui| ui.radio(s.theme == setting, t(key))).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(s.theme == setting, t(key))).clicked() {
                         actions.push(Action::SetTheme(setting));
                     }
                 }
             }
             Menu::Language => {
                 let auto = LanguageSetting::Auto;
-                if theme::framed(ui, |ui| ui.radio(s.language == auto, t("language-auto")))
+                if theme::menu_choice(ui, |ui| ui.radio(s.language == auto, t("language-auto")))
                     .clicked()
                 {
                     actions.push(Action::SetLanguage(auto));
@@ -3949,7 +3960,7 @@ impl SabiApp {
                 for lang in Language::ALL {
                     let setting = lang.as_setting();
                     let on = s.language == setting;
-                    if theme::framed(ui, |ui| ui.radio(on, lang.native_name())).clicked() {
+                    if theme::menu_choice(ui, |ui| ui.radio(on, lang.native_name())).clicked() {
                         actions.push(Action::SetLanguage(setting));
                     }
                 }

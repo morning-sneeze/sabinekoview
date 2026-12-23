@@ -10,6 +10,7 @@ use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
 use crate::settings_dialog::{Outcome, buttons, row, steady, tabbed, with_hint};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputTab {
@@ -150,6 +151,7 @@ impl InputDialog {
             ui.label(command_name(selected, i18n));
             for (i, key) in keys.clone().into_iter().enumerate() {
                 ui.menu_button(key.label(), |ui| {
+                    theme::menu_colors(ui);
                     if ui
                         .add_enabled(i > 0, egui::Button::new(t("input-key-first")))
                         .clicked()
@@ -169,7 +171,7 @@ impl InputDialog {
         }
         ui.horizontal(|ui| {
             if self.capturing {
-                ui.colored_label(crate::theme::palette().warn, t("input-key-press"));
+                ui.colored_label(theme::palette().warn, t("input-key-press"));
                 if ui.button(t("button-cancel")).clicked() {
                     self.capturing = false;
                 }
@@ -215,9 +217,10 @@ impl InputDialog {
                 let label = |d: Option<Drag>| t(drag_label(d));
                 let current = Drag::ALL.into_iter().find(|d| d.id() == now);
                 ui.menu_button(label(current), |ui| {
+                    theme::menu_colors(ui);
                     let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
                     for d in std::iter::once(None).chain(choices) {
-                        if ui.radio(d == current, label(d)).clicked() {
+                        if theme::menu_choice(ui, |ui| ui.radio(d == current, label(d))).clicked() {
                             mouse::set(map, &id, d.map_or("", Drag::id));
                         }
                     }
@@ -376,13 +379,16 @@ fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18
     let label =
         command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| command_name(c, i18n));
     ui.menu_button(label, |ui| {
-        if ui.radio(now.is_empty(), i18n.tr("input-none")).clicked() {
+        theme::menu_colors(ui);
+        if theme::menu_choice(ui, |ui| ui.radio(now.is_empty(), i18n.tr("input-none"))).clicked() {
             mouse::set(map, id, "");
         }
         for group in Group::ALL {
             ui.menu_button(i18n.tr(group.label()), |ui| {
+                theme::menu_colors(ui);
                 for c in COMMANDS.iter().filter(|c| c.group == group) {
-                    let r = ui.radio(now == c.id, command_name(c, i18n));
+                    let name = command_name(c, i18n);
+                    let r = theme::menu_choice(ui, |ui| ui.radio(now == c.id, name));
                     if with_note(r, c, i18n).clicked() {
                         mouse::set(map, id, c.id);
                     }
