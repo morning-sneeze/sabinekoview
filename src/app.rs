@@ -3572,7 +3572,11 @@ impl SabiApp {
             }
             if self.folder_search.is_some() {
                 ui.separator();
-                ui.label(self.i18n.tr("folder-searching"));
+                let text = match self.keymap.label(Action::Exit) {
+                    "" => self.i18n.tr("folder-searching"),
+                    key => self.i18n.tr_args("folder-searching-key", &[("key", key)]),
+                };
+                ui.label(text);
             }
             for w in &self.warnings {
                 ui.separator();
