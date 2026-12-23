@@ -25,6 +25,8 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "bzip2-1.0.6",
+    # JPEG の保存に使う jpeg-encoder（許諾の条件として、使っていることを THIRD-PARTY-LICENSES.md に入れる）。
+    "IJG",
 ]
 confidence-threshold = 0.9
 

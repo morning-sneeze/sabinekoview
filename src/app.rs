@@ -22,6 +22,7 @@ use crate::command::{
 };
 use crate::dialog;
 use crate::drop_zone;
+use crate::edit::Quick;
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated, is_image_path};
 use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
@@ -57,6 +58,7 @@ use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
+mod edit;
 mod files;
 mod info;
 mod output;
@@ -499,6 +501,7 @@ pub struct SabiApp {
     /// 開いている最中の書庫。
     opening: Option<Opening>,
     files: files::Files,
+    editing: edit::Editing,
     thumbs: thumbs::ThumbView,
     info: info::InfoPanel,
     output: output::Output,
@@ -664,6 +667,7 @@ impl SabiApp {
             folder_search: None,
             opening: None,
             files: files::Files::default(),
+            editing: edit::Editing::default(),
             thumbs: thumbs::ThumbView::default(),
             info: info::InfoPanel::default(),
             output: output::Output::default(),
@@ -881,6 +885,9 @@ impl SabiApp {
     }
 
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.guard(ctx, edit::Pending::Open(path.to_path_buf())) {
+            return;
+        }
         self.forget_explorer();
         self.thumbs.close_grid();
         self.opening = None;
@@ -1062,7 +1069,9 @@ impl SabiApp {
         self.anim_places.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
         // 自分で削除・移動して、そのまま表示を続けているものは、もう外さない。
-        let keep = !self.settings.leave_when_gone || self.list.is_current_gone();
+        // 編集している画像も、保存できるように残す。
+        let keep =
+            !self.settings.leave_when_gone || self.list.is_current_gone() || self.editing.is_on();
         let rules = &scan.target.rules;
         match self.list.update(entries, rules, &scan.renames, keep) {
             Updated::Kept => {
@@ -1075,7 +1084,9 @@ impl SabiApp {
                             .as_ref()
                             .is_some_and(|img| img.truncated || img.is_outdated(p))
                 };
-                if old.is_some_and(|p| scan.changed.contains(&p) && is_old(&p)) {
+                // 編集している画像は、変えた中身を失わないよう、そのままにする（上書きの前に知らせる）。
+                let edited = self.editing.is_on();
+                if !edited && old.is_some_and(|p| scan.changed.contains(&p) && is_old(&p)) {
                     self.request_current(ctx);
                 }
             }
@@ -1207,6 +1218,7 @@ impl SabiApp {
         self.image = None;
         self.scaled = None;
         self.error = None;
+        self.follow_shown();
     }
 
     fn show_toast(&mut self, ctx: &egui::Context, text: String) {
@@ -1316,9 +1328,7 @@ impl SabiApp {
             jump::Outcome::Close => self.jump_dialog = None,
             jump::Outcome::Go(i) => {
                 self.jump_dialog = None;
-                if self.list.go_to(i) {
-                    self.request_current(ctx);
-                }
+                self.apply(ctx, Action::GoTo(i));
             }
         }
     }
@@ -1426,7 +1436,7 @@ impl SabiApp {
         let opening = self.initial_path.is_some() || self.opening.is_some();
         if self.slide_on_open && !opening && !self.is_waiting() {
             self.slide_on_open = false;
-            self.start_slide(ctx);
+            self.apply(ctx, Action::ToggleSlide);
         }
     }
 
@@ -1466,6 +1476,8 @@ impl SabiApp {
     fn advance_slide(&mut self, ctx: &egui::Context) {
         let busy = self.is_waiting()
             || self.is_typing()
+            || self.editing.needs_saving()
+            || self.editing.busy_key().is_some()
             || self.folder_search.is_some()
             || self.files.is_picking()
             || self.thumbs.is_grid_open()
@@ -1555,7 +1567,11 @@ impl SabiApp {
             self.reload_current(ctx);
             return;
         }
-        if join.is_none() || self.pending_path.is_some() || self.list.is_current_gone() {
+        if join.is_none()
+            || self.pending_path.is_some()
+            || self.list.is_current_gone()
+            || self.editing.is_on()
+        {
             return;
         }
         let (Some(i), Some(img)) = (self.list.index, &self.image) else {
@@ -1762,6 +1778,7 @@ impl SabiApp {
             Err(reason) => {
                 self.remember_animation();
                 self.image = None;
+                self.follow_shown();
                 self.error = Some(self.load_error(&path.display().to_string(), &reason));
             }
         }
@@ -1771,6 +1788,12 @@ impl SabiApp {
     fn reload_current(&mut self, ctx: &egui::Context) {
         self.remember_animation();
         self.cache.clear();
+        if self.editing.is_on() && self.pending_path.is_none() {
+            // 編集している画像は、変えた中身から作り直す。
+            self.start_step(ctx, edit::Step::Refresh);
+            self.prefetch_neighbors(ctx);
+            return;
+        }
         // 読み直している間も、今の画像は表示したままにする。
         self.request_current(ctx);
     }
@@ -1863,11 +1886,13 @@ impl SabiApp {
         let reloaded = same_file && shown.is_some_and(|old| old.partner == img.partner);
         if let Some(mut old) = self.image.replace(img)
             && !same_file
+            && old.version == 0
         {
             // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
             old.prescaled = self.scaled.take();
             self.cache.insert(old.path.clone(), old);
         }
+        self.follow_shown();
         self.error = None;
         self.wheel_accum = 0.0;
         // 拡大縮小エンジンの結果は前の画像（または回す前の画像）のものなので捨てる。
@@ -2086,6 +2111,7 @@ impl SabiApp {
             (!done).then(|| Job {
                 key: ScaleKey {
                     path: path.clone(),
+                    version: 0,
                     params,
                 },
                 source,
@@ -2130,6 +2156,7 @@ impl SabiApp {
             let p = &sc.key.params;
             let r = p.region;
             if sc.key.path == img.path
+                && sc.key.version == img.version
                 && p.dst_width == params.dst_width
                 && p.dst_height == params.dst_height
                 && p.method == params.method
@@ -2161,6 +2188,7 @@ impl SabiApp {
         };
         let key = ScaleKey {
             path: img.path.clone(),
+            version: img.version,
             params,
         };
         if self.scale_requested.as_ref() != Some(&key) {
@@ -2506,6 +2534,9 @@ impl SabiApp {
             Action::ScrollReading(dir, amount) => Action::Scroll(dir, amount),
             action => action,
         };
+        if self.guard_action(ctx, action) {
+            return;
+        }
         match action {
             // 上で、ほかの機能に直してある。
             Action::LeftFile | Action::RightFile | Action::ScrollReading(..) => {}
@@ -2519,6 +2550,9 @@ impl SabiApp {
             | Action::OpenWith(_)
             | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
+            Action::Edit(_) | Action::Undo | Action::Redo | Action::Save | Action::SaveAs => {
+                self.apply_edit_action(ctx, action);
+            }
             Action::ShowPrint => self.show_print(ctx),
             Action::NewWindow(what) => self.new_window(ctx, what),
             Action::SetWallpaper(placement) => self.set_wallpaper(ctx, placement),
@@ -2788,7 +2822,7 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.close_file_dialog() {
+                if self.close_edit_dialog() || self.close_file_dialog() {
                 } else if self.end_dialog.is_some() {
                     self.end_dialog = None;
                 } else if let Some(dialog) = &mut self.bookmarks_dialog {
@@ -2942,6 +2976,7 @@ impl SabiApp {
     fn is_typing(&self) -> bool {
         self.zoom_dialog.is_some()
             || self.files.is_dialog_open()
+            || self.editing.is_dialog_open()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.bookmarks_dialog.is_some()
@@ -2956,7 +2991,8 @@ impl SabiApp {
     /// ウィンドウに重ねられているファイルを、開けそうか。
     /// ファイル操作などのダイアログが出ているときは、ここでは開かないので、何も無いのと同じにする。
     fn drop_state(&self, ctx: &egui::Context) -> drop_zone::State {
-        let hovered = drop_zone::hovered(ctx).filter(|_| !self.files.is_dialog_open());
+        let busy = self.files.is_dialog_open() || self.editing.is_dialog_open();
+        let hovered = drop_zone::hovered(ctx).filter(|_| !busy);
         drop_zone::State::of(hovered.as_deref(), |p| {
             is_image_path(p) || archive::is_archive_path(p) || p.is_dir()
         })
@@ -3146,6 +3182,18 @@ impl SabiApp {
                     actions.push(Action::Reload);
                 }
                 ui.separator();
+                for (key, action) in [
+                    ("menu-file-save", Action::Save),
+                    ("menu-file-save-as", Action::SaveAs),
+                ] {
+                    if ui
+                        .add_enabled(self.can_edit(), button(key, action))
+                        .clicked()
+                    {
+                        actions.push(action);
+                    }
+                }
+                ui.separator();
                 let has_target = self.target_file().is_some();
                 for (key, action) in [
                     ("menu-file-rename", Action::ShowRename),
@@ -3230,7 +3278,32 @@ impl SabiApp {
                     }
                 }
             }
-            Menu::Edit => self.submenu(ui, Menu::CopyName, actions),
+            Menu::Edit => {
+                for (key, action, usable) in [
+                    ("menu-edit-undo", Action::Undo, self.editing.can_undo()),
+                    ("menu-edit-redo", Action::Redo, self.editing.can_redo()),
+                ] {
+                    if ui.add_enabled(usable, button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                }
+                ui.separator();
+                self.submenu(ui, Menu::CopyName, actions);
+            }
+            Menu::Image => {
+                for quick in [
+                    Quick::TurnLeft,
+                    Quick::TurnRight,
+                    Quick::FlipVertical,
+                    Quick::FlipHorizontal,
+                ] {
+                    let action = Action::Edit(quick);
+                    let item = button(quick.label(), action);
+                    if ui.add_enabled(self.can_edit(), item).clicked() {
+                        actions.push(action);
+                    }
+                }
+            }
             Menu::CopyName => {
                 let has_target = self.target_file().is_some();
                 for (kind, key) in NameKind::ALL {
@@ -3898,6 +3971,10 @@ impl SabiApp {
                 ui.separator();
                 ui.label(self.i18n.tr("loading"));
             }
+            if let Some(key) = self.editing.busy_key() {
+                ui.separator();
+                ui.label(self.i18n.tr(key));
+            }
             if self.folder_search.is_some() {
                 ui.separator();
                 let text = match self.keymap.label(Action::Exit) {
@@ -4252,6 +4329,9 @@ impl SabiApp {
         }
         if self.shown_partner().is_some() {
             tags.push("tag-spread");
+        }
+        if self.editing.is_changed() {
+            tags.push("tag-changed");
         }
         if self.slide.is_some() {
             tags.push("tag-slide");
@@ -4711,6 +4791,7 @@ impl eframe::App for SabiApp {
         self.owner = files::owner_window(frame);
         self.follow_file_ops(ctx);
         self.follow_output(ctx);
+        self.follow_edit(ctx);
         self.follow_help(ctx);
     }
 
@@ -4979,6 +5060,8 @@ fn repeats(action: Action) -> bool {
             | Scroll(..)
             | AnimNextFrame
             | AnimPrevFrame
+            | Undo
+            | Redo
     )
 }
 

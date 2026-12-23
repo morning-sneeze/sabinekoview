@@ -1,5 +1,6 @@
 //! 操作の一覧と、キーやマウスに割り当てられる機能（シート No.174〜No.181）。
 
+use crate::edit::Quick;
 use crate::file_list::SortKey;
 use crate::folder_nav::FolderMove;
 use crate::input_dialog::InputTab;
@@ -24,6 +25,14 @@ pub enum Action {
     DeleteForever,
     /// もう1つ起動して、クリップボードの画像を開く。
     PasteImage,
+    /// 上書き保存、名前を付けて保存。
+    Save,
+    SaveAs,
+    /// 元に戻す、やり直し。
+    Undo,
+    Redo,
+    /// ダイアログを出さずに行う加工。
+    Edit(Quick),
     /// 印刷の画面を出す。
     ShowPrint,
     /// もう1つ起動する。
@@ -286,6 +295,8 @@ pub enum Menu {
     NewWindow,
     OpenWith,
     Edit,
+    /// 「画像」。
+    Image,
     CopyName,
     View,
     List,
@@ -312,7 +323,14 @@ pub enum Menu {
 
 impl Menu {
     /// 右クリックメニューとメニューバーに並ぶもの。
-    pub const TOP: [Menu; 5] = [Menu::File, Menu::Edit, Menu::View, Menu::List, Menu::Other];
+    pub const TOP: [Menu; 6] = [
+        Menu::File,
+        Menu::Edit,
+        Menu::Image,
+        Menu::View,
+        Menu::List,
+        Menu::Other,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -321,6 +339,7 @@ impl Menu {
             Menu::NewWindow => "menu-new-window",
             Menu::OpenWith => "menu-open-with",
             Menu::Edit => "menu-edit",
+            Menu::Image => "menu-image",
             Menu::CopyName => "menu-copy-name",
             Menu::View => "menu-view",
             Menu::List => "menu-list",
@@ -353,6 +372,7 @@ pub enum Group {
     Registered,
     Apps,
     Edit,
+    Image,
     List,
     View,
     Window,
@@ -365,11 +385,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 13] = [
+    pub const ALL: [Group; 14] = [
         Group::File,
         Group::Registered,
         Group::Apps,
         Group::Edit,
+        Group::Image,
         Group::List,
         Group::View,
         Group::Window,
@@ -387,6 +408,7 @@ impl Group {
             Group::Registered => "group-registered",
             Group::Apps => "menu-open-with",
             Group::Edit => "menu-edit",
+            Group::Image => "menu-image",
             Group::List => "menu-list",
             Group::View => "menu-view",
             Group::Window => "menu-window",
@@ -440,6 +462,14 @@ pub static COMMANDS: &[Command] = {
             "menu-file-reload",
             A::Reload,
             &["Shift+R"],
+        ),
+        c(Group::File, "save", "menu-file-save", A::Save, &["Ctrl+S"]),
+        c(
+            Group::File,
+            "save_as",
+            "menu-file-save-as",
+            A::SaveAs,
+            &["S"],
         ),
         c(
             Group::File,
@@ -736,6 +766,14 @@ pub static COMMANDS: &[Command] = {
             A::ShowApps,
             &[],
         ),
+        c(Group::Edit, "undo", "menu-edit-undo", A::Undo, &["Ctrl+Z"]),
+        c(
+            Group::Edit,
+            "redo",
+            "menu-edit-redo",
+            A::Redo,
+            &["Ctrl+Y", "Ctrl+Shift+Z"],
+        ),
         c(
             Group::Edit,
             "copy_file_name",
@@ -763,6 +801,34 @@ pub static COMMANDS: &[Command] = {
             "menu-copy-folder-path",
             A::CopyName(NameKind::FolderPath),
             &["Alt+Shift+N"],
+        ),
+        c(
+            Group::Image,
+            "turn_left",
+            Quick::TurnLeft.label(),
+            A::Edit(Quick::TurnLeft),
+            &["L"],
+        ),
+        c(
+            Group::Image,
+            "turn_right",
+            Quick::TurnRight.label(),
+            A::Edit(Quick::TurnRight),
+            &["R"],
+        ),
+        c(
+            Group::Image,
+            "flip_vertical",
+            Quick::FlipVertical.label(),
+            A::Edit(Quick::FlipVertical),
+            &["V"],
+        ),
+        c(
+            Group::Image,
+            "flip_horizontal",
+            Quick::FlipHorizontal.label(),
+            A::Edit(Quick::FlipHorizontal),
+            &["H"],
         ),
         c(
             Group::List,
@@ -1451,6 +1517,13 @@ pub static COMMANDS: &[Command] = {
             "popup_edit",
             "menu-edit",
             A::Popup(Menu::Edit),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_image",
+            "menu-image",
+            A::Popup(Menu::Image),
             &[],
         ),
         c(

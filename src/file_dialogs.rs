@@ -38,11 +38,11 @@ pub fn focus_all(ctx: &egui::Context, id: egui::Id, text: &str) {
     state.store(ctx, id);
 }
 
-fn take_enter(ctx: &egui::Context) -> bool {
+pub fn take_enter(ctx: &egui::Context) -> bool {
     ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
 }
 
-fn name_of(path: &Path) -> String {
+pub fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy().into_owned()
 }
@@ -530,7 +530,7 @@ impl Confirm {
 }
 
 /// ファイルの大きさと更新日時。
-fn describe(path: &Path) -> String {
+pub fn describe(path: &Path) -> String {
     let Ok(meta) = source::metadata(path) else {
         return String::new();
     };

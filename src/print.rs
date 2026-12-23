@@ -329,10 +329,15 @@ pub enum Failure {
 
 /// ファイルに書かれている解像度（DPI）。無ければ 72。
 pub fn dpi_of(path: &Path) -> (f32, f32) {
+    known_dpi(path).unwrap_or((DEFAULT_DPI, DEFAULT_DPI))
+}
+
+/// ファイルに書かれている解像度（DPI）。
+pub fn known_dpi(path: &Path) -> Option<(f32, f32)> {
     let head = source::head(path, 1 << 20).unwrap_or_default();
     let found = header_dpi(&head).or_else(|| exif_info::dpi(path));
     let sane = |(x, y): &(f32, f32)| [x, y].iter().all(|n| (1.0..=100_000.0).contains(*n));
-    found.filter(sane).unwrap_or((DEFAULT_DPI, DEFAULT_DPI))
+    found.filter(sane)
 }
 
 /// BMP・PNG・JPEG（JFIF）の先頭に書かれている解像度。

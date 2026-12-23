@@ -13,6 +13,7 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageRead
 
 use crate::anim_stream::{AnimKind, AnimSource};
 use crate::manga::PageInfo;
+use crate::save::Profile;
 use crate::svg::{self, Drawing};
 use crate::{color, integrity, jxl, source};
 
@@ -110,7 +111,7 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         // 1枚も読めないときは、エラーの文言を得るため静止画として読む。
     }
 
-    let image = decode_still(&bytes)?;
+    let image = decode_still(&bytes, false)?;
     Ok(Decoded {
         first: DecodedFrame {
             image,
@@ -464,8 +465,32 @@ impl<'a> PngBands<'a> {
     }
 }
 
-/// 静止画を読み、Exifの向きに従って回転する。
-fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
+/// 画像に埋め込まれた、sRGB でない色の情報（保存するとき、そのまま入れられるものだけ）。画素は読まない。
+pub fn embedded_profile(bytes: &[u8]) -> Option<Profile> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().ok()?;
+    let icc = decoder.icc_profile().ok().flatten();
+    let info = match format {
+        Some(ImageFormat::Png) => color::png_color_info(bytes, icc),
+        _ => color::ColorInfo::Icc(icc?),
+    };
+    let color = info.profile()?;
+    let color::ColorInfo::Icc(icc) = info else {
+        return None;
+    };
+    (color.color_space == moxcms::DataColorSpace::Rgb).then_some(Profile { icc, color })
+}
+
+/// 静止画を、色を sRGB に直さずに、元の画素のまま読む（向きは直す）。
+pub fn decode_native(bytes: &[u8]) -> Result<RgbaImage, String> {
+    decode_still(bytes, true)
+}
+
+/// 静止画を読み、Exifの向きに従って回転する。`native` なら、色を直さない。
+fn decode_still(bytes: &[u8], native: bool) -> Result<RgbaImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -501,7 +526,7 @@ fn decode_still(bytes: &[u8]) -> Result<RgbaImage, String> {
                     .map_err(|e| e.to_string())?
                     .into_rgba8(),
             };
-            if let Some(p) = &profile {
+            if let Some(p) = profile.as_ref().filter(|_| !native) {
                 color::rgba_to_srgb(&mut rgba, p);
             }
             DynamicImage::ImageRgba8(rgba)
@@ -719,7 +744,7 @@ mod color_tests {
     fn cmyk_jpeg_colors() {
         // PIL で作った CMYK の JPEG（Adobe の APP14 付き）。左から白・シアン・黒・オレンジ。
         let bytes = include_bytes!("../tests/data/cmyk.jpg");
-        let img = decode_still(bytes).unwrap();
+        let img = decode_still(bytes, false).unwrap();
         let expect = [[255, 255, 255], [0, 255, 255], [0, 0, 0], [255, 127, 0]];
         for (i, e) in expect.iter().enumerate() {
             let p = img.get_pixel(i as u32 * 4 + 2, 1);
@@ -739,7 +764,7 @@ mod color_tests {
         enc.set_icc_profile(icc.clone()).unwrap();
         enc.write_image(img.as_raw(), 8, 8, image::ExtendedColorType::Rgba8)
             .unwrap();
-        let out = decode_still(&png).unwrap();
+        let out = decode_still(&png, false).unwrap();
         assert!(out.get_pixel(0, 0)[0] > 200, "{:?}", out.get_pixel(0, 0));
 
         let rgb = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 100, 50]));
@@ -748,7 +773,7 @@ mod color_tests {
         enc.set_icc_profile(icc).unwrap();
         enc.write_image(rgb.as_raw(), 8, 8, image::ExtendedColorType::Rgb8)
             .unwrap();
-        let out = decode_still(&jpg).unwrap();
+        let out = decode_still(&jpg, false).unwrap();
         assert!(out.get_pixel(0, 0)[0] > 205, "{:?}", out.get_pixel(0, 0));
     }
 }

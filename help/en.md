@@ -136,6 +136,30 @@ Sets up to 9 apps for the "File > Open with another app" menu.
 | {=bookmarks-rename} | Changes the name of the bookmark. The name of the file does not change. |
 | {=bookmarks-remove} | Removes the bookmark. The file is not deleted. |
 
+## Editing images {#edit}
+
+You can turn and flip the current image and save it. The original file does not change until you save.
+
+- The "Image" menu rotates the image left or right and flips it vertically or horizontally.
+- "Edit > Undo" goes back to the image before a change, and "Redo" does the change again. You can set the number of steps in the settings.
+- While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.
+- An animation becomes a still image of the current frame when you change it.
+
+### Saving {#save}
+
+"File > Save" replaces the original file with the current image. "File > Save as" lets you choose the format and quality and saves another file.
+
+Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.
+
+| Item | What it does |
+| --- | --- |
+| {=save-format} | JPEG is good for photos, and PNG or WebP for drawings and screenshots. If you type the extension of another format when you choose the place, that format is used. |
+| {=save-jpeg-quality} | The quality of a JPEG. Higher values look better and make larger files. |
+| {=save-png-level} | How small a PNG file is made. The quality is the same. |
+| {=save-alpha} | Keeps the transparent areas or fills them with a color. JPEG and BMP can't keep them, so they are filled. |
+| {=save-keep-metadata} | Whether to keep when and where a photo was taken. Turn it off for images that you put on the internet. |
+| {=save-keep-time} | Gives the new file the same modified date as the original file. |
+
 ## Setting the wallpaper {#wallpaper}
 
 "Other > Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.
@@ -227,6 +251,16 @@ Choose "Other > Settings". Changes are used when you press "OK" or "Apply".
 | {=settings-files-confirm-move} / {=settings-files-confirm-copy} | If these are off, files with the same name are overwritten without asking. |
 | {=settings-files-next-after-removal} | Lets you go on sorting while you view the images. |
 | {=settings-files-sort-after-rename} | If this is off, the file stays where it was until the list is refreshed. |
+
+### {=settings-tab-edit} {#settings-edit}
+
+| Item | What it does |
+| --- | --- |
+| {=settings-save-confirm} | Asks before the original file is overwritten. If this is off, it is overwritten at once. |
+| {=settings-save-dialog} | Lets you choose the quality and so on each time you overwrite. |
+| {=settings-save-keep-folder} | "Save as" starts from the folder used last time. Useful when you collect images in one folder. |
+| {=settings-unsaved-confirm} | If this is off, unsaved changes are discarded without asking. |
+| {=settings-undo-steps} / {=settings-undo-memory} | When either limit is reached, the oldest steps are dropped. |
 
 ### {=settings-tab-manga} {#settings-manga}
 
