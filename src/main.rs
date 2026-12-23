@@ -17,6 +17,7 @@ mod gpu;
 mod i18n;
 mod integrity;
 mod loader;
+mod os_open;
 mod resample;
 mod scaler;
 mod scrollbar;

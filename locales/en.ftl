@@ -72,6 +72,8 @@ menu-anim-prev-frame = Previous frame
 status-anim-paused = Paused
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+about-open-settings-folder = Open settings folder
+about-open-folder-error = Could not open the folder: { $reason }
 
 menu-view-display-option = Display options
 menu-view-window-to-image = Fit window to image
