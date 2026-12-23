@@ -49,6 +49,7 @@ use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
 mod files;
+mod info;
 mod thumbs;
 
 /// 画像のまわりの背景色。
@@ -399,6 +400,7 @@ pub struct SabiApp {
     folder_search: Option<folder_nav::Search>,
     files: files::Files,
     thumbs: thumbs::ThumbView,
+    info: info::InfoPanel,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
     /// 最近開いたフォルダー（新しい順）。
@@ -549,6 +551,7 @@ impl SabiApp {
             folder_search: None,
             files: files::Files::default(),
             thumbs: thumbs::ThumbView::default(),
+            info: info::InfoPanel::default(),
             owner: 0,
             history: Vec::new(),
             end_sound_at: f64::NEG_INFINITY,
@@ -2366,6 +2369,7 @@ impl SabiApp {
                     self.request_current(ctx);
                 }
             }
+            Action::ToggleInfo => self.info.toggle(),
             Action::ToggleGrid => self.toggle_grid(),
             Action::ToggleStrip => {
                 self.settings.thumbnails.strip = !self.settings.thumbnails.strip;
@@ -2796,6 +2800,10 @@ impl SabiApp {
                 }
                 self.submenu(ui, Menu::Manga, actions);
                 self.submenu(ui, Menu::Thumbnails, actions);
+                let info = Action::ToggleInfo;
+                if check(ui, self.info.is_open(), "menu-image-info", info).clicked() {
+                    actions.push(info);
+                }
                 let center = Action::ToggleCenterImage;
                 if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
                     actions.push(center);
@@ -4190,6 +4198,7 @@ impl eframe::App for SabiApp {
                 .exact_size(self.settings.strip_height())
                 .show(ui, |ui| self.thumb_strip(ui, &mut actions));
         }
+        self.info_panel(ui);
         self.show_popup_menu(&ctx, &mut actions);
         let grid = self.thumbs.is_grid_open();
         egui::CentralPanel::no_frame().show(ui, |ui| match grid {

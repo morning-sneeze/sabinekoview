@@ -11,6 +11,7 @@ mod assoc;
 mod color;
 mod command;
 mod decode;
+mod exif_info;
 mod file_dialogs;
 mod file_list;
 mod file_ops;
