@@ -2468,7 +2468,11 @@ impl SabiApp {
 
     /// 倍率と置き方を決める条件。
     fn fit(&self) -> Fit {
-        fit_of(&self.settings, self.fullscreen)
+        Fit {
+            // 2枚並べているときも、1枚で見ていた倍率のままにする。
+            scale_area: self.pane.map(|_| self.view_area.size()),
+            ..fit_of(&self.settings, self.fullscreen)
+        }
     }
 
     /// 表示モードが「ウィンドウを画像に合わせる」などのとき、ウィンドウの大きさを画像に合わせる。
@@ -5202,6 +5206,7 @@ pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
         // 全画面では常に中央に置く。
         center: s.center_image || fullscreen,
         right_to_left: s.manga.is_reversed(),
+        scale_area: None,
     }
 }
 

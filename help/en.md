@@ -204,7 +204,7 @@ You can watch the image while you make this and the following adjustments. If an
 | {=levels-each} | Sets red, green and blue separately, for example to remove a color cast. |
 | {=levels-auto} | Stretches the used range to the full range. "Auto contrast" and "Auto levels" (red, green and blue separately) do this directly from the menu. |
 | {=adjust-preview} | When off, the original image is shown. |
-| {=adjust-compare} | How the image before and after the change is shown. "Divider" shows the image before the change to the left of a line, and the image after it to the right. Drag the line to move it. "Side by side" shows both images next to each other, and zooms and scrolls them together. |
+| {=adjust-compare} | How the image before and after the change is shown. "Divider" shows the image before the change to the left of a line, and the image after it to the right. Drag the line to move it. "Side by side" shows both images next to each other at the current zoom. Drag either image to see the parts that do not fit; both move together, and zoom together too. |
 
 The buttons marked "<<" return only that item to the initial value written on the button. "Reset" returns all items.
 

@@ -123,6 +123,8 @@ pub struct Fit {
     pub center: bool,
     /// 右から左に読む。はみ出すときは、右の端から見せる。
     pub right_to_left: bool,
+    /// 倍率を、描く場所ではなくこの大きさに合わせて決める（2枚並べるときに、1枚で見ていた倍率を保つ）。
+    pub scale_area: Option<Vec2>,
 }
 
 impl Fit {
@@ -135,6 +137,7 @@ impl Fit {
             max_enlarge: None,
             center: true,
             right_to_left: false,
+            scale_area: None,
         }
     }
 }
@@ -178,6 +181,7 @@ pub const MAX_ZOOM: f32 = 32.0;
 
 /// 表示モードでの倍率。
 pub fn fit_scale(image: Vec2, area: Vec2, fit: &Fit) -> f32 {
+    let area = fit.scale_area.unwrap_or(area);
     if image.x <= 0.0 || image.y <= 0.0 || area.x <= 0.0 || area.y <= 0.0 {
         return 1.0;
     }
@@ -405,6 +409,35 @@ mod tests {
             fit_scale(vec2(0.0, 0.0), area, &Fit::mode(DisplayMode::FitWindow)),
             1.0
         );
+    }
+
+    #[test]
+    fn side_by_side_keeps_scale_and_center() {
+        let image = vec2(1600.0, 1200.0);
+        let (whole, half) = (rect(0.0, 0.0, 800.0, 600.0), rect(400.0, 0.0, 800.0, 600.0));
+        let one = Fit::mode(DisplayMode::FitWindow);
+        let two = Fit {
+            scale_area: Some(whole.size()),
+            ..one
+        };
+        // 1枚で見ていた倍率のまま、画像の中央を半分の場所の中央に置く。
+        let mut v = ViewState::default();
+        assert_eq!(v.image_rect(image, whole, &one), whole);
+        assert_eq!(
+            v.image_rect(image, half, &two),
+            rect(200.0, 0.0, 1000.0, 600.0)
+        );
+        // はみ出した分は端までスクロールでき、1枚に戻すと元の位置に収まる。
+        v.pan.x = 1000.0;
+        assert_eq!(v.image_rect(image, half, &two).left(), half.left());
+        assert_eq!(v.image_rect(image, whole, &one), whole);
+        // 拡大して見ていた位置は、並べて戻しても変わらない。
+        v.zoom_to(2.0, Vec2::ZERO, image, whole, &one);
+        v.pan = vec2(300.0, -200.0);
+        let before = v;
+        v.image_rect(image, half, &two);
+        v.image_rect(image, whole, &one);
+        assert_eq!(v, before);
     }
 
     #[test]
