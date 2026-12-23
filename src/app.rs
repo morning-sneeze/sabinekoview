@@ -27,6 +27,7 @@ use crate::input_dialog::{InputDialog, InputTab};
 use crate::jump::{self, JumpDialog};
 use crate::keymap::{Keymap, Shortcut};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
+use crate::manga::{Join, Pages};
 use crate::mouse::{self, Drag, Mouse, MouseMap};
 use crate::os_input::{self, OsInput};
 use crate::os_open;
@@ -283,9 +284,12 @@ impl Startup {
         let picture = first_paint.as_ref().map(FirstPaint::picture_sender);
         Self {
             fonts: std::thread::spawn(move || fonts::quick_font_definitions(&user_font)),
-            preload: initial_path.filter(|p| p.is_file()).and_then(|p| {
-                Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
-            }),
+            // 漫画モードでは、つなげる相手が決まってから読む。
+            preload: initial_path
+                .filter(|p| p.is_file() && !settings.manga.on)
+                .and_then(|p| {
+                    Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
+                }),
             first_paint,
             readonly_warning: std::thread::spawn(move || {
                 dir.filter(|d| !settings::is_dir_writable(d))
@@ -308,6 +312,12 @@ pub struct SabiApp {
     loader: Loader,
     /// 表示するために読み込み中のファイル（先読みの結果がこれなら、そのまま表示に使う）。
     pending_path: Option<PathBuf>,
+    /// そのとき頼んだ、見開きの相手。
+    pending_partner: Option<PathBuf>,
+    /// 漫画モードで、見開きにするかを決めるための、画像の大きさの覚え。
+    pages: Pages,
+    /// 今の画像を読んだときの、つなげ方（設定が変わったら読み直す）。
+    join: Option<Join>,
     /// 先読みした画像（表示中の前後のファイル）。
     cache: HashMap<PathBuf, LoadedImage>,
     /// 最後に動いた向き（+1 で次へ、-1 で前へ）。先に読む側を決める。
@@ -463,11 +473,14 @@ impl SabiApp {
             saver: settings_path.clone().map(Saver::new),
             last_settings: settings.clone(),
             save_at: None,
+            join: settings.manga.join(settings.rotate),
             settings,
             settings_path,
             i18n,
             os_locale,
             loader: Loader::new(ctx.clone(), startup.preload),
+            pending_partner: None,
+            pages: Pages::default(),
             pending_path: None,
             cache: HashMap::new(),
             direction: 1,
@@ -736,6 +749,9 @@ impl SabiApp {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return, // 一時的に読めないなど。今の一覧のままにする。
         };
+        for path in &scan.changed {
+            self.pages.forget(path);
+        }
         // 中身が変わったファイルの先読みは、古いので捨てる。
         self.cache.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
@@ -822,6 +838,9 @@ impl SabiApp {
         self.forget_explorer();
         self.list = list;
         self.direction = 1;
+        if self.list.len() > 1 && self.list.index == Some(self.list.len() - 1) {
+            self.go_last(); // 漫画モードなら、最後の見開きにする。
+        }
         if self.list.current().is_some() {
             self.request_current(ctx);
         } else {
@@ -869,8 +888,10 @@ impl SabiApp {
             return;
         };
         let rotate = self.settings.rotate;
+        let manga = &self.settings.manga;
+        let reversed = manga.is_reversed() && manga.reverse_jump;
         let show_preview = &mut self.settings.jump_preview;
-        match dialog.show(ctx, &self.i18n, &self.list, show_preview, rotate) {
+        match dialog.show(ctx, &self.i18n, &self.list, show_preview, rotate, reversed) {
             jump::Outcome::Open => {}
             jump::Outcome::Close => self.jump_dialog = None,
             jump::Outcome::Go(i) => {
@@ -920,10 +941,120 @@ impl SabiApp {
         let moved = if direction > 0 {
             self.list.go_first()
         } else {
-            self.list.go_last()
+            self.go_last()
         };
         if moved {
             self.request_current(ctx);
+        }
+    }
+
+    /// 最後のファイル（漫画モードなら、最後の見開き）に移る。
+    fn go_last(&mut self) -> bool {
+        let last = match self.join_now() {
+            Some(join) => self.pages.last(&self.list, &join),
+            None => self.list.len().saturating_sub(1),
+        };
+        self.list.go_to(last)
+    }
+
+    /// 前・次のファイルに移る。漫画モードでは、見開きごとに進む。端なら false。
+    fn turn_page(&mut self, forward: bool) -> bool {
+        let (Some(join), Some(i)) = (self.join_now(), self.list.index) else {
+            return self.list.step(if forward { 1 } else { -1 });
+        };
+        let to = if forward {
+            self.pages.next(&self.list, i, &join)
+        } else {
+            self.pages.prev(&self.list, i, &join)
+        };
+        to.is_some_and(|to| self.list.go_to(to))
+    }
+
+    /// `count` だけ先に進む。端に着いたら、最後のファイル（見開き）で止まる。
+    fn skip_forward(&mut self, count: isize) -> bool {
+        let before = self.list.index;
+        let at_end =
+            self.shown_partner().is_some() && before.is_some_and(|i| i + 2 >= self.list.len());
+        if at_end || !self.list.step(count) {
+            return false;
+        }
+        if self.list.index == Some(self.list.len() - 1) {
+            self.go_last();
+        }
+        self.list.index != before
+    }
+
+    /// 今の設定での、見開きのつなげ方。漫画モードでなければ None。
+    fn join_now(&self) -> Option<Join> {
+        self.settings.manga.join(self.settings.rotate)
+    }
+
+    /// `i` 番目のファイルと見開きにする、次のファイル。
+    fn partner_at(&mut self, i: usize) -> Option<PathBuf> {
+        let join = self.join_now()?;
+        if !self.pages.is_spread(&self.list, i, &join) {
+            return None;
+        }
+        self.list.path_at(i + 1).map(Path::to_path_buf)
+    }
+
+    /// 漫画モードの設定や、次のファイルが変わったら、つなげ直す。
+    fn follow_manga(&mut self, ctx: &egui::Context) {
+        if self.pages.poll() {
+            self.prefetch_neighbors(ctx);
+        }
+        let join = self.join_now();
+        if join != self.join {
+            self.join = join;
+            self.reload_current(ctx);
+            return;
+        }
+        if join.is_none() || self.pending_path.is_some() || self.list.is_current_gone() {
+            return;
+        }
+        let (Some(i), Some(img)) = (self.list.index, &self.image) else {
+            return;
+        };
+        if self.list.path_at(i) != Some(&img.path) {
+            return;
+        }
+        let shown = img.partner.clone();
+        if self.partner_at(i) != shown {
+            self.request_current(ctx);
+        }
+    }
+
+    /// 表示中の見開きの、2つ目のファイル。
+    fn shown_partner(&self) -> Option<&Path> {
+        let img = self.image.as_ref()?;
+        let partner = img.partner.as_deref()?;
+        (self.list.current() == Some(&img.path)).then_some(partner)
+    }
+
+    /// 表示中のファイルの名前。見開きなら、2つを読む順に並べる。
+    fn shown_name(&self, path: &Path, full: bool) -> String {
+        let name = |p: &Path| {
+            p.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let mut text = if full {
+            path.display().to_string()
+        } else {
+            name(path)
+        };
+        if let Some(partner) = self.shown_partner() {
+            text = format!("{text} + {}", name(partner));
+        }
+        text
+    }
+
+    /// 一覧の中の位置（1から）。見開きなら「3-4」。
+    fn shown_number(&self, i: usize) -> String {
+        match self.shown_partner() {
+            Some(_) => format!("{}-{}", i + 1, i + 2),
+            None => (i + 1).to_string(),
         }
     }
 
@@ -1011,6 +1142,7 @@ impl SabiApp {
             },
             animate: self.settings.animate,
             rotate: self.settings.rotate,
+            join: self.join_now(),
         }
     }
 
@@ -1019,7 +1151,11 @@ impl SabiApp {
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
+        let partner = self.list.index.and_then(|i| self.partner_at(i));
         let cached = self.cache.remove(&path).filter(|img| {
+            if img.partner != partner {
+                return false;
+            }
             // 表示領域が変わって縮小が合わなくなり、元の画素も無いものは、粗く見えるので使わずに読む。
             img.source.is_some() || is_prescaled_for(img, &self.prescale_fn(ctx))
         });
@@ -1030,6 +1166,7 @@ impl SabiApp {
         }
         let req = Request {
             path,
+            partner,
             options: self.load_options(ctx),
             // 粗い画像から替わる様子を見せないよう、画面用の縮小まで済ませてから出す。
             prescale: Some(self.prescale_fn(ctx)),
@@ -1040,6 +1177,7 @@ impl SabiApp {
             self.finish_current(ctx, req.path, result);
             return;
         }
+        self.pending_partner = req.partner.clone();
         self.pending_path = Some(req.path.clone());
         self.loader.request(req);
         // 先読みの依頼も、新しい位置のものに置き換える。
@@ -1095,9 +1233,12 @@ impl SabiApp {
             stream.resume(Instant::now());
         }
         // 同じファイルの読み直し（補間などの設定を変えたとき）なら、倍率と位置はそのままにする。
-        let reloaded = self.image.as_ref().is_some_and(|old| old.path == img.path);
+        // 漫画モードで、同じファイルが見開きになった（1枚に戻った）ときは、別の画像として扱う。
+        let shown = self.image.as_ref();
+        let same_file = shown.is_some_and(|old| old.path == img.path);
+        let reloaded = same_file && shown.is_some_and(|old| old.partner == img.partner);
         if let Some(mut old) = self.image.replace(img)
-            && !reloaded
+            && !same_file
         {
             // 戻ったときにすぐ出せるよう、前の画像は先読みとして残す（あとで前後以外は捨てる）。
             old.prescaled = self.scaled.take();
@@ -1134,13 +1275,28 @@ impl SabiApp {
             .image
             .as_ref()
             .map_or(0, |img| img.width as u64 * img.height as u64 * 4);
-        let neighbors: Vec<PathBuf> = neighbor_offsets(self.direction, prefetch_range(bytes))
-            .filter_map(|d| i.checked_add_signed(d))
-            .filter_map(|j| self.list.path_at(j).map(Path::to_path_buf))
+        let range = prefetch_range(bytes);
+        let (places, complete) = match self.join_now() {
+            Some(join) => {
+                let direction = self.direction;
+                self.pages
+                    .neighbors(ctx, &self.list, i, &join, range, direction)
+            }
+            None => {
+                let near = neighbor_offsets(self.direction, range);
+                (near.filter_map(|d| i.checked_add_signed(d)).collect(), true)
+            }
+        };
+        let neighbors: Vec<(PathBuf, Option<PathBuf>)> = places
+            .into_iter()
+            .filter_map(|j| Some((self.list.path_at(j)?.to_path_buf(), self.partner_at(j))))
             .collect();
+        // 漫画モードで、まだ組み合わせの分からないものがあるうちは、残しておく。
         let old: Vec<_> = self
             .cache
-            .extract_if(|p, _| !neighbors.contains(p))
+            .extract_if(|p, img| {
+                complete && !neighbors.iter().any(|(n, q)| n == p && *q == img.partner)
+            })
             .collect();
         if !old.is_empty() {
             // 大きなメモリの解放は時間がかかるので、画面のスレッドでは行わない。
@@ -1152,9 +1308,10 @@ impl SabiApp {
         let shown = self.image.as_ref().map(|img| &img.path);
         let reqs = neighbors
             .into_iter()
-            .filter(|p| !self.cache.contains_key(p) && Some(p) != shown)
-            .map(|path| Request {
+            .filter(|(p, _)| !self.cache.contains_key(p) && Some(p) != shown)
+            .map(|(path, partner)| Request {
                 path,
+                partner,
                 options,
                 prescale: Some(prescale.clone()),
                 keep_source,
@@ -1235,6 +1392,7 @@ impl SabiApp {
             if let Ok(source) = resp.result
                 && resp.options.same_result(&options)
                 && img.path == resp.path
+                && img.partner == resp.partner
                 && source.dimensions() == (img.width, img.height)
             {
                 img.source = Some(source);
@@ -1247,7 +1405,8 @@ impl SabiApp {
             && self.source_requested.as_ref() != Some(&img.path)
         {
             self.source_requested = Some(img.path.clone());
-            self.loader.request_source(img.path.clone(), options, false);
+            self.loader
+                .request_source(img.path.clone(), img.partner.clone(), options, false);
         }
     }
 
@@ -1393,7 +1552,15 @@ impl SabiApp {
             if !resp.options.same_result(&options) {
                 continue; // 条件が変わる前の結果は使わない。
             }
+            if let (Ok(img), Some(partner)) = (&resp.result, &resp.partner)
+                && img.partner_failed
+            {
+                self.pages.set_broken(partner);
+            }
             let wanted = self.pending_path.as_ref() == Some(&resp.path);
+            if wanted && resp.partner != self.pending_partner {
+                continue; // 見開きの相手が変わる前の結果。今のものを読んでいる。
+            }
             match (wanted, resp.result) {
                 (true, result) => self.finish_current(ctx, resp.path, result),
                 // 続けて送って読み込みが追いつかないときも、通り過ぎる途中の画像を見せる。
@@ -1705,9 +1872,38 @@ impl SabiApp {
     }
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
+        let reversed = self.settings.manga.is_reversed();
+        // 漫画モードで逆になる機能は、ここで向きを決める。
+        let action = match action {
+            Action::LeftFile if reversed => Action::Next,
+            Action::LeftFile => Action::Prev,
+            Action::RightFile if reversed => Action::Prev,
+            Action::RightFile => Action::Next,
+            Action::ScrollReading(ScrollDir::Left, amount) if reversed => {
+                Action::Scroll(ScrollDir::Right, amount)
+            }
+            Action::ScrollReading(ScrollDir::Right, amount) if reversed => {
+                Action::Scroll(ScrollDir::Left, amount)
+            }
+            Action::ScrollReading(dir, amount) => Action::Scroll(dir, amount),
+            action => action,
+        };
         match action {
+            // 上で、ほかの機能に直してある。
+            Action::LeftFile | Action::RightFile | Action::ScrollReading(..) => {}
+            Action::ToggleManga => self.settings.manga.on = !self.settings.manga.on,
+            Action::SetRightToLeft(on) => {
+                self.settings.manga.right_to_left = on;
+                self.view.reset_keep_zoom();
+            }
+            Action::ToggleSingleLandscape => {
+                let manga = &mut self.settings.manga;
+                manga.single_landscape = !manga.single_landscape;
+            }
             Action::Next
             | Action::Prev
+            | Action::OneBack
+            | Action::OneForward
             | Action::First
             | Action::Last
             | Action::SkipNext
@@ -1716,12 +1912,14 @@ impl SabiApp {
                 let skip = self.settings.skip_count.max(1) as isize;
                 // 進む向きと、端で止まったときに知らせるか。
                 let (direction, moved, tells_end) = match action {
-                    Action::Next => (1, self.list.step(1), true),
-                    Action::Prev => (-1, self.list.step(-1), true),
-                    Action::SkipNext => (1, self.list.step(skip), true),
+                    Action::Next => (1, self.turn_page(true), true),
+                    Action::Prev => (-1, self.turn_page(false), true),
+                    Action::OneForward => (1, self.list.step(1), true),
+                    Action::OneBack => (-1, self.list.step(-1), true),
+                    Action::SkipNext => (1, self.skip_forward(skip), true),
                     Action::SkipPrev => (-1, self.list.step(-skip), true),
                     Action::First => (-1, self.list.go_first(), false),
-                    Action::Last => (1, self.list.go_last(), false),
+                    Action::Last => (1, self.go_last(), false),
                     _ => (1, self.list.go_random(random_number()), false),
                 };
                 self.direction = direction;
@@ -1758,6 +1956,7 @@ impl SabiApp {
             Action::Reload => {
                 if let Some(path) = self.list.current().map(Path::to_path_buf) {
                     self.cache.remove(&path);
+                    self.pages.forget(&path);
                     self.request_current(ctx);
                 }
             }
@@ -2219,6 +2418,11 @@ impl SabiApp {
                 for menu in [Menu::DisplayOption, Menu::FitOption, Menu::RotateOption] {
                     self.submenu(ui, menu, actions);
                 }
+                let manga = Action::ToggleManga;
+                if check(ui, s.manga.on, "menu-view-manga", manga).clicked() {
+                    actions.push(manga);
+                }
+                self.submenu(ui, Menu::Manga, actions);
                 let center = Action::ToggleCenterImage;
                 if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
                     actions.push(center);
@@ -2299,6 +2503,31 @@ impl SabiApp {
                     if ui.radio(s.rotate == rotate, t(key)).clicked() {
                         actions.push(Action::SetRotate(rotate));
                     }
+                }
+            }
+            Menu::Manga => {
+                for (key, action) in [
+                    ("menu-manga-one-back", Action::OneBack),
+                    ("menu-manga-one-forward", Action::OneForward),
+                ] {
+                    if ui.add(button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                }
+                ui.separator();
+                for (on, key) in [
+                    (true, "menu-manga-right-to-left"),
+                    (false, "menu-manga-left-to-right"),
+                ] {
+                    if ui.radio(s.manga.right_to_left == on, t(key)).clicked() {
+                        actions.push(Action::SetRightToLeft(on));
+                    }
+                }
+                ui.separator();
+                let single = Action::ToggleSingleLandscape;
+                let on = s.manga.single_landscape;
+                if check(ui, on, "menu-manga-single-landscape", single).clicked() {
+                    actions.push(single);
                 }
             }
             Menu::Method => {
@@ -2525,10 +2754,16 @@ impl SabiApp {
     /// ツールバーの並び。
     fn toolbar_items(&self) -> Vec<Item<Action>> {
         use Item::{Button, Separator};
+        let manga = &self.settings.manga;
+        let (left, right) = if manga.is_reversed() && manga.reverse_toolbar {
+            (Action::Next, Action::Prev)
+        } else {
+            (Action::Prev, Action::Next)
+        };
         let mut items = vec![
             Button(Icon::First, Action::First),
-            Button(Icon::Prev, Action::Prev),
-            Button(Icon::Next, Action::Next),
+            Button(Icon::Prev, left),
+            Button(Icon::Next, right),
             Button(Icon::Last, Action::Last),
             Separator,
             Button(Icon::ZoomIn, Action::ZoomIn),
@@ -2653,12 +2888,7 @@ impl SabiApp {
     fn status_bar(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if let Some(img) = &self.image {
-                let name = img
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ui.label(name);
+                ui.label(self.shown_name(&img.path, false));
                 ui.separator();
                 let (w, h) = img.original_size();
                 if img.bits_per_pixel > 0 {
@@ -2686,7 +2916,7 @@ impl SabiApp {
                     ui.separator();
                 }
                 if let Some(i) = self.list.index {
-                    ui.label(format!("{} / {}", i + 1, self.list.len()));
+                    ui.label(format!("{} / {}", self.shown_number(i), self.list.len()));
                     if self.list.is_current_gone() {
                         ui.colored_label(WARN_COLOR, self.i18n.tr("status-gone"));
                     }
@@ -2957,14 +3187,7 @@ impl SabiApp {
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.list.current() {
             Some(p) => {
-                let name = if self.settings.caption_full_path {
-                    p.display().to_string()
-                } else {
-                    p.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                };
+                let name = self.shown_name(p, self.settings.caption_full_path);
                 let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
@@ -2979,7 +3202,7 @@ impl SabiApp {
         }
     }
 
-    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈アニメ〉〈透明〉。見開き・書庫・自動は後の段階で足す。
+    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈見開き〉〈アニメ〉〈透明〉。書庫・自動は後の段階で足す。
     fn state_tags(&self) -> Vec<&'static str> {
         let mut tags = Vec::new();
         let Some(img) = &self.image else { return tags };
@@ -2987,6 +3210,9 @@ impl SabiApp {
             tags.push("tag-zoom");
         } else if self.current_scale().is_some_and(|s| (s - 1.0).abs() > 1e-4) {
             tags.push("tag-fit");
+        }
+        if self.shown_partner().is_some() {
+            tags.push("tag-spread");
         }
         if img.is_animated() {
             tags.push("tag-anim");
@@ -3008,10 +3234,10 @@ impl SabiApp {
         let Some(p) = self.list.current().filter(|_| show) else {
             return;
         };
-        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        let name = self.shown_name(p, false);
         let text = match self.list.index {
-            Some(i) => format!("{name}  ({}/{})", i + 1, self.list.len()),
-            None => name.into_owned(),
+            Some(i) => format!("{name}  ({}/{})", self.shown_number(i), self.list.len()),
+            None => name,
         };
         let [r, g, b] = s.filename_color;
         let color = Color32::from_rgb(r, g, b);
@@ -3418,8 +3644,11 @@ impl eframe::App for SabiApp {
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
         let (moves, mut actions): (Vec<_>, Vec<_>) =
             self.keyboard_actions(&ctx).into_iter().partition(|a| {
-                use Action::{Next, Prev, SkipNext, SkipPrev};
-                matches!(a, Next | Prev | SkipNext | SkipPrev)
+                use Action::*;
+                matches!(
+                    a,
+                    Next | Prev | LeftFile | RightFile | OneBack | OneForward | SkipNext | SkipPrev
+                )
             });
         for a in moves {
             self.apply(&ctx, a);
@@ -3491,6 +3720,7 @@ impl eframe::App for SabiApp {
         for a in actions {
             self.apply(&ctx, a);
         }
+        self.follow_manga(&ctx);
         self.fit_window_to_image(&ctx);
         self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
@@ -3532,6 +3762,7 @@ pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
             .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
         // 全画面では常に中央に置く。
         center: s.center_image || fullscreen,
+        right_to_left: s.manga.is_reversed(),
     }
 }
 
@@ -3596,8 +3827,13 @@ fn repeats(action: Action) -> bool {
     matches!(
         action,
         Next | Prev
+            | LeftFile
+            | RightFile
+            | OneBack
+            | OneForward
             | SkipNext
             | SkipPrev
+            | ScrollReading(..)
             | ZoomIn
             | ZoomOut
             | Scroll(..)

@@ -5,12 +5,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 
 use crate::anim_stream::{AnimKind, AnimSource};
+use crate::manga::PageInfo;
 
 use crate::{color, integrity};
 
@@ -109,6 +111,40 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         truncated,
         animation: None,
         bits_per_pixel,
+    })
+}
+
+/// 画像の大きさ（Exif の向きを直したあと）と、アニメーションかどうか。画素は読まない。
+pub fn probe(path: &Path) -> Option<PageInfo> {
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    reader.no_limits();
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().ok()?;
+    let (mut width, mut height) = decoder.dimensions();
+    use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
+    if let Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) = decoder.orientation() {
+        (width, height) = (height, width);
+    }
+    drop(decoder);
+    let animated = match format {
+        Some(ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Png) => {
+            let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+            match format {
+                Some(ImageFormat::Png) => {
+                    PngDecoder::new(file).is_ok_and(|d| d.is_apng().unwrap_or(false))
+                }
+                Some(ImageFormat::WebP) => WebPDecoder::new(file).is_ok_and(|d| d.has_animation()),
+                // GIF は、2枚目があるかを見る。
+                _ => GifDecoder::new(file)
+                    .is_ok_and(|d| d.into_frames().take(2).filter(|f| f.is_ok()).count() > 1),
+            }
+        }
+        _ => false,
+    };
+    Some(PageInfo {
+        width,
+        height,
+        animated,
     })
 }
 

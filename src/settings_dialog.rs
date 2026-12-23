@@ -10,6 +10,8 @@ use egui::{Vec2, vec2};
 
 use crate::fonts;
 use crate::i18n::I18n;
+use crate::manga::Heights;
+use crate::resample::Method;
 use crate::settings::{Corner, EndAction, Settings, ZoomStepMode};
 use crate::view::{self, DisplayMode};
 
@@ -22,17 +24,19 @@ enum Tab {
     Window,
     Move,
     List,
+    Manga,
     Font,
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [
+    const ALL: [Tab; 8] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
         Tab::Window,
         Tab::Move,
         Tab::List,
+        Tab::Manga,
         Tab::Font,
     ];
 
@@ -44,6 +48,7 @@ impl Tab {
             Tab::Window => "settings-tab-window",
             Tab::Move => "settings-tab-move",
             Tab::List => "settings-tab-list",
+            Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
         }
     }
@@ -108,7 +113,14 @@ macro_rules! for_each_field {
             watch_folder,
             list_hidden,
             list_system,
-            list_protected
+            list_protected,
+            manga.rotate_first,
+            manga.heights,
+            manga.fill_color,
+            manga.shrink,
+            manga.enlarge,
+            manga.reverse_toolbar,
+            manga.reverse_jump
         )
     };
 }
@@ -159,10 +171,10 @@ impl SettingsDialog {
     /// 項目だけを、今の値に合わせる（直している項目は、直した値のままにする）。
     fn sync(&mut self, current: &Settings) {
         macro_rules! sync {
-            ($($f:ident),*) => {$(
-                if self.draft.$f == self.base.$f && current.$f != self.base.$f {
-                    self.draft.$f = current.$f.clone();
-                    self.base.$f = current.$f.clone();
+            ($($($f:ident).+),*) => {$(
+                if self.draft.$($f).+ == self.base.$($f).+ && current.$($f).+ != self.base.$($f).+ {
+                    self.draft.$($f).+ = current.$($f).+.clone();
+                    self.base.$($f).+ = current.$($f).+.clone();
                 }
             )*};
         }
@@ -178,10 +190,10 @@ impl SettingsDialog {
     pub fn apply_to(&mut self, target: &mut Settings) -> bool {
         let before = (target.font_file.clone(), target.font_family.clone());
         macro_rules! apply {
-            ($($f:ident),*) => {$(
-                if self.draft.$f != self.base.$f {
-                    target.$f = self.draft.$f.clone();
-                    self.base.$f = self.draft.$f.clone();
+            ($($($f:ident).+),*) => {$(
+                if self.draft.$($f).+ != self.base.$($f).+ {
+                    target.$($f).+ = self.draft.$($f).+.clone();
+                    self.base.$($f).+ = self.draft.$($f).+.clone();
                 }
             )*};
         }
@@ -234,6 +246,7 @@ impl SettingsDialog {
                         Tab::Window => self.window_tab(ui, i18n, current),
                         Tab::Move => self.move_tab(ui, i18n),
                         Tab::List => self.list_tab(ui, i18n),
+                        Tab::Manga => self.manga_tab(ui, i18n),
                         Tab::Font => self.font_tab(ui, i18n),
                     });
                 });
@@ -528,6 +541,36 @@ impl SettingsDialog {
         );
     }
 
+    fn manga_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let m = &mut self.draft.manga;
+        ui.strong(t("settings-manga-join"));
+        with_hint(ui, &t("settings-manga-rotate-first-note"), |ui| {
+            ui.checkbox(&mut m.rotate_first, t("settings-manga-rotate-first"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-manga-heights"));
+        for (heights, key) in Heights::ALL {
+            ui.radio_value(&mut m.heights, heights, t(key));
+        }
+        // 選んだ合わせ方で使うものだけを出す。
+        match m.heights {
+            Heights::Fill => row(ui, &t("settings-manga-fill-color"), |ui| {
+                ui.color_edit_button_srgb(&mut m.fill_color);
+            }),
+            Heights::Smaller => row(ui, &t("settings-manga-shrink"), |ui| {
+                method_box(ui, "manga-shrink", &mut m.shrink);
+            }),
+            Heights::Larger => row(ui, &t("settings-manga-enlarge"), |ui| {
+                method_box(ui, "manga-enlarge", &mut m.enlarge);
+            }),
+        }
+        ui.add_space(8.0);
+        ui.strong(t("settings-manga-reversed"));
+        ui.checkbox(&mut m.reverse_toolbar, t("settings-manga-reverse-toolbar"));
+        ui.checkbox(&mut m.reverse_jump, t("settings-manga-reverse-jump"));
+    }
+
     fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let auto = t("settings-font-auto");
@@ -556,6 +599,17 @@ impl SettingsDialog {
             });
         });
     }
+}
+
+/// 拡大縮小の方式を選ぶ欄。
+fn method_box(ui: &mut egui::Ui, id: &str, method: &mut Method) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(method.label())
+        .show_ui(ui, |ui| {
+            for m in Method::ALL {
+                ui.selectable_value(method, m, m.label());
+            }
+        });
 }
 
 /// 100% から縮小・拡大を3回ずつ押したときの倍率（例として見せる）。
