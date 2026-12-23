@@ -85,6 +85,7 @@ impl JumpDialog {
         list: &FileList,
         show_preview: &mut bool,
         rotate: RotateOption,
+        reversed: bool,
     ) -> Outcome {
         let total = list.len();
         if total == 0 {
@@ -154,9 +155,9 @@ impl JumpDialog {
                             ui.label(format!("/ {total}"));
                         });
                         ui.spacing_mut().slider_width = SIDE_WIDTH - 8.0;
-                        ui.add(
-                            egui::Slider::new(&mut self.number, 1..=total.max(2)).show_value(false),
-                        );
+                        let last = total.max(2);
+                        let range = if reversed { last..=1 } else { 1..=last };
+                        ui.add(egui::Slider::new(&mut self.number, range).show_value(false));
                         ui.checkbox(show_preview, t("jump-preview"));
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {

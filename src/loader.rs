@@ -15,6 +15,7 @@ use image::RgbaImage;
 
 use crate::anim_stream::{AnimSource, AnimStream};
 use crate::decode;
+use crate::manga::Join;
 use crate::resample::{BandResizer, Params};
 use crate::scaler::{self, ScaleKey, Scaled};
 use crate::view::RotateOption;
@@ -30,6 +31,8 @@ struct Prepared {
     delay: Duration,
     animation: Option<AnimSource>,
     bits_per_pixel: u16,
+    /// 見開きの相手が読めず、1枚だけになった。
+    partner_failed: bool,
     /// ここまでにかかった時間。
     time: Duration,
 }
@@ -67,7 +70,7 @@ impl Preload {
         let thread = std::thread::Builder::new()
             .name("preload".into())
             .spawn(move || {
-                let result = prepare(&p, animate, rotate, |image, animated| {
+                let result = prepare(&p, None, animate, rotate, |image, animated| {
                     // 仮の表示が出たのに本番の画面がまだと判断しないよう、先に印を付ける。
                     // 残り（縮めた段）はすぐにできるので、使う側が待つ。
                     done.store(true, Ordering::Release);
@@ -94,6 +97,7 @@ impl Preload {
 
     fn is_for(&self, req: &Request) -> bool {
         self.path == req.path
+            && req.partner.is_none()
             && self.animate == req.options.animate
             && self.rotate == req.options.rotate
     }
@@ -117,6 +121,10 @@ pub struct FrameTextures {
 /// 読み込んだ画像。
 pub struct LoadedImage {
     pub path: PathBuf,
+    /// 漫画モードで、つなげて見開きにした相手（次のファイル）。
+    pub partner: Option<PathBuf>,
+    /// 相手が読めず、1枚だけになった。
+    pub partner_failed: bool,
     /// 表示する向き（回転オプションで回したあと）の大きさ。
     pub width: u32,
     pub height: u32,
@@ -187,6 +195,8 @@ pub struct LoadOptions {
     pub texture_options: TextureOptions,
     pub animate: bool,
     pub rotate: RotateOption,
+    /// 漫画モードでの、つなげ方。
+    pub join: Option<Join>,
 }
 
 impl LoadOptions {
@@ -195,6 +205,7 @@ impl LoadOptions {
         self.texture_options == other.texture_options
             && self.animate == other.animate
             && self.rotate == other.rotate
+            && self.join == other.join
     }
 }
 
@@ -204,6 +215,8 @@ pub type PrescaleFn = Arc<dyn Fn(u32, u32) -> Option<Params> + Send + Sync>;
 #[derive(Clone)]
 pub struct Request {
     pub path: PathBuf,
+    /// 見開きにする、次のファイル。
+    pub partner: Option<PathBuf>,
     pub options: LoadOptions,
     /// 画面用の拡大縮小まで済ませる（先読みのとき）。表示を待っている画像では None にして、
     /// 粗い縮小でもすぐに見せ、高画質の縮小はそのあとで作る。
@@ -212,8 +225,17 @@ pub struct Request {
     pub keep_source: bool,
 }
 
+impl Request {
+    /// 見開きにする相手と、つなげ方。
+    fn spread(&self) -> Option<(&Path, &Join)> {
+        self.partner.as_deref().zip(self.options.join.as_ref())
+    }
+}
+
 pub struct Response {
     pub path: PathBuf,
+    /// 頼まれたときの、見開きの相手。
+    pub partner: Option<PathBuf>,
     pub prefetch: bool,
     pub options: LoadOptions,
     pub result: Result<LoadedImage, String>,
@@ -222,6 +244,7 @@ pub struct Response {
 /// 表示中の画像の、元の画素の読み直しの結果。
 pub struct SourceResponse {
     pub path: PathBuf,
+    pub partner: Option<PathBuf>,
     pub options: LoadOptions,
     pub result: Result<Arc<RgbaImage>, String>,
 }
@@ -237,6 +260,7 @@ enum Task {
 /// 元の画素だけの読み直しの依頼。
 struct SourceRequest {
     path: PathBuf,
+    partner: Option<PathBuf>,
     options: LoadOptions,
     /// 拡大などで今すぐ要る。false なら、先読みが済んでから読む。
     urgent: bool,
@@ -249,7 +273,7 @@ struct Queue {
     prefetch: VecDeque<Request>,
     source: Option<SourceRequest>,
     /// 今読んでいるか、読み終えて受け取りを待っているファイル。同じものを二重に読まない。
-    in_flight: Vec<(PathBuf, LoadOptions)>,
+    in_flight: Vec<(PathBuf, Option<PathBuf>, LoadOptions)>,
     /// 先読みと、急がない読み直しに使っているスレッドの数。
     prefetching: usize,
     closed: bool,
@@ -259,7 +283,7 @@ impl Queue {
     fn is_in_flight(&self, r: &Request) -> bool {
         self.in_flight
             .iter()
-            .any(|(p, o)| *p == r.path && o.same_result(&r.options))
+            .any(|(p, q, o)| *p == r.path && *q == r.partner && o.same_result(&r.options))
     }
 
     /// 次に読むもの。先読みは `max_prefetch` 本までにして、表示する画像のためのスレッドを空けておく。
@@ -267,7 +291,7 @@ impl Queue {
         // 先読みで読んでいる最中なら、その結果を表示に使うので読まない。
         let current = self.current.take().filter(|r| !self.is_in_flight(r));
         if let Some(r) = current {
-            self.in_flight.push((r.path.clone(), r.options));
+            self.start(&r);
             return Some((r, Task::Show));
         }
         if self.source.as_ref().is_some_and(|s| s.urgent) {
@@ -278,7 +302,7 @@ impl Queue {
         }
         while let Some(r) = self.prefetch.pop_front() {
             if !self.is_in_flight(&r) {
-                self.in_flight.push((r.path.clone(), r.options));
+                self.start(&r);
                 self.prefetching += 1;
                 return Some((r, Task::Prefetch));
             }
@@ -286,11 +310,17 @@ impl Queue {
         self.next_source()
     }
 
+    fn start(&mut self, r: &Request) {
+        self.in_flight
+            .push((r.path.clone(), r.partner.clone(), r.options));
+    }
+
     fn next_source(&mut self) -> Option<(Request, Task)> {
         let s = self.source.take()?;
         self.prefetching += 1;
         let req = Request {
             path: s.path,
+            partner: s.partner,
             options: s.options,
             prescale: None,
             keep_source: true,
@@ -304,11 +334,11 @@ impl Queue {
     }
 
     /// 画面の側が結果を受け取った。
-    fn received(&mut self, path: &Path, options: &LoadOptions) {
+    fn received(&mut self, path: &Path, partner: Option<&Path>, options: &LoadOptions) {
         if let Some(i) = self
             .in_flight
             .iter()
-            .position(|(p, o)| p == path && o.same_result(options))
+            .position(|(p, q, o)| p == path && q.as_deref() == partner && o.same_result(options))
         {
             self.in_flight.swap_remove(i);
         }
@@ -375,6 +405,7 @@ impl Loader {
                             shared.wake.notify_one();
                             let resp = SourceResponse {
                                 path: req.path,
+                                partner: req.partner,
                                 options: req.options,
                                 result,
                             };
@@ -390,6 +421,7 @@ impl Loader {
                         shared.wake.notify_one();
                         let resp = Response {
                             path: req.path,
+                            partner: req.partner,
                             prefetch: is_prefetch,
                             options: req.options,
                             result,
@@ -438,7 +470,9 @@ impl Loader {
     /// 読み終えた結果を1つ受け取る。
     pub fn try_recv(&self) -> Option<Response> {
         let resp = self.rx.try_recv().ok()?;
-        self.shared.lock().received(&resp.path, &resp.options);
+        self.shared
+            .lock()
+            .received(&resp.path, resp.partner.as_deref(), &resp.options);
         Some(resp)
     }
 
@@ -453,9 +487,16 @@ impl Loader {
     }
 
     /// 画素を手放した画像の、元の画素だけを読み直す。依頼は最後の1つだけを残す。
-    pub fn request_source(&self, path: PathBuf, options: LoadOptions, urgent: bool) {
+    pub fn request_source(
+        &self,
+        path: PathBuf,
+        partner: Option<PathBuf>,
+        options: LoadOptions,
+        urgent: bool,
+    ) {
         self.shared.lock().source = Some(SourceRequest {
             path,
+            partner,
             options,
             urgent,
         });
@@ -511,12 +552,52 @@ fn catch_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 /// 元の画素だけを読む。
 fn load_source(req: &Request) -> Result<Arc<RgbaImage>, String> {
-    let decoded = decode::decode(&req.path, req.options.animate)?;
-    let turns = req
-        .options
-        .rotate
-        .quarter_turns(decoded.width(), decoded.height());
+    let (animate, rotate_option) = (req.options.animate, req.options.rotate);
+    if let Some((partner, join)) = req.spread() {
+        let (first, second) = decode_both(&req.path, partner);
+        let image = join_pages(first?.first.image, second?.first.image, join, rotate_option).0;
+        return Ok(Arc::new(image));
+    }
+    let decoded = decode::decode(&req.path, animate)?;
+    let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
     Ok(Arc::new(rotate(decoded.first.image, turns)))
+}
+
+/// 見開きの2枚を、同時に読む。
+fn decode_both(
+    first: &Path,
+    second: &Path,
+) -> (
+    Result<decode::Decoded, String>,
+    Result<decode::Decoded, String>,
+) {
+    std::thread::scope(|s| {
+        let second = s.spawn(|| decode::decode(second, false));
+        let first = decode::decode(first, false);
+        let second = second.join();
+        (
+            first,
+            second.unwrap_or_else(|_| Err("decoder panicked".into())),
+        )
+    })
+}
+
+/// 2枚をつなげて、回転オプションの処理をする。つなげたあとに回した回数も返す。
+fn join_pages(
+    first: RgbaImage,
+    second: RgbaImage,
+    join: &Join,
+    option: RotateOption,
+) -> (RgbaImage, u8) {
+    let turn = |img: RgbaImage| {
+        let turns = option.quarter_turns(img.width(), img.height());
+        (rotate(img, turns), turns)
+    };
+    if join.rotate_first {
+        (join.join(turn(first).0, turn(second).0), 0)
+    } else {
+        turn(join.join(first, second))
+    }
 }
 
 /// 1枚目の画素を読み、表示する向きにする（見本のため）。
@@ -532,16 +613,39 @@ pub fn read_upright(path: &Path, option: RotateOption) -> Result<RgbaImage, Stri
 /// 原寸の画素ができたら、段を作る前に `on_image`（画素、アニメーションか）を呼ぶ。
 fn prepare(
     path: &Path,
+    spread: Option<(&Path, &Join)>,
     animate: bool,
     rotate_option: RotateOption,
     on_image: impl FnOnce(&Arc<RgbaImage>, bool),
 ) -> Result<Prepared, String> {
     let start = Instant::now();
-    let decoded = decode::decode(path, animate)?;
-    let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
-    // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
-    let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
-    let image = Arc::new(rotate(decoded.first.image, turns));
+    let mut partner = None;
+    let mut partner_failed = false;
+    let mut truncated = false;
+    let decoded = match spread {
+        Some((path2, join)) => {
+            let (first, second) = decode_both(path, path2);
+            partner_failed = second.is_err();
+            truncated = second.as_ref().is_ok_and(|d| d.truncated);
+            partner = second.ok().map(|second| (second.first.image, join));
+            first?
+        }
+        None => decode::decode(path, animate)?,
+    };
+    let (image, turns, opaque) = match partner {
+        Some((second, join)) => {
+            let (image, turns) = join_pages(decoded.first.image, second, join, rotate_option);
+            let opaque = is_opaque(&image);
+            (image, turns, opaque)
+        }
+        None => {
+            let turns = rotate_option.quarter_turns(decoded.width(), decoded.height());
+            // JPEG には透明な部分が無いので調べない（大きい写真では調べるだけでも時間がかかる）。
+            let opaque = decoded.format == "JPEG" || is_opaque(&decoded.first.image);
+            (rotate(decoded.first.image, turns), turns, opaque)
+        }
+    };
+    let image = Arc::new(image);
     on_image(&image, decoded.animation.is_some());
     let smaller = smaller_levels(&image, opaque);
     Ok(Prepared {
@@ -551,10 +655,11 @@ fn prepare(
         quarter_turns: turns,
         opaque,
         format: decoded.format,
-        truncated: decoded.truncated,
+        truncated: decoded.truncated || truncated,
         delay: decoded.first.delay,
         animation: decoded.animation,
         bits_per_pixel: decoded.bits_per_pixel,
+        partner_failed,
         time: start.elapsed(),
     })
 }
@@ -566,7 +671,7 @@ const BAND_ROWS: u32 = 256;
 /// 結果は `load` と同じ。使えない画像では None（普通に読む）。
 fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
     let start = Instant::now();
-    if req.keep_source {
+    if req.keep_source || req.partner.is_some() {
         return None;
     }
     let prescale = req.prescale.as_ref()?;
@@ -622,6 +727,8 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
     let levels = build_levels(RgbaImage::from_raw(w, h, base)?, opaque);
     Some(LoadedImage {
         path: req.path.clone(),
+        partner: None,
+        partner_failed: false,
         width,
         height,
         quarter_turns: 0,
@@ -674,16 +781,22 @@ fn load(
         return Ok(img);
     }
     let meta = std::fs::metadata(&req.path).ok();
-    let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mut file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
     let prepared = Preload::take_for(preload, req).unwrap_or_else(|| {
         prepare(
             &req.path,
+            req.spread(),
             req.options.animate,
             req.options.rotate,
             |_, _| (),
         )
     })?;
+    let partner_failed = prepared.partner_failed;
+    let partner = req.partner.clone().filter(|_| !partner_failed);
+    if let Some(p) = &partner {
+        file_size += std::fs::metadata(p).map_or(0, |m| m.len());
+    }
     let start = Instant::now();
     let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);
     let levels = prepared.levels;
@@ -739,6 +852,8 @@ fn load(
     });
     Ok(LoadedImage {
         path: req.path.clone(),
+        partner,
+        partner_failed,
         width,
         height,
         quarter_turns: turns,
@@ -880,8 +995,10 @@ mod tests {
 
     fn request(name: &str) -> Request {
         Request {
+            partner: None,
             path: name.into(),
             options: LoadOptions {
+                join: None,
                 max_texture_side: 8192,
                 texture_options: TextureOptions::LINEAR,
                 animate: true,
@@ -905,7 +1022,7 @@ mod tests {
         q.current = Some(request("x"));
         let (x, task) = q.next(2).unwrap();
         assert!(task == Task::Show && x.path == *"x");
-        q.received(&a.path, &a.options);
+        q.received(&a.path, None, &a.options);
         q.prefetching -= 1;
         assert_eq!(q.next(2).unwrap().0.path, PathBuf::from("c"));
     }
@@ -923,7 +1040,7 @@ mod tests {
         q.prefetching = 0;
         q.set_prefetch(vec![request("a")]);
         assert!(q.next(2).is_none());
-        q.received(&a.path, &a.options);
+        q.received(&a.path, None, &a.options);
         assert!(q.next(2).is_none(), "読んでいる間に頼まれた分は残さない");
         q.prefetch = [request("a")].into();
         assert!(q.next(2).is_some());
@@ -939,6 +1056,7 @@ mod tests {
         let source = |urgent| {
             let r = request("shown");
             Some(SourceRequest {
+                partner: None,
                 path: r.path,
                 options: r.options,
                 urgent,

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::keymap::KeySettings;
+use crate::manga::MangaSettings;
 use crate::mouse::MouseSettings;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -232,6 +233,7 @@ pub struct Settings {
     pub open_last_file: bool,
     /// キーとマウス。
     pub input: InputSettings,
+    pub manga: MangaSettings,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
     pub explorer_order: bool,
     /// 多重起動を許可する。外すと、動いているウィンドウで開く。
@@ -420,6 +422,7 @@ impl Default for Settings {
             history_folder_moves: false,
             save_history: true,
             input: InputSettings::default(),
+            manga: MangaSettings::default(),
             open_last_file: false,
             explorer_order: true,
             allow_multiple: true,

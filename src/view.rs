@@ -120,6 +120,8 @@ pub struct Fit {
     pub max_enlarge: Option<f32>,
     /// 画像を中央に置く。外すと左上に寄せる。
     pub center: bool,
+    /// 右から左に読む。はみ出すときは、右の端から見せる。
+    pub right_to_left: bool,
 }
 
 impl Fit {
@@ -131,6 +133,7 @@ impl Fit {
             option: FitOption::Inside,
             max_enlarge: None,
             center: true,
+            right_to_left: false,
         }
     }
 }
@@ -225,8 +228,8 @@ pub struct ViewState {
     pub manual_zoom: Option<f32>,
     /// 画像の中心が表示領域の中心からどれだけずれているか（画面上のピクセル）。
     pub pan: Vec2,
-    /// 次に描くとき、画像の左上から見せる（中央に置かない設定のとき）。
-    start_at_top_left: bool,
+    /// まだ描いていない。次に描くとき、画像の最初の部分から見せる。
+    at_start: bool,
 }
 
 impl Default for ViewState {
@@ -234,7 +237,7 @@ impl Default for ViewState {
         Self {
             manual_zoom: None,
             pan: Vec2::ZERO,
-            start_at_top_left: true,
+            at_start: true,
         }
     }
 }
@@ -251,11 +254,16 @@ impl ViewState {
     pub fn image_rect(&mut self, image: Vec2, area: Rect, fit: &Fit) -> Rect {
         let scale = self.scale(image, area.size(), fit);
         let size = image * scale;
-        if !fit.center && self.start_at_top_left {
-            // はみ出す向きは、左上の端から見せる。
-            self.pan = vec2(f32::INFINITY, f32::INFINITY);
+        if self.at_start {
+            if !fit.center {
+                // はみ出す向きは、左上の端から見せる。
+                self.pan = vec2(f32::INFINITY, f32::INFINITY);
+            }
+            if fit.right_to_left {
+                self.pan.x = f32::NEG_INFINITY;
+            }
         }
-        self.start_at_top_left = false;
+        self.at_start = false;
         self.pan = clamp_pan(self.pan, size, area.size());
         let mut rect = Rect::from_center_size(area.center() + self.pan, size);
         if !fit.center {
@@ -277,7 +285,7 @@ impl ViewState {
         self.pan = anchor - (anchor - self.pan) * (new / old);
         self.manual_zoom = Some(new);
         self.pan = clamp_pan(self.pan, image * new, area.size());
-        self.start_at_top_left = false;
+        self.at_start = false;
     }
 
     pub fn reset(&mut self) {
@@ -399,6 +407,19 @@ mod tests {
         );
         assert_eq!(r, rect(350.0, 275.0, 450.0, 325.0));
         assert_eq!(v.pan, Vec2::ZERO);
+    }
+
+    #[test]
+    fn right_to_left_starts_at_the_right_end() {
+        let mut fit = Fit::mode(DisplayMode::Original);
+        fit.right_to_left = true;
+        let area = rect(0.0, 0.0, 800.0, 600.0);
+        let mut v = ViewState::default();
+        let r = v.image_rect(vec2(2000.0, 600.0), area, &fit);
+        assert_eq!(r.max.x, 800.0);
+        // 動かしたあとは、その位置のまま。
+        v.pan.x = 0.0;
+        assert_eq!(v.image_rect(vec2(2000.0, 600.0), area, &fit).min.x, -600.0);
     }
 
     #[test]

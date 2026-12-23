@@ -24,6 +24,7 @@ mod integrity;
 mod jump;
 mod keymap;
 mod loader;
+mod manga;
 mod mouse;
 mod os_input;
 mod os_open;
