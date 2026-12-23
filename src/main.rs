@@ -5,6 +5,8 @@ mod anim_history;
 mod anim_stream;
 mod app;
 mod app_info;
+mod apps;
+mod apps_dialog;
 mod assoc;
 mod color;
 mod command;
@@ -42,6 +44,7 @@ mod shell_ops;
 mod single_instance;
 mod slide;
 mod sound;
+mod source;
 mod toolbar;
 mod touch;
 #[cfg(not(windows))]
@@ -75,13 +78,16 @@ fn main() -> eframe::Result {
         None => Settings::default(),
     };
 
-    // 最初の引数をファイル（またはフォルダー）として開く。/ で始まるオプションは段階6で扱う。
+    // 最初の引数をファイル（またはフォルダー）として開く。/ で始まるほかのオプションは段階6で扱う。
+    let has_option = |name: &str| std::env::args_os().skip(1).any(|a| a == name);
+    let from_clipboard = has_option(source::OPTION_CLIPBOARD);
     let given_path = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .find(|p| !p.to_string_lossy().starts_with('/') || p.exists())
         // 隣や親のフォルダーをたどれるよう、完全なパスにする。
-        .map(|p| std::path::absolute(&p).unwrap_or(p));
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .filter(|_| !from_clipboard);
     let handover = single_instance::Handover {
         path: given_path.clone(),
         foreground: view_order::foreground_window(),
@@ -90,6 +96,7 @@ fn main() -> eframe::Result {
     // 多重起動を許可しないときは、動いているウィンドウに渡して終わる。
     let mut inbox = None;
     if !settings.allow_multiple
+        && !has_option(source::OPTION_NEW_WINDOW)
         && let Some(dir) = settings_path.as_deref().and_then(|p| p.parent())
     {
         match single_instance::start(dir, &handover) {
@@ -99,11 +106,18 @@ fn main() -> eframe::Result {
     }
 
     // 指定が無ければ、前回終わったときのファイルを開く（設定したときだけ）。
-    let initial_path = given_path.or_else(|| {
-        let last = settings.last_file.as_deref();
-        last.filter(|_| settings.open_last_file)
-            .and_then(history::existing)
-    });
+    let initial_path = if from_clipboard {
+        let locale = sys_locale::get_locale();
+        let language = i18n::Language::resolve(settings.language, locale.as_deref());
+        let name = i18n::I18n::new(language).tr("clipboard-image");
+        Some(source::clipboard_path(&name))
+    } else {
+        given_path.or_else(|| {
+            let last = settings.last_file.as_deref();
+            last.filter(|_| settings.open_last_file)
+                .and_then(history::existing)
+        })
+    };
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
     // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。

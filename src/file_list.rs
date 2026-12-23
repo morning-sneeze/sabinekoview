@@ -421,6 +421,15 @@ impl FileList {
         })
     }
 
+    /// フォルダーに無い、1つだけの画像（クリップボードの画像）。
+    pub fn single(path: &Path) -> Self {
+        Self {
+            entries: vec![Entry::of(path)],
+            index: Some(0),
+            ..Self::default()
+        }
+    }
+
     /// 読み直した一覧に置き換える。`renames` は、その間に変わった名前（古い順に、前と後）。
     /// 表示中のファイルが無くなったら、`keep_missing` ならそのまま表示を続け、違えば次のファイルに移る。
     pub fn update(

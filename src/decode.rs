@@ -54,7 +54,7 @@ pub fn normalize_delay(ms: f64) -> Duration {
 
 /// ファイルを読む。形式は中身で判定する。`animate` が false ならアニメーションも最初のフレームだけ。
 pub fn decode(path: &Path, animate: bool) -> Result<Decoded, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = crate::source::read(path).map_err(|e| e.to_string())?;
     decode_bytes(Arc::new(bytes), animate)
 }
 

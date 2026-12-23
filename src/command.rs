@@ -21,6 +21,12 @@ pub enum Action {
     DeleteFile,
     /// ごみ箱に入れずに、直接削除する。
     DeleteForever,
+    /// もう1つ起動して、クリップボードの画像を開く。
+    PasteImage,
+    /// 登録したアプリ（0 から）で開く。
+    OpenWith(u8),
+    /// 「他のアプリの設定」を出す。
+    ShowApps,
     /// 名前や場所を、クリップボードに入れる。
     CopyName(NameKind),
     Next,
@@ -229,6 +235,7 @@ impl MethodSlot {
 pub enum Menu {
     Root,
     File,
+    OpenWith,
     Edit,
     CopyName,
     View,
@@ -255,6 +262,7 @@ impl Menu {
         match self {
             Menu::Root => "menu-root",
             Menu::File => "menu-file",
+            Menu::OpenWith => "menu-open-with",
             Menu::Edit => "menu-edit",
             Menu::CopyName => "menu-copy-name",
             Menu::View => "menu-view",
@@ -280,6 +288,7 @@ impl Menu {
 pub enum Group {
     File,
     Registered,
+    Apps,
     Edit,
     List,
     View,
@@ -293,9 +302,10 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [
+    pub const ALL: [Group; 13] = [
         Group::File,
         Group::Registered,
+        Group::Apps,
         Group::Edit,
         Group::List,
         Group::View,
@@ -312,6 +322,7 @@ impl Group {
         match self {
             Group::File => "menu-file",
             Group::Registered => "group-registered",
+            Group::Apps => "menu-open-with",
             Group::Edit => "menu-edit",
             Group::List => "menu-list",
             Group::View => "menu-view",
@@ -401,6 +412,13 @@ pub static COMMANDS: &[Command] = {
             "command-delete-forever",
             A::DeleteForever,
             &["Shift+Delete"],
+        ),
+        c(
+            Group::File,
+            "paste_image",
+            "menu-paste-image",
+            A::PasteImage,
+            &[],
         ),
         c(Group::File, "exit", "menu-file-exit", A::Exit, &["Escape"]),
         c(
@@ -541,6 +559,76 @@ pub static COMMANDS: &[Command] = {
             "copy_to_10",
             "command-copy-to-10",
             A::TransferTo(Transfer::Copy, 9),
+            &[],
+        ),
+        c(
+            Group::Apps,
+            "open_with_1",
+            "command-open-with-1",
+            A::OpenWith(0),
+            &["Ctrl+1"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_2",
+            "command-open-with-2",
+            A::OpenWith(1),
+            &["Ctrl+2"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_3",
+            "command-open-with-3",
+            A::OpenWith(2),
+            &["Ctrl+3"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_4",
+            "command-open-with-4",
+            A::OpenWith(3),
+            &["Ctrl+4"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_5",
+            "command-open-with-5",
+            A::OpenWith(4),
+            &["Ctrl+5"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_6",
+            "command-open-with-6",
+            A::OpenWith(5),
+            &["Ctrl+6"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_7",
+            "command-open-with-7",
+            A::OpenWith(6),
+            &["Ctrl+7"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_8",
+            "command-open-with-8",
+            A::OpenWith(7),
+            &["Ctrl+8"],
+        ),
+        c(
+            Group::Apps,
+            "open_with_9",
+            "command-open-with-9",
+            A::OpenWith(8),
+            &["Ctrl+9"],
+        ),
+        c(
+            Group::Apps,
+            "app_settings",
+            "menu-app-settings",
+            A::ShowApps,
             &[],
         ),
         c(
@@ -1181,6 +1269,13 @@ pub static COMMANDS: &[Command] = {
             "menu-edit",
             A::Popup(Menu::Edit),
             &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_open_with",
+            "menu-open-with",
+            A::Popup(Menu::OpenWith),
+            &["X"],
         ),
         c(
             Group::Popup,

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::app_info;
+use crate::apps::App;
 use crate::file_list::{ListRules, SortKey};
 use crate::resample::Method;
 use crate::slide::SlideSettings;
@@ -310,6 +311,8 @@ pub struct Settings {
     pub manga: MangaSettings,
     pub slide: SlideSettings,
     pub files: FileSettings,
+    /// 「他のアプリで開く」のアプリ。空なら初期状態。
+    pub apps: Vec<App>,
     /// ホバースクロール：ボタンを押さずにカーソルを動かすと、その位置に合わせてスクロールする。
     pub hover_scroll: bool,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
@@ -504,6 +507,7 @@ impl Default for Settings {
             manga: MangaSettings::default(),
             slide: SlideSettings::default(),
             files: FileSettings::default(),
+            apps: Vec::new(),
             hover_scroll: false,
             open_last_file: false,
             explorer_order: true,

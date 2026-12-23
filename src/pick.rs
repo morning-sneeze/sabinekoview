@@ -14,6 +14,8 @@ pub enum Purpose {
     Open,
     /// 移動・コピーする先のフォルダー。
     Destination,
+    /// 登録するアプリ。
+    Program,
 }
 
 /// 出している画面。別のスレッドで待つので、その間も表示は止まらない。
@@ -43,6 +45,17 @@ impl Picker {
                 "open-title"
             }
             Purpose::Destination => "transfer-browse-title",
+            Purpose::Program => {
+                if cfg!(windows) {
+                    dialog = dialog
+                        .add_filter(
+                            i18n.tr("open-filter-programs"),
+                            &["exe", "com", "bat", "cmd"],
+                        )
+                        .add_filter(i18n.tr("open-filter-all"), &["*"]);
+                }
+                "apps-browse-title"
+            }
         };
         let dialog = dialog.set_title(i18n.tr(title));
         let (tx, rx) = channel();
