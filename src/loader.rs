@@ -519,6 +519,15 @@ fn load_source(req: &Request) -> Result<Arc<RgbaImage>, String> {
     Ok(Arc::new(rotate(decoded.first.image, turns)))
 }
 
+/// 1枚目の画素を読み、表示する向きにする（見本のため）。
+pub fn read_upright(path: &Path, option: RotateOption) -> Result<RgbaImage, String> {
+    catch_panic(|| {
+        let decoded = decode::decode(path, false)?;
+        let turns = option.quarter_turns(decoded.width(), decoded.height());
+        Ok(rotate(decoded.first.image, turns))
+    })
+}
+
 /// デコードして向きを直し、縮めた段を作る。
 /// 原寸の画素ができたら、段を作る前に `on_image`（画素、アニメーションか）を呼ぶ。
 fn prepare(

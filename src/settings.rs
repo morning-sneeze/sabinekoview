@@ -145,6 +145,22 @@ pub struct Settings {
     /// 一覧の最後・最初に着いたとき。
     pub end_action: EndAction,
     pub end_sound: bool,
+    /// 前のフォルダー / 前隣のフォルダー / 親フォルダーに移ったとき、先頭のファイルを出す（外すと末尾）。
+    pub prev_folder_first: bool,
+    pub prev_sibling_first: bool,
+    pub parent_first: bool,
+    /// 「ジャンプ」のダイアログで、見本を出す。
+    pub jump_preview: bool,
+    /// 前・次のフォルダーなどで移ったフォルダーも、履歴に入れる。
+    pub history_folder_moves: bool,
+    /// 最近開いたフォルダーを、次の起動でも使えるよう保存する。
+    pub save_history: bool,
+    /// 起動時に、前回終わったときのファイルを開く。
+    pub open_last_file: bool,
+    /// 前回終わったときのファイル（`open_last_file` のときだけ保存する）。
+    pub last_file: Option<PathBuf>,
+    /// 最近開いたフォルダーの、最後に開いていたファイル（`save_history` のときだけ保存する）。
+    pub history: Vec<PathBuf>,
 }
 
 /// 一覧の最後（最初）で、さらに次（前）へ進もうとしたときの動き。
@@ -157,13 +173,16 @@ pub enum EndAction {
     Stay,
     /// 反対の端へ移る。
     Loop,
+    /// 次（前）のフォルダーへ移る。
+    NextFolder,
 }
 
 impl EndAction {
-    pub const ALL: [(EndAction, &'static str); 3] = [
+    pub const ALL: [(EndAction, &'static str); 4] = [
         (EndAction::Dialog, "settings-end-dialog"),
         (EndAction::Stay, "settings-end-stay"),
         (EndAction::Loop, "settings-end-loop"),
+        (EndAction::NextFolder, "settings-end-next-folder"),
     ];
 }
 
@@ -311,6 +330,15 @@ impl Default for Settings {
             skip_count: 10,
             end_action: EndAction::Dialog,
             end_sound: false,
+            prev_folder_first: false,
+            prev_sibling_first: false,
+            parent_first: false,
+            jump_preview: true,
+            history_folder_moves: false,
+            save_history: true,
+            open_last_file: false,
+            last_file: None,
+            history: Vec::new(),
         }
     }
 }

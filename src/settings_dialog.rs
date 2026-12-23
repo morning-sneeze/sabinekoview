@@ -94,6 +94,12 @@ macro_rules! for_each_field {
             skip_count,
             end_action,
             end_sound,
+            prev_folder_first,
+            prev_sibling_first,
+            parent_first,
+            history_folder_moves,
+            save_history,
+            open_last_file,
             next_when_gone,
             watch_folder,
             list_hidden,
@@ -117,7 +123,7 @@ pub struct SettingsDialog {
 const LABEL_WIDTH: f32 = 160.0;
 const BUTTON_WIDTH: f32 = 72.0;
 const CONTENT_WIDTH: f32 = 440.0;
-const CONTENT_HEIGHT: f32 = 200.0;
+const CONTENT_HEIGHT: f32 = 300.0;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -483,6 +489,11 @@ impl SettingsDialog {
             ui.radio_value(&mut d.end_action, action, t(key));
         }
         ui.checkbox(&mut d.end_sound, t("settings-end-sound"));
+        ui.add_space(8.0);
+        ui.strong(t("settings-folder-first"));
+        ui.checkbox(&mut d.prev_folder_first, t("settings-prev-folder-first"));
+        ui.checkbox(&mut d.prev_sibling_first, t("settings-prev-sibling-first"));
+        ui.checkbox(&mut d.parent_first, t("settings-parent-first"));
     }
 
     fn list_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
@@ -503,6 +514,14 @@ impl SettingsDialog {
             ui.checkbox(&mut d.list_system, t("settings-list-system"));
             ui.checkbox(&mut d.list_protected, t("settings-list-protected"));
         }
+        ui.add_space(8.0);
+        ui.strong(t("settings-history"));
+        ui.checkbox(&mut d.open_last_file, t("settings-open-last-file"));
+        ui.checkbox(&mut d.save_history, t("settings-save-history"));
+        ui.checkbox(
+            &mut d.history_folder_moves,
+            t("settings-history-folder-moves"),
+        );
     }
 
     fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {

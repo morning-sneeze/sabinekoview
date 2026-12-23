@@ -12,11 +12,14 @@ mod file_list;
 // Linux では使わないが、計算の部分のテストはどちらでも行う。
 #[cfg_attr(not(windows), allow(dead_code))]
 mod first_paint;
+mod folder_nav;
 mod folder_watch;
 mod fonts;
 mod gpu;
+mod history;
 mod i18n;
 mod integrity;
+mod jump;
 mod loader;
 mod os_open;
 mod resample;
@@ -58,7 +61,15 @@ fn main() -> eframe::Result {
     let initial_path = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists());
+        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists())
+        // 隣や親のフォルダーをたどれるよう、完全なパスにする。
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        // 指定が無ければ、前回終わったときのファイルを開く（設定したときだけ）。
+        .or_else(|| {
+            let last = settings.last_file.as_deref();
+            last.filter(|_| settings.open_last_file)
+                .and_then(history::existing)
+        });
 
     // ウィンドウとGPUの準備を待つ間に、フォントと最初の画像を読み始める。
     // Windows では、GPU の準備ができる前に OS の機能で仮の表示をする。
