@@ -7,6 +7,7 @@ mod app;
 mod app_info;
 mod apps;
 mod apps_dialog;
+mod archive;
 mod assoc;
 mod color;
 mod command;
@@ -89,7 +90,7 @@ fn main() -> eframe::Result {
     let given_path = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists())
+        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists() || source::is_on_disk(p))
         // 隣や親のフォルダーをたどれるよう、完全なパスにする。
         .map(|p| std::path::absolute(&p).unwrap_or(p))
         .filter(|_| !from_clipboard);

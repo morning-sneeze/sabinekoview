@@ -11,6 +11,7 @@ use crate::drop_zone::{self, State};
 use crate::file_ops::{self, BadName, Failure, Job};
 use crate::i18n::I18n;
 use crate::settings::{REGISTERED_FOLDERS, TransferSettings};
+use crate::source;
 
 const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
 const NAME_WIDTH: f32 = 280.0;
@@ -164,6 +165,8 @@ impl RenameDialog {
 pub struct TransferDialog {
     pub kind: Transfer,
     pub path: PathBuf,
+    /// 相対パスの基点（ファイルか、書庫のあるフォルダー）。
+    pub base: PathBuf,
     /// 画面で直している設定。閉じるときに、本物に移す。
     pub draft: TransferSettings,
     /// 入力を向けている欄（登録フォルダーの一覧で使う）。
@@ -192,6 +195,7 @@ impl TransferDialog {
         draft.registered.resize(REGISTERED_FOLDERS, String::new());
         Self {
             kind,
+            base: source::folder(&path).to_path_buf(),
             path,
             draft,
             slot: 0,
@@ -200,10 +204,6 @@ impl TransferDialog {
             error: None,
             wheel: 0.0,
         }
-    }
-
-    fn base(&self) -> &Path {
-        self.path.parent().unwrap_or(Path::new(""))
     }
 
     /// 入力を向けている欄の中身。
@@ -329,7 +329,7 @@ impl TransferDialog {
         if close || !open {
             return TransferOutcome::Close;
         }
-        let base = self.base().to_path_buf();
+        let base = self.base.clone();
         let dir = file_ops::resolve_dir(self.text(), &base);
         if browse {
             return TransferOutcome::Browse(dir.filter(|d| d.is_dir()));
@@ -543,11 +543,11 @@ impl Confirm {
 
 /// ファイルの大きさと更新日時。
 fn describe(path: &Path) -> String {
-    let Ok(meta) = path.metadata() else {
+    let Ok(meta) = source::metadata(path) else {
         return String::new();
     };
-    let time = meta.modified().ok().and_then(crate::app::local_time);
-    let size = crate::app::human_size(meta.len());
+    let time = meta.modified.and_then(crate::app::local_time);
+    let size = crate::app::human_size(meta.len);
     format!("{size}  {}", time.unwrap_or_default())
 }
 

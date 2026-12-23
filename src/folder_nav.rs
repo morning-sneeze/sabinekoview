@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use crate::archive;
 use crate::file_list::{self, FileList, ListRules};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,11 @@ impl Search {
             walker.within = within;
             let list = walker
                 .find(&from, folder_move)
-                .and_then(|dir| FileList::open(&dir, &rules).ok())
+                .and_then(|dir| match FileList::open(&dir, &rules) {
+                    // 開けない書庫で止まらずに、その先の隣へも移れるようにする。
+                    Err(_) if dir.is_file() => Some(FileList::unreadable_archive(dir)),
+                    list => list.ok(),
+                })
                 .map(|mut list| {
                     if at_last {
                         list.go_last();
@@ -80,7 +85,7 @@ impl Drop for Search {
 /// 調べたフォルダーの中身。
 #[derive(Default)]
 struct Folder {
-    /// 下のフォルダー（名前順）。
+    /// 下のフォルダーと書庫（名前順）。
     children: Vec<PathBuf>,
     has_images: bool,
 }
@@ -189,6 +194,12 @@ impl<'a> Walker<'a> {
         {
             return Ok(folder);
         }
+        if dir.is_file() {
+            let archive = archive::open(dir)?;
+            let mut members = archive.members().iter();
+            folder.has_images = members.any(|m| file_list::is_member_listed(m, &self.rules));
+            return Ok(folder);
+        }
         for e in std::fs::read_dir(dir)?.filter_map(Result::ok) {
             if self.cancel.load(Ordering::Relaxed) {
                 break;
@@ -196,6 +207,11 @@ impl<'a> Walker<'a> {
             // シンボリックリンクのフォルダーには入らない（ぐるぐる回らないように）。
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 if file_list::is_allowed(&e, &self.rules) {
+                    folder.children.push(e.path());
+                }
+            } else if archive::is_archive_path(&e.path()) {
+                // 書庫も、画像の入ったフォルダーとしてたどる。
+                if file_list::is_allowed(&e, &self.rules) && e.path().is_file() {
                     folder.children.push(e.path());
                 }
             } else if !folder.has_images {
@@ -283,5 +299,28 @@ mod tests {
         rx.recv().unwrap();
         let list = search.try_finish().unwrap().unwrap();
         assert!(list.current().unwrap().ends_with("a/2.png"));
+    }
+
+    #[test]
+    fn archives_are_like_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |n: &str| root.path().join(n);
+        std::fs::create_dir(path("a")).unwrap();
+        for (name, file) in [("b.zip", "1/1.png"), ("c.zip", "1.txt"), ("e.cbz", "1.png")] {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(path(name)).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(file, options).unwrap();
+            zip.finish().unwrap();
+        }
+        std::fs::write(path("d.7z"), b"broken").unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut w = Walker::new(ListRules::default(), &cancel);
+        let mut go = |from: &str, m| w.find(&path(from), m);
+        assert_eq!(go("a", FolderMove::Next), Some(path("b.zip")));
+        assert_eq!(go("b.zip", FolderMove::Next), Some(path("e.cbz")));
+        assert_eq!(go("e.cbz", FolderMove::Prev), Some(path("b.zip")));
+        assert_eq!(go("b.zip", FolderMove::NextSibling), Some(path("c.zip")));
+        assert_eq!(go("c.zip", FolderMove::NextSibling), Some(path("d.7z")));
+        assert_eq!(go("b.zip", FolderMove::Parent), Some(root.path().into()));
     }
 }

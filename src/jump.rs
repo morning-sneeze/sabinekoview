@@ -134,9 +134,9 @@ impl JumpDialog {
                     }
                     ui.vertical(|ui| {
                         ui.set_width(SIDE_WIDTH);
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        ui.add(egui::Label::new(name.as_ref()).truncate())
-                            .on_hover_text(name.as_ref());
+                        let name = list.label(path);
+                        ui.add(egui::Label::new(name.as_str()).truncate())
+                            .on_hover_text(name.as_str());
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label(t("jump-number"));

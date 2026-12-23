@@ -5,6 +5,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::SystemTime;
+
+use crate::source;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -117,6 +120,9 @@ fn run(job: &Job, owner: isize) -> Result<(), Failure> {
     match job.kind {
         Kind::Move | Kind::Copy => {
             let target = check_target(&job.path, &job.dir, job.overwrite)?;
+            if job.kind == Kind::Copy && !job.path.is_file() {
+                return Ok(extract(&job.path, &target)?);
+            }
             transfer(job, &target, owner)
         }
         Kind::Trash => trash(&job.path, owner),
@@ -130,7 +136,12 @@ fn check_target(path: &Path, dir: &Path, overwrite: bool) -> Result<PathBuf, Fai
         return Err(Failure::NoFolder);
     }
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput);
-    let target = dir.join(name.map_err(io::Error::from)?);
+    let name = name.map_err(io::Error::from)?;
+    // 書庫の中の名前は、ディスクで使える名前とは限らない。
+    let target = match path.is_file() {
+        true => dir.join(name),
+        false => dir.join(usable_name(&name.to_string_lossy(), cfg!(windows))),
+    };
     if is_same_file(path, &target) {
         return Err(Failure::SameFile);
     }
@@ -209,11 +220,28 @@ fn transfer(job: &Job, target: &Path, _owner: isize) -> Result<(), Failure> {
 /// 別の名前で書き終えてから置き換える。
 #[cfg(not(windows))]
 fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let time = from.metadata().and_then(|m| m.modified()).ok();
+    write_whole(to, time, |part| std::fs::copy(from, part).map(|_| ()))
+}
+
+/// 書庫の中のファイルを取り出す。
+fn extract(from: &Path, to: &Path) -> io::Result<()> {
+    let time = source::metadata(from)?.modified;
+    let data = source::read(from)?;
+    write_whole(to, time, |part| std::fs::write(part, &data))
+}
+
+/// `write` で別の名前に書き終えてから、`to` に置き換える。
+fn write_whole(
+    to: &Path,
+    time: Option<SystemTime>,
+    write: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let name = format!(".{}-{}.part", crate::app_info::APP_ID, std::process::id());
     let part = to.with_file_name(name);
     let copy = || {
-        std::fs::copy(from, &part)?;
-        if let Ok(time) = from.metadata().and_then(|m| m.modified()) {
+        write(&part)?;
+        if let Some(time) = time {
             // 日時を変えられない場所でも、コピーは成功とする。
             let file = std::fs::OpenOptions::new().append(true).open(&part);
             let _ = file.and_then(|f| f.set_modified(time));
@@ -262,6 +290,20 @@ pub fn check_name(name: &str, windows: bool) -> Result<(), BadName> {
         }
     }
     Ok(())
+}
+
+/// ディスクで使える形に直した名前。
+fn usable_name(name: &str, windows: bool) -> String {
+    if check_name(name, windows).is_ok() {
+        return name.to_owned();
+    }
+    let bad = |c: char| check_name(&format!("a{c}a"), windows).is_err();
+    let name = name.replace(bad, "_");
+    let name = name.trim_end_matches(['.', ' ']);
+    match check_name(name, windows) {
+        Ok(()) => name.to_owned(),
+        Err(_) => format!("_{name}"),
+    }
 }
 
 /// 同じフォルダーの中で名前を変え、新しいパスを返す。ほかのファイルがあれば、上書きせずに Exists。
@@ -487,5 +529,39 @@ mod tests {
         assert_eq!(resolve_dir("keep", &base), Some(base.join("keep")));
         let quoted = format!("\"{}\"", base.join("x").display());
         assert_eq!(resolve_dir(&quoted, Path::new("/")), Some(base.join("x")));
+    }
+
+    #[test]
+    fn files_are_copied_out_of_archives() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("1/a.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"picture").unwrap();
+        zip.finish().unwrap();
+        let mut job = Job {
+            kind: Kind::Copy,
+            path: archive.join("1").join("a.png"),
+            dir: dir.path().to_path_buf(),
+            overwrite: false,
+        };
+        assert_eq!(run(&job, 0), Ok(()));
+        let target = dir.path().join("a.png");
+        assert_eq!(std::fs::read(&target).unwrap(), b"picture");
+        assert_eq!(run(&job, 0), Err(Failure::Exists(target)));
+        job.overwrite = true;
+        assert_eq!(run(&job, 0), Ok(()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn names_from_archives_are_made_usable() {
+        assert_eq!(usable_name("a.png", true), "a.png");
+        assert_eq!(usable_name("a:b?.png", true), "a_b_.png");
+        assert_eq!(usable_name("a:b?.png", false), "a:b?.png");
+        assert_eq!(usable_name("con.png", true), "_con.png");
+        assert_eq!(usable_name("a.png. ", true), "a.png");
     }
 }

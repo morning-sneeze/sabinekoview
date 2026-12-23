@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use crate::archive::ARCHIVE_EXTENSIONS;
 use crate::file_list::IMAGE_EXTENSIONS;
 use crate::i18n::I18n;
 
@@ -82,12 +83,13 @@ impl Picker {
     }
 }
 
-/// 「画像」として見せる拡張子。Linux では大文字と小文字を区別するので、両方を渡す。
+/// 「画像と書庫」として見せる拡張子。Linux では大文字と小文字を区別するので、両方を渡す。
 fn extensions() -> Vec<String> {
-    let lower = IMAGE_EXTENSIONS.iter().map(|e| e.to_string());
+    let known = || IMAGE_EXTENSIONS.iter().chain(ARCHIVE_EXTENSIONS);
+    let lower = known().map(|e| e.to_string());
     if cfg!(windows) {
         return lower.collect();
     }
-    let upper = IMAGE_EXTENSIONS.iter().map(|e| e.to_uppercase());
+    let upper = known().map(|e| e.to_uppercase());
     lower.chain(upper).collect()
 }

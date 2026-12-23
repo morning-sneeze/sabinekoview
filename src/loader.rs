@@ -3,7 +3,6 @@
 //! 画面の大きさに合わせた高画質の縮小もここで済ませ、送った瞬間に仕上がった画像を出せるようにする。
 
 use std::collections::VecDeque;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,6 +17,7 @@ use crate::decode;
 use crate::manga::Join;
 use crate::resample::{BandResizer, Params};
 use crate::scaler::{self, ScaleKey, Scaled, Source};
+use crate::source;
 use crate::view::RotateOption;
 
 /// デコードして向きを直し、縮めた段まで作ったもの。あとはテクスチャにするだけ。
@@ -172,9 +172,8 @@ impl LoadedImage {
 
     /// 読んだあとで、ファイルが書き換えられたか。見開きの相手のことは見ない。
     pub fn is_outdated(&self, path: &Path) -> bool {
-        std::fs::metadata(path).is_ok_and(|m| {
-            m.modified().ok() != self.modified
-                || (self.partner.is_none() && m.len() != self.file_size)
+        source::metadata(path).is_ok_and(|m| {
+            m.modified != self.modified || (self.partner.is_none() && m.len != self.file_size)
         })
     }
 
@@ -709,16 +708,14 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
         return None;
     }
     let prescale = req.prescale.as_ref()?;
-    // PNG でないファイルを丸ごと読まないよう、先頭だけを見る。
-    let mut head = [0; 8];
-    std::fs::File::open(&req.path)
-        .and_then(|mut f| f.read_exact(&mut head))
-        .ok()?;
-    if head != *b"\x89PNG\r\n\x1a\n" {
+    // PNG でないファイルや小さい画像を丸ごと読まないよう、先頭だけを見る。
+    let head = source::head(&req.path, 24).ok()?;
+    let side = |at: usize| Some(u32::from_be_bytes(*head.get(at..)?.first_chunk()?));
+    if !head.starts_with(b"\x89PNG\r\n\x1a\n") || !is_large(side(16)?, side(20)?) {
         return None;
     }
-    let meta = std::fs::metadata(&req.path).ok()?;
-    let bytes = std::fs::read(&req.path).ok()?;
+    let meta = source::metadata(&req.path).ok()?;
+    let bytes = source::read(&req.path).ok()?;
     let mut bands = decode::PngBands::open(&bytes)?;
     let (width, height) = (bands.width, bands.height);
     if !is_large(width, height) || req.options.rotate.quarter_turns(width, height) != 0 {
@@ -779,8 +776,8 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
         texture_options: req.options.texture_options,
         base_level,
         prescaled: Some(prescaled),
-        file_size: meta.len(),
-        modified: meta.modified().ok(),
+        file_size: meta.len,
+        modified: meta.modified,
         bits_per_pixel,
         has_alpha: !opaque,
         load_time: start.elapsed(),
@@ -815,9 +812,9 @@ fn load(
     if let Some(img) = load_banded(ctx, req) {
         return Ok(img);
     }
-    let meta = std::fs::metadata(&req.path).ok();
-    let mut file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-    let modified = meta.and_then(|m| m.modified().ok());
+    let meta = source::metadata(&req.path).ok();
+    let mut file_size = meta.map_or(0, |m| m.len);
+    let modified = meta.and_then(|m| m.modified);
     let prepared = Preload::take_for(preload, req).unwrap_or_else(|| {
         prepare(
             &req.path,
@@ -830,7 +827,7 @@ fn load(
     let partner_failed = prepared.partner_failed;
     let partner = req.partner.clone().filter(|_| !partner_failed);
     if let Some(p) = &partner {
-        file_size += std::fs::metadata(p).map_or(0, |m| m.len());
+        file_size += source::metadata(p).map_or(0, |m| m.len);
     }
     let start = Instant::now();
     let (turns, opaque) = (prepared.quarter_turns, prepared.opaque);

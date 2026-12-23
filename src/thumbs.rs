@@ -13,6 +13,7 @@ use crate::decode;
 use crate::loader;
 use crate::resample::{BandResizer, Method, Params, Region, resize};
 use crate::scaler::Source;
+use crate::source;
 use crate::view::RotateOption;
 
 /// 見本を作るスレッドの数の上限。
@@ -32,8 +33,8 @@ const BAND_ROWS: u32 = 256;
 type Stamp = Option<(SystemTime, u64)>;
 
 fn stamp(path: &Path) -> Stamp {
-    let meta = path.metadata().ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+    let meta = source::metadata(path).ok()?;
+    Some((meta.modified?, meta.len))
 }
 
 struct Slot {
@@ -368,7 +369,7 @@ fn make_reduced(path: &Path, max: [u32; 2], rotate: RotateOption) -> Option<Rgba
         return None;
     }
     std::panic::catch_unwind(|| {
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = source::read(path).ok()?;
         let jpeg = decode::ReducedJpeg::open(&bytes)?;
         let turns = rotate.quarter_turns(jpeg.width, jpeg.height);
         let size = match turns % 2 {
@@ -395,7 +396,7 @@ fn make_banded(path: &Path, max: [u32; 2], rotate: RotateOption) -> Option<RgbaI
         return None;
     }
     std::panic::catch_unwind(|| {
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = source::read(path).ok()?;
         let mut bands = decode::PngBands::open(&bytes)?;
         let size = (bands.width, bands.height);
         if rotate.quarter_turns(size.0, size.1) != 0 {

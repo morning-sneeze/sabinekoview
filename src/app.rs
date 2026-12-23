@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use egui::{
 use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
+use crate::archive;
 use crate::assoc;
 use crate::command::{Action, Menu, MethodSlot, NameKind, ScrollAmount, ScrollDir, Transfer};
 use crate::drop_zone;
@@ -61,6 +62,8 @@ pub const BACKGROUND: Color32 = Color32::from_gray(24);
 pub const WARN_COLOR: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x40);
 /// 一時的な知らせを出しておく秒数。
 const TOAST_SECONDS: f64 = 4.0;
+/// 書庫を開くとき、画面を止めて待つ時間。これより長くかかるなら、裏で続ける。
+const OPEN_WAIT: Duration = Duration::from_millis(150);
 /// 画像に合わせてウィンドウの大きさを変えるときの、いちばん小さい大きさ（論理ピクセル）。
 const MIN_AUTO_WINDOW: Vec2 = vec2(320.0, 200.0);
 /// 自動で出し入れするバーを出す、上・下の端からの距離（論理ピクセル）。
@@ -341,15 +344,56 @@ impl Startup {
             fonts: std::thread::spawn(move || fonts::quick_font_definitions(&user_font)),
             // 漫画モードでは、つなげる相手が決まってから読む。
             preload: initial_path
-                .filter(|p| p.is_file() && !settings.manga.on)
-                .and_then(|p| {
-                    Preload::start(p.to_path_buf(), settings.animate, settings.rotate, picture)
-                }),
+                .filter(|_| !settings.manga.on)
+                .and_then(|p| first_file(p, settings))
+                .and_then(|p| Preload::start(p, settings.animate, settings.rotate, picture)),
             first_paint,
             readonly_warning: std::thread::spawn(move || {
                 dir.filter(|d| !settings::is_dir_writable(d))
                     .map(|d| format!("readonly:{}", d.display()))
             }),
+        }
+    }
+}
+
+/// 起動時に最初に出す画像。フォルダーのときと、書庫の目次がすぐに読めないときは None。
+fn first_file(path: &Path, settings: &Settings) -> Option<PathBuf> {
+    if FileList::archive_of(path).is_none() {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    if settings.sort == SortKey::Random {
+        return None; // どれが最初になるかは、開くまで決まらない。
+    }
+    let list = Opening::start(path, settings.list_rules(0), || {});
+    let list = list.wait(Duration::from_millis(100))?.ok()?;
+    list.current().map(Path::to_path_buf)
+}
+
+/// 裏で開いている書庫。目次を読むのに時間がかかることがあるため（縮めた tar など）。
+struct Opening {
+    path: PathBuf,
+    rx: Receiver<std::io::Result<FileList>>,
+}
+
+impl Opening {
+    /// `notify_ui` は、終わったときに呼ぶ。
+    fn start(path: &Path, rules: ListRules, notify_ui: impl FnOnce() + Send + 'static) -> Self {
+        let (tx, rx) = channel();
+        let target = path.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(FileList::open(&target, &rules));
+            notify_ui();
+        });
+        let path = path.to_path_buf();
+        Self { path, rx }
+    }
+
+    /// `time` まで待つ。まだ終わらなければ None。
+    fn wait(&self, time: Duration) -> Option<std::io::Result<FileList>> {
+        match self.rx.recv_timeout(time) {
+            Ok(result) => Some(result),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Err(std::io::ErrorKind::Other.into())),
         }
     }
 }
@@ -446,6 +490,8 @@ pub struct SabiApp {
     jump_dialog: Option<JumpDialog>,
     /// 前・次のフォルダーなどを探している最中。
     folder_search: Option<folder_nav::Search>,
+    /// 開いている最中の書庫。
+    opening: Option<Opening>,
     files: files::Files,
     thumbs: thumbs::ThumbView,
     info: info::InfoPanel,
@@ -598,6 +644,7 @@ impl SabiApp {
             end_dialog: None,
             jump_dialog: None,
             folder_search: None,
+            opening: None,
             files: files::Files::default(),
             thumbs: thumbs::ThumbView::default(),
             info: info::InfoPanel::default(),
@@ -777,7 +824,8 @@ impl SabiApp {
         let Some((path, foreground)) = self.from_explorer.take() else {
             return;
         };
-        if !cfg!(windows) || !self.settings.explorer_order || !path.is_file() {
+        let in_folder = path.is_file() && !self.list.is_archive();
+        if !cfg!(windows) || !self.settings.explorer_order || !in_folder {
             return;
         }
         self.read_view_order(ctx, path, foreground, false);
@@ -805,31 +853,97 @@ impl SabiApp {
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         self.forget_explorer();
         self.thumbs.close_grid();
+        self.opening = None;
         if source::is_clipboard(path) {
-            self.list = FileList::single(path);
+            self.set_list(FileList::single(path));
             self.request_current(ctx);
             return;
         }
-        match FileList::open(path, &self.list_rules()) {
+        if FileList::archive_of(path).is_none() {
+            self.show_opened(ctx, path, FileList::open(path, &self.list_rules()));
+            return;
+        }
+        let repaint = ctx.clone();
+        let opening = Opening::start(path, self.list_rules(), move || repaint.request_repaint());
+        // たいていはすぐに終わるので、少しだけ待つ（前の画像をもう1回描いてから替わるのを防ぐ）。
+        match opening.wait(OPEN_WAIT) {
+            Some(list) => self.show_opened(ctx, path, list),
+            None => self.opening = Some(opening),
+        }
+    }
+
+    /// 書庫を開き終えていれば、表示する。
+    fn poll_opening(&mut self, ctx: &egui::Context) {
+        if let Some(opening) = &self.opening
+            && let Some(list) = opening.wait(Duration::ZERO)
+        {
+            let path = opening.path.clone();
+            self.opening = None;
+            self.show_opened(ctx, &path, list);
+        }
+    }
+
+    /// 一覧を替える。書庫から離れたら、開いてあった書庫のメモリを空ける。
+    fn set_list(&mut self, list: FileList) {
+        if self.list.is_archive() && !list.is_archive() {
+            archive::close_all();
+        }
+        self.list = list;
+    }
+
+    /// 開いた一覧を表示する。
+    fn show_opened(&mut self, ctx: &egui::Context, path: &Path, list: std::io::Result<FileList>) {
+        match list {
             Ok(list) if list.current().is_some() => {
                 self.remember_current();
                 if let Some(slide) = &mut self.slide {
                     slide.root = list.dir.clone();
                 }
-                self.list = list;
+                self.set_list(list);
                 // フォルダーを開いたときの先頭のファイルは、選んだものではないので入れない。
-                if path.is_file() {
+                if source::is_on_disk(path) {
                     self.remember_current();
                 }
                 self.end_dialog = None;
                 self.folder_search = None;
                 self.request_current(ctx);
             }
+            Ok(list) if list.is_archive() => {
+                let text = self.empty_text(&list);
+                self.show_error(ctx, text);
+            }
+            Err(e) if FileList::archive_of(path).is_some() => {
+                let file = path.display().to_string();
+                let text = self.load_error(&file, &e.to_string());
+                self.show_error(ctx, text);
+            }
             _ => {
                 let p = path.display().to_string();
-                self.error = Some(self.i18n.tr_args("error-not-image", &[("path", &p)]));
+                let text = self.i18n.tr_args("error-not-image", &[("path", &p)]);
+                self.show_error(ctx, text);
             }
         }
+    }
+
+    /// 開けなかった知らせ。今の画像があれば、その上に一時的に出す。
+    fn show_error(&mut self, ctx: &egui::Context, text: String) {
+        if self.image.is_some() || self.pending_path.is_some() {
+            self.show_toast(ctx, text);
+        } else {
+            self.error = Some(text);
+        }
+    }
+
+    /// 読めなかった理由の文章。
+    fn load_error(&self, file: &str, reason: &str) -> String {
+        let known = archive::REASONS
+            .contains(&reason)
+            .then(|| self.i18n.tr(reason));
+        let args = [
+            ("file", file),
+            ("reason", known.as_deref().unwrap_or(reason)),
+        ];
+        self.i18n.tr_args("error-load", &args)
     }
 
     fn list_rules(&self) -> ListRules {
@@ -958,7 +1072,8 @@ impl SabiApp {
     /// 今のファイルを履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
     fn remember_current(&mut self) {
         if let Some(path) = self.list.current().filter(|p| !source::is_clipboard(p)) {
-            history::remember(&mut self.history, path);
+            let archive = self.list.is_archive().then_some(self.list.dir.as_path());
+            history::remember(&mut self.history, path, archive);
         }
         self.sync_history();
     }
@@ -983,6 +1098,7 @@ impl SabiApp {
             .map(|s| s.root.clone());
         let repaint = ctx.clone();
         self.end_dialog = None;
+        self.opening = None;
         self.folder_search = Some(folder_nav::Search::start(
             self.list.dir.clone(),
             folder_move,
@@ -1014,7 +1130,7 @@ impl SabiApp {
             self.remember_current();
         }
         self.forget_explorer();
-        self.list = list;
+        self.set_list(list);
         self.direction = 1;
         if self.list.len() > 1 && self.list.index == Some(self.list.len() - 1) {
             self.go_last(); // 漫画モードなら、最後の見開きにする。
@@ -1028,9 +1144,17 @@ impl SabiApp {
     }
 
     fn empty_folder_text(&self) -> String {
-        let dir = &self.list.dir;
+        self.empty_text(&self.list)
+    }
+
+    fn empty_text(&self, list: &FileList) -> String {
+        let dir = &list.dir;
         let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
-        self.i18n.tr_args("error-empty-folder", &[("name", &name)])
+        let key = match list.is_archive() {
+            true => "error-empty-archive",
+            false => "error-empty-folder",
+        };
+        self.i18n.tr_args(key, &[("name", &name)])
     }
 
     /// 表示中の画像を片付ける（移った先に画像が無いとき）。
@@ -1052,12 +1176,13 @@ impl SabiApp {
         let Some(file) = self.history.get(i).cloned() else {
             return;
         };
-        if file.is_file() {
+        if source::is_on_disk(&file) {
             self.open_path(ctx, &file);
             return;
         }
         // フォルダーごと見えないときは、外したドライブなどかもしれないので、履歴に残す。
-        if file.parent().is_some_and(Path::is_dir) {
+        let place = archive::guess_container(&file).unwrap_or(&file);
+        if place.parent().is_some_and(Path::is_dir) {
             self.history.remove(i);
             self.sync_history();
         }
@@ -1207,7 +1332,7 @@ impl SabiApp {
     fn show_folder(&mut self, ctx: &egui::Context, dir: &Path) {
         match FileList::open(dir, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
-                self.list = list;
+                self.set_list(list);
                 self.direction = 1;
                 self.request_current(ctx);
             }
@@ -1333,12 +1458,7 @@ impl SabiApp {
 
     /// 表示中のファイルの名前。見開きなら、2つを読む順に並べる。
     fn shown_name(&self, path: &Path, full: bool) -> String {
-        let name = |p: &Path| {
-            p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        };
+        let name = |p: &Path| self.list.label(p);
         let mut text = if full {
             path.display().to_string()
         } else {
@@ -1521,11 +1641,7 @@ impl SabiApp {
             Err(reason) => {
                 self.remember_animation();
                 self.image = None;
-                let file = path.display().to_string();
-                self.error = Some(
-                    self.i18n
-                        .tr_args("error-load", &[("file", &file), ("reason", &reason)]),
-                );
+                self.error = Some(self.load_error(&path.display().to_string(), &reason));
             }
         }
     }
@@ -1758,6 +1874,7 @@ impl SabiApp {
     /// 表示中の画像の読み込みか、高画質の縮小を待っている。
     fn is_waiting(&self) -> bool {
         self.pending_path.is_some()
+            || self.opening.is_some()
             || (self.scale_requested.is_some()
                 && self.scale_requested.as_ref() != self.scaled.as_ref().map(|s| &s.key))
     }
@@ -2378,6 +2495,10 @@ impl SabiApp {
                     self.random_seed = random_number();
                 }
             }
+            // エクスプローラーには、書庫の中の並び順が無い。
+            Action::SortLikeExplorer if self.list.is_archive() => {
+                self.show_toast(ctx, self.i18n.tr("explorer-order-not-found"));
+            }
             Action::SortLikeExplorer => {
                 if let Some(path) = self.list.current().map(Path::to_path_buf) {
                     self.read_view_order(ctx, path, 0, true);
@@ -2661,6 +2782,7 @@ impl SabiApp {
             Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             // フォルダーを探すのに時間がかかっているときは、それをやめるだけにする。
             Action::Exit if self.folder_search.is_some() => self.folder_search = None,
+            Action::Exit if self.opening.is_some() => self.opening = None,
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -2681,7 +2803,9 @@ impl SabiApp {
     /// ファイル操作などのダイアログが出ているときは、ここでは開かないので、何も無いのと同じにする。
     fn drop_state(&self, ctx: &egui::Context) -> drop_zone::State {
         let hovered = drop_zone::hovered(ctx).filter(|_| !self.files.is_dialog_open());
-        drop_zone::State::of(hovered.as_deref(), |p| is_image_path(p) || p.is_dir())
+        drop_zone::State::of(hovered.as_deref(), |p| {
+            is_image_path(p) || archive::is_archive_path(p) || p.is_dir()
+        })
     }
 
     /// ファイルをウィンドウに重ねている間、開けそうかどうかを画像の上に出す。
@@ -2873,8 +2997,15 @@ impl SabiApp {
                     ("menu-file-copy", Action::ShowTransfer(Transfer::Copy)),
                     ("menu-file-delete", Action::DeleteFile),
                 ] {
-                    if ui.add_enabled(has_target, button(key, action)).clicked() {
+                    // 書庫の中のファイルにできるのは、コピーだけ。
+                    let copies = action == Action::ShowTransfer(Transfer::Copy);
+                    let usable = has_target && (copies || !self.list.is_archive());
+                    let item = ui.add_enabled(usable, button(key, action));
+                    if item.clicked() {
                         actions.push(action);
+                    }
+                    if has_target && !usable {
+                        item.on_disabled_hover_text(t("archive-read-only"));
                     }
                 }
                 ui.separator();
@@ -2940,7 +3071,8 @@ impl SabiApp {
                     ui.add_enabled(false, egui::Button::new(t("history-empty")));
                 }
                 for (i, file) in self.history.iter().enumerate() {
-                    let dir = file.parent().unwrap_or(file);
+                    let archive = archive::guess_container(file);
+                    let dir = archive.unwrap_or(file).parent().unwrap_or(file);
                     let name = history::short_name(file, HISTORY_LABEL_CHARS);
                     let dir = history::shorten(dir, HISTORY_LABEL_CHARS);
                     let button = egui::Button::new(name).shortcut_text(dir);
@@ -3784,7 +3916,9 @@ impl SabiApp {
         self.mouse_input(ui, &response, actions);
 
         let Some(size) = self.image_size() else {
-            let loading = self.pending_path.is_some() || self.initial_path.is_some();
+            let loading = self.pending_path.is_some()
+                || self.initial_path.is_some()
+                || self.opening.is_some();
             if self.error.is_none() && loading {
                 return; // 最初の画像を読んでいる間は、案内の文字を出さない。
             }
@@ -3794,14 +3928,14 @@ impl SabiApp {
             match self.error.clone() {
                 _ if covered => {}
                 Some(error) => {
+                    // 長いパスが入ることがあるので、幅に収まるように折り返す。
                     let font = egui::FontId::proportional(16.0);
-                    painter.text(
-                        area.center(),
-                        egui::Align2::CENTER_CENTER,
-                        error,
-                        font,
-                        color,
-                    );
+                    let width = (area.width() - 32.0).max(100.0);
+                    let mut job = egui::text::LayoutJob::simple(error, font, color, width);
+                    job.halign = egui::Align::Center;
+                    let galley = painter.layout_job(job);
+                    let top = area.center().y - galley.size().y / 2.0;
+                    painter.galley(pos2(area.center().x, top), galley, color);
                 }
                 None => {
                     let hint = self.i18n.tr("empty-hint");
@@ -3892,7 +4026,13 @@ impl SabiApp {
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.list.current() {
             Some(p) => {
-                let name = self.shown_name(p, self.settings.caption_full_path);
+                let full = self.settings.caption_full_path;
+                let mut name = self.shown_name(p, full);
+                if self.list.is_archive() && !full {
+                    let archive = self.list.dir.file_name().unwrap_or_default();
+                    let sep = std::path::MAIN_SEPARATOR;
+                    name = format!("{}{sep}{name}", archive.to_string_lossy());
+                }
                 let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
@@ -3905,7 +4045,7 @@ impl SabiApp {
         }
     }
 
-    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈見開き〉〈自動〉〈アニメ〉〈透明〉。書庫は後の段階で足す。
+    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈見開き〉〈自動〉〈アニメ〉〈透明〉〈書庫〉。
     fn state_tags(&self) -> Vec<&'static str> {
         let mut tags = Vec::new();
         let Some(img) = &self.image else { return tags };
@@ -3925,6 +4065,9 @@ impl SabiApp {
         }
         if img.has_alpha {
             tags.push("tag-alpha");
+        }
+        if self.list.is_archive() {
+            tags.push("tag-archive");
         }
         tags
     }
@@ -4324,6 +4467,7 @@ impl eframe::App for SabiApp {
         self.poll_loader(&ctx);
         self.poll_scaler();
         self.poll_folder_search(&ctx);
+        self.poll_opening(&ctx);
         self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。
