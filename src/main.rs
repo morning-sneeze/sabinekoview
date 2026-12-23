@@ -48,6 +48,8 @@ mod shell_ops;
 mod single_instance;
 mod slide;
 mod sound;
+#[cfg(test)]
+mod speed;
 mod source;
 mod svg;
 mod thumbs;

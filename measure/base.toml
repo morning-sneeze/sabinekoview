@@ -1,0 +1,103 @@
+[package]
+name = "sabinekoview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT"
+description = "An image viewer that inherits the operation of MassiGra 0.45"
+repository = "https://github.com/morning-sneeze/sabinekoview"
+publish = false
+
+[dependencies]
+# GUI: eframe = winit + wgpu + egui. Use only the wgpu renderer (no glow / OpenGL backend of eframe).
+# "default_fonts" is off on purpose: fonts are not bundled, the OS fonts are used (src/fonts.rs).
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
+egui = { version = "0.38", default-features = false }
+# 文字の入力欄やファイル名を、OS のクリップボードとやり取りする（eframe が使っているもの）。
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
+# 「開く」とフォルダーの参照は、OS の標準の画面を出す（Windows は IFileDialog、Linux は xdg-desktop-portal）。
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+# 色の管理（image クレートも使っている純Rustの実装。BSD-3-Clause OR Apache-2.0）
+moxcms = "0.8"
+# CMYK の JPEG を、色変換の前の CMYK のまま読むため（image クレートの JPEG デコーダーと同じもの）
+zune-jpeg = "0.5"
+zune-core = "0.5"
+# PNG を1行ずつ読んで、メモリを減らすため（image クレートの PNG デコーダーと同じもの）
+png = "0.18"
+# JPEG を、縮めた大きさで直接展開するため（サムネイル用。純Rust。MIT OR Apache-2.0）
+jpeg-decoder = { version = "0.3", default-features = false }
+fontdb = "0.24"
+# フォントのファイルを丸ごと読まずに使う（fontdb も使っている純Rustのクレート）。
+memmap2 = "0.9"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+# 更新日時をその土地の時刻で出す（Windows ではタイムゾーンのデータを同梱、Linux は /usr/share/zoneinfo）。
+# 撮影の情報（Exif）を読む（純Rust。BSD-2-Clause）。
+kamadak-exif = "0.6.1"
+# クリップボードの画像を読む（文字のコピーは egui が同じクレートで行う）。
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+image-webp = "0.2"
+# JPEG XL を読む（純Rust。MIT OR Apache-2.0）。埋め込みの色の情報は moxcms で直す。
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["rayon", "moxcms"] }
+# SVG を、表示する大きさで描く（純Rust。Apache-2.0 OR MIT）。文字には OS のフォントを使う。
+resvg = { version = "0.51", default-features = false, features = ["text", "memmap-fonts", "system-fonts", "raster-images", "svgz"] }
+# 書庫を読む（どれも純Rust。書き込みと暗号の機能は使わない。zstd は C を使うので有効にしない）。
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+tar = { version = "0.4", default-features = false }
+# 縮めた tar（.tar.gz・.tar.bz2・.tar.xz）をほどく。上の書庫のクレートも使っているもの。
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
+# 書庫の中の、Shift_JIS などで書かれたファイル名を読む（(Apache-2.0 OR MIT) AND BSD-3-Clause）。
+encoding_rs = "0.8"
+# 表示中のフォルダーの変化を知る（Windows は ReadDirectoryChangesW、Linux は inotify）。
+notify = { version = "8", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+# テストで 7z の書庫を作る。
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Windows の機能（モニターの作業領域など）は windows クレートから呼ぶ。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# `windows::core::implement` マクロが、この名前を直接使う（windows の中身の一部で、版も同じ）。
+windows-core = "0.62"
+# GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。
+pollster = "1"
+# テンキーと、ウィンドウの枠の上のボタンを見分けるため、eframe が使っている winit の Windows 用の口を使う。
+winit = { version = "0.30", default-features = false }
+
+# Linux（X11）では、起動前にモニターの配置と作業領域を X サーバーに尋ねる（純Rust の x11rb。winit も使っている）。
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["randr"] }
