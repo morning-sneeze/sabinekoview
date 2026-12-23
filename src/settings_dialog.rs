@@ -503,8 +503,10 @@ impl SettingsDialog {
         ui.checkbox(&mut d.end_sound, t("settings-end-sound"));
         ui.add_space(8.0);
         ui.strong(t("settings-folder-first"));
-        ui.checkbox(&mut d.prev_folder_first, t("settings-prev-folder-first"));
-        ui.checkbox(&mut d.prev_sibling_first, t("settings-prev-sibling-first"));
+        ui.checkbox(&mut d.prev_folder_first, t("settings-prev-folder-first"))
+            .on_hover_text(t("menu-list-folder-note"));
+        ui.checkbox(&mut d.prev_sibling_first, t("settings-prev-sibling-first"))
+            .on_hover_text(t("menu-list-sibling-note"));
         ui.checkbox(&mut d.parent_first, t("settings-parent-first"));
     }
 

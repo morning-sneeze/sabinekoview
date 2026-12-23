@@ -123,7 +123,7 @@ impl InputDialog {
                             egui::Button::selectable(self.selected.id == c.id, name(c, i18n))
                                 .shortcut_text(keys.join("  "))
                                 .min_size(vec2(ui.available_width(), 0.0));
-                        if ui.add(button).clicked() {
+                        if with_note(ui.add(button), c, i18n).clicked() {
                             self.selected = c;
                             self.capturing = false;
                             self.notice.clear();
@@ -274,6 +274,32 @@ impl InputDialog {
             });
         });
         ui.add_space(8.0);
+        ui.strong(t("menu-view-hover-scroll"));
+        with_hint(ui, &t("input-hover-margin-note"), |ui| {
+            row(ui, &t("input-hover-margin"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.hover_margin)
+                        .range(0..=50)
+                        .speed(0.2)
+                        .suffix(" %"),
+                );
+            });
+        });
+        with_hint(ui, &t("input-hover-min-note"), |ui| {
+            row(ui, &t("input-hover-min"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.hover_min)
+                        .range(0.0..=10.0)
+                        .speed(0.02)
+                        .max_decimals(1),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        with_hint(ui, &t("input-gestures-note"), |ui| {
+            ui.checkbox(&mut d.gestures, t("input-gestures"));
+        });
+        ui.add_space(8.0);
         ui.strong(t("input-click"));
         ui.checkbox(
             &mut d.ignore_activating_click,
@@ -318,6 +344,14 @@ fn name(command: &Command, i18n: &I18n) -> String {
     i18n.tr(command.label).trim_end_matches('…').to_owned()
 }
 
+/// 名前だけでは分かりにくい機能に、説明を付ける。
+fn with_note(r: egui::Response, command: &Command, i18n: &I18n) -> egui::Response {
+    match command.action.note() {
+        Some(note) => r.on_hover_text(i18n.tr(note)),
+        None => r,
+    }
+}
+
 /// 機能を選ぶメニュー。
 fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18n) {
     let now = mouse::get(map, id).to_owned();
@@ -329,7 +363,8 @@ fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18
         for group in Group::ALL {
             ui.menu_button(i18n.tr(group.label()), |ui| {
                 for c in COMMANDS.iter().filter(|c| c.group == group) {
-                    if ui.radio(now == c.id, name(c, i18n)).clicked() {
+                    let r = ui.radio(now == c.id, name(c, i18n));
+                    if with_note(r, c, i18n).clicked() {
                         mouse::set(map, id, c.id);
                     }
                 }

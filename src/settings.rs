@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::app_info;
 use crate::file_list::{ListRules, SortKey};
 use crate::resample::Method;
+use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
 /// ドラッグで拡大になる向き。
@@ -61,6 +62,12 @@ pub struct InputSettings {
     pub drag_slack: f32,
     /// ウィンドウを手前に出すためのクリックでは、クリックの機能を使わない。
     pub ignore_activating_click: bool,
+    /// ホバースクロールで位置を判定する領域の、上下左右の余白（%）。
+    pub hover_margin: u32,
+    /// ホバースクロールの、カーソルの動きに対するスクロール量の最小（倍）。
+    pub hover_min: f32,
+    /// タッチ画面のジェスチャーを使う。
+    pub gestures: bool,
     /// 既定から変えた割り当て。
     pub keys: KeySettings,
     pub mouse: MouseSettings,
@@ -77,6 +84,9 @@ impl Default for InputSettings {
             drag_zoom_fast: false,
             drag_slack: 4.0,
             ignore_activating_click: false,
+            hover_margin: 10,
+            hover_min: 0.0,
+            gestures: true,
             keys: KeySettings::new(),
             mouse: MouseSettings::new(),
         }
@@ -234,6 +244,9 @@ pub struct Settings {
     /// キーとマウス。
     pub input: InputSettings,
     pub manga: MangaSettings,
+    pub slide: SlideSettings,
+    /// ホバースクロール：ボタンを押さずにカーソルを動かすと、その位置に合わせてスクロールする。
+    pub hover_scroll: bool,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
     pub explorer_order: bool,
     /// 多重起動を許可する。外すと、動いているウィンドウで開く。
@@ -423,6 +436,8 @@ impl Default for Settings {
             save_history: true,
             input: InputSettings::default(),
             manga: MangaSettings::default(),
+            slide: SlideSettings::default(),
+            hover_scroll: false,
             open_last_file: false,
             explorer_order: true,
             allow_multiple: true,

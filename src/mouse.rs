@@ -293,6 +293,16 @@ impl Mouse {
         map.action(held, t).map(Output::Action)
     }
 
+    /// 押しているボタンを、すべて使ったことにして忘れる（タッチのジェスチャーに替わったとき）。
+    pub fn cancel(&mut self) {
+        self.pressed.clear();
+        self.last_click = None;
+    }
+
+    pub fn is_pressed(&self) -> bool {
+        !self.pressed.is_empty()
+    }
+
     /// 離したことが届かなかったボタンを忘れる（ウィンドウの外で離したときなど）。
     pub fn keep_down(&mut self, is_down: impl Fn(PointerButton) -> bool) -> bool {
         let was_dragging = self.pressed.iter().any(|p| p.dragging);

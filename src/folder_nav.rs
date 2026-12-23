@@ -31,19 +31,22 @@ pub struct Search {
 
 impl Search {
     /// `from` から探し始める。見つけたフォルダーの `at_last` 側の端のファイルを選ぶ。
-    /// `notify_ui` は、終わったときに呼ぶ。
+    /// `within` があれば、そのフォルダーと下だけを探す。`notify_ui` は、終わったときに呼ぶ。
     pub fn start(
         from: PathBuf,
         folder_move: FolderMove,
         rules: ListRules,
         at_last: bool,
+        within: Option<PathBuf>,
         notify_ui: impl FnOnce() + Send + 'static,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let list = Walker::new(rules.clone(), &stop)
+            let mut walker = Walker::new(rules.clone(), &stop);
+            walker.within = within;
+            let list = walker
                 .find(&from, folder_move)
                 .and_then(|dir| FileList::open(&dir, &rules).ok())
                 .map(|mut list| {
@@ -89,6 +92,8 @@ struct Walker<'a> {
     rules: ListRules,
     cancel: &'a AtomicBool,
     cache: HashMap<PathBuf, Arc<Folder>>,
+    /// ここより外には出ない。
+    within: Option<PathBuf>,
 }
 
 impl<'a> Walker<'a> {
@@ -97,6 +102,7 @@ impl<'a> Walker<'a> {
             rules,
             cancel,
             cache: HashMap::new(),
+            within: None,
         }
     }
 
@@ -114,6 +120,9 @@ impl<'a> Walker<'a> {
                         self.prev(&dir)?
                     };
                     if self.cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    if self.within.as_ref().is_some_and(|w| !dir.starts_with(w)) {
                         return None;
                     }
                     if self.read(&dir).has_images {
@@ -249,6 +258,17 @@ mod tests {
     }
 
     #[test]
+    fn stays_within_a_folder() {
+        let root = tree();
+        let cancel = AtomicBool::new(false);
+        let mut w = Walker::new(ListRules::default(), &cancel);
+        w.within = Some(root.path().join("a"));
+        let a = root.path().join("a");
+        assert_eq!(w.find(&a, FolderMove::Next), Some(a.join("x")));
+        assert_eq!(w.find(&a.join("x"), FolderMove::Next), None);
+    }
+
+    #[test]
     fn opens_the_chosen_end() {
         let root = tree();
         let (tx, rx) = channel();
@@ -257,6 +277,7 @@ mod tests {
             FolderMove::Prev,
             ListRules::default(),
             true,
+            None,
             move || tx.send(()).unwrap(),
         );
         rx.recv().unwrap();

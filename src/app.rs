@@ -38,8 +38,10 @@ use crate::scrollbar;
 use crate::settings::{self, Corner, EndAction, LanguageSetting, Saver, Settings, ZoomStepMode};
 use crate::settings_dialog::SettingsDialog;
 use crate::single_instance::{Handover, Inbox};
+use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
 use crate::toolbar::{self, Icon, Item};
+use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
@@ -316,6 +318,12 @@ pub struct SabiApp {
     pending_partner: Option<PathBuf>,
     /// 漫画モードで、見開きにするかを決めるための、画像の大きさの覚え。
     pages: Pages,
+    /// 動いている自動スライドと、始める前のダイアログ（開いていれば、直している設定）。
+    slide: Option<Slide>,
+    slide_dialog: Option<SlideSettings>,
+    touch: Touch,
+    /// カーソルの、前の位置（ホバースクロールのため）。
+    hover_at: Option<egui::Pos2>,
     /// 今の画像を読んだときの、つなげ方（設定が変わったら読み直す）。
     join: Option<Join>,
     /// 先読みした画像（表示中の前後のファイル）。
@@ -481,6 +489,10 @@ impl SabiApp {
             loader: Loader::new(ctx.clone(), startup.preload),
             pending_partner: None,
             pages: Pages::default(),
+            slide: None,
+            slide_dialog: None,
+            touch: Touch::default(),
+            hover_at: None,
             pending_path: None,
             cache: HashMap::new(),
             direction: 1,
@@ -685,6 +697,9 @@ impl SabiApp {
         match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
                 self.remember_folder();
+                if let Some(slide) = &mut self.slide {
+                    slide.root = list.dir.clone();
+                }
                 self.list = list;
                 self.end_dialog = None;
                 self.folder_search = None;
@@ -698,10 +713,22 @@ impl SabiApp {
     }
 
     fn list_rules(&self) -> ListRules {
+        let random = self.slide.as_ref().is_some_and(|s| s.random);
         ListRules {
-            view_order: self.view_order.clone(),
-            ..self.settings.list_rules(self.random_seed)
+            view_order: self.view_order.clone().filter(|_| !random),
+            ..self.own_rules()
         }
+    }
+
+    /// エクスプローラーの並び順を使わない、アプリ自身の並べ方。
+    fn own_rules(&self) -> ListRules {
+        let mut rules = self.settings.list_rules(self.random_seed);
+        // 自動スライドの間だけのランダムは、設定を変えずに行う。
+        if self.slide.as_ref().is_some_and(|s| s.random) {
+            rules.sort = SortKey::Random;
+            rules.reverse = false;
+        }
+        rules
     }
 
     /// ほかの場所を開いたときや、並び順を選んだとき：エクスプローラーの並び順をやめる。
@@ -810,14 +837,19 @@ impl SabiApp {
         if self.list.dir.as_os_str().is_empty() {
             return;
         }
+        let slide = self.slide.as_mut().filter(|s| s.searching);
+        let within = slide
+            .filter(|_| self.settings.slide.only_below)
+            .map(|s| s.root.clone());
         let repaint = ctx.clone();
         self.end_dialog = None;
         self.folder_search = Some(folder_nav::Search::start(
             self.list.dir.clone(),
             folder_move,
             // ほかのフォルダーには、エクスプローラーの並び順は使えない。
-            self.settings.list_rules(self.random_seed),
+            self.own_rules(),
             at_last,
+            within,
             move || repaint.request_repaint(),
         ));
     }
@@ -828,7 +860,13 @@ impl SabiApp {
             return;
         };
         self.folder_search = None;
+        let slide = self.slide.as_mut();
+        let by_slide = slide.is_some_and(|s| std::mem::take(&mut s.searching));
         let Some(list) = result else {
+            if by_slide {
+                self.end_slide(ctx);
+                return;
+            }
             self.show_toast(ctx, self.i18n.tr("folder-not-found"));
             return;
         };
@@ -982,6 +1020,121 @@ impl SabiApp {
             self.go_last();
         }
         self.list.index != before
+    }
+
+    /// 自動スライドを始める。
+    fn start_slide(&mut self, ctx: &egui::Context) {
+        if self.list.current().is_none() || self.slide.is_some() {
+            return;
+        }
+        let s = &self.settings.slide;
+        let enter = s.fullscreen && !self.fullscreen;
+        let random = s.random;
+        self.slide = Some(Slide::new(self.list.dir.clone(), enter, random));
+        if enter {
+            self.set_fullscreen(ctx, true);
+        }
+        if random {
+            self.shuffle(ctx);
+        }
+    }
+
+    /// 自動スライドを止めて、始める前の画面と並び順に戻す。
+    fn stop_slide(&mut self, ctx: &egui::Context) {
+        let Some(slide) = self.slide.take() else {
+            return;
+        };
+        if slide.searching {
+            self.folder_search = None;
+        }
+        if slide.entered_fullscreen && self.fullscreen {
+            self.set_fullscreen(ctx, false);
+        }
+    }
+
+    /// 今のフォルダーをランダムに並べ直して、先頭から出す。
+    fn shuffle(&mut self, ctx: &egui::Context) {
+        self.random_seed = random_number();
+        self.show_folder(ctx, &self.list.dir.clone());
+    }
+
+    /// `dir` の先頭から出す（自動スライドで、最初に戻るとき）。
+    fn show_folder(&mut self, ctx: &egui::Context, dir: &Path) {
+        match FileList::open(dir, &self.list_rules()) {
+            Ok(list) if list.current().is_some() => {
+                self.list = list;
+                self.direction = 1;
+                self.request_current(ctx);
+            }
+            _ => self.stop_slide(ctx),
+        }
+    }
+
+    /// 自動スライド：時間が来たら次に進む。画像を待っている間や、ダイアログやメニューを
+    /// 開いている間は数えない。
+    fn advance_slide(&mut self, ctx: &egui::Context) {
+        let busy = self.is_waiting()
+            || self.is_typing()
+            || self.folder_search.is_some()
+            || egui::Popup::is_any_open(ctx);
+        let Some(slide) = &mut self.slide else { return };
+        if busy {
+            slide.restart();
+            return;
+        }
+        let wait = slide.wait(ctx.input(|i| i.time), &self.settings.slide);
+        if wait > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+            return;
+        }
+        self.direction = 1;
+        if self.turn_page(true) {
+            self.request_current(ctx);
+        } else if self.settings.slide.next_folder {
+            if let Some(slide) = &mut self.slide {
+                slide.searching = true;
+            }
+            self.search_folder(ctx, FolderMove::Next, false);
+        } else {
+            self.end_slide(ctx);
+        }
+        ctx.request_repaint();
+    }
+
+    /// 自動スライドが、表示する範囲の終わりに着いた。
+    fn end_slide(&mut self, ctx: &egui::Context) {
+        let Some(slide) = &self.slide else { return };
+        let s = &self.settings.slide;
+        // ドライブ全体を進むときは、最後のファイルで止まる。
+        if !s.repeat || (s.next_folder && !s.only_below) {
+            self.stop_slide(ctx);
+            self.show_toast(ctx, self.i18n.tr("slide-ended"));
+            return;
+        }
+        let (root, random) = (slide.root.clone(), slide.random);
+        if random {
+            self.random_seed = random_number();
+        }
+        if random || s.next_folder {
+            self.show_folder(ctx, &root);
+        } else if self.list.go_first() {
+            self.request_current(ctx);
+        }
+    }
+
+    fn slide_window(&mut self, ctx: &egui::Context) {
+        let Some(draft) = &mut self.slide_dialog else {
+            return;
+        };
+        match slide::show_dialog(ctx, &self.i18n, draft) {
+            slide::Outcome::Open => {}
+            slide::Outcome::Close => self.slide_dialog = None,
+            slide::Outcome::Start => {
+                self.settings.slide = draft.clone();
+                self.slide_dialog = None;
+                self.start_slide(ctx);
+            }
+        }
     }
 
     /// 今の設定での、見開きのつなげ方。漫画モードでなければ None。
@@ -1151,6 +1304,9 @@ impl SabiApp {
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
+        if let Some(slide) = &mut self.slide {
+            slide.restart();
+        }
         let partner = self.list.index.and_then(|i| self.partner_at(i));
         let cached = self.cache.remove(&path).filter(|img| {
             if img.partner != partner {
@@ -1891,6 +2047,17 @@ impl SabiApp {
         match action {
             // 上で、ほかの機能に直してある。
             Action::LeftFile | Action::RightFile | Action::ScrollReading(..) => {}
+            Action::ShowSlide if self.slide.is_some() => self.stop_slide(ctx),
+            Action::ShowSlide => {
+                if self.list.current().is_some() && self.slide_dialog.is_none() {
+                    self.slide_dialog = Some(self.settings.slide.clone());
+                }
+            }
+            Action::ToggleSlide if self.slide.is_some() => self.stop_slide(ctx),
+            Action::ToggleSlide => self.start_slide(ctx),
+            Action::ToggleHoverScroll => {
+                self.settings.hover_scroll = !self.settings.hover_scroll;
+            }
             Action::ToggleManga => self.settings.manga.on = !self.settings.manga.on,
             Action::SetRightToLeft(on) => {
                 self.settings.manga.right_to_left = on;
@@ -2082,8 +2249,7 @@ impl SabiApp {
             Action::Popup(menu) => {
                 let pointer = ctx.input(|i| i.pointer.hover_pos());
                 let pos = pointer.unwrap_or(self.image_area.center());
-                self.popup_menu = Some((menu, pos));
-                egui::Popup::open_id(ctx, popup_id());
+                self.open_popup(ctx, menu, pos);
             }
             Action::SetDisplayMode(mode) => {
                 self.settings.display_mode = mode;
@@ -2115,6 +2281,8 @@ impl SabiApp {
                     self.end_dialog = None;
                 } else if self.jump_dialog.is_some() {
                     self.jump_dialog = None;
+                } else if self.slide_dialog.is_some() {
+                    self.slide_dialog = None;
                 } else if self.input_dialog.is_some() {
                     self.input_dialog = None;
                 } else if self.settings_dialog.is_some() {
@@ -2246,6 +2414,7 @@ impl SabiApp {
         self.zoom_dialog.is_some()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
+            || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.settings_dialog.is_some()
             || self.input_dialog.is_some()
@@ -2426,6 +2595,10 @@ impl SabiApp {
                 let center = Action::ToggleCenterImage;
                 if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
                     actions.push(center);
+                }
+                let hover = Action::ToggleHoverScroll;
+                if check(ui, s.hover_scroll, "menu-view-hover-scroll", hover).clicked() {
+                    actions.push(hover);
                 }
                 ui.separator();
                 for (key, action) in [
@@ -2655,6 +2828,11 @@ impl SabiApp {
                 }
             }
             Menu::List => {
+                let slide = if self.slide.is_some() {
+                    "menu-list-slide-stop"
+                } else {
+                    "menu-list-slide"
+                };
                 for (key, action) in [
                     ("menu-list-prev", Action::Prev),
                     ("menu-list-next", Action::Next),
@@ -2674,6 +2852,7 @@ impl SabiApp {
                     ),
                     ("menu-list-parent", Action::Folder(FolderMove::Parent)),
                     ("menu-list-jump", Action::ShowJump),
+                    (slide, Action::ShowSlide),
                     ("menu-list-refresh", Action::RefreshList),
                 ] {
                     if matches!(
@@ -2682,7 +2861,11 @@ impl SabiApp {
                     ) {
                         ui.separator();
                     }
-                    if ui.add(button(key, action)).clicked() {
+                    let mut r = ui.add(button(key, action));
+                    if let Some(note) = action.note() {
+                        r = r.on_hover_text(t(note));
+                    }
+                    if r.clicked() {
                         actions.push(action);
                     }
                 }
@@ -2772,6 +2955,7 @@ impl SabiApp {
             Button(Icon::FitToWindow, Action::FitToWindow),
             Button(Icon::ZoomLock, Action::ToggleZoomLock),
             Separator,
+            Button(Icon::Slide, Action::ShowSlide),
             Button(Icon::Fullscreen, Action::ToggleFullscreen),
         ];
         if self.image.as_ref().is_some_and(|i| i.is_animated()) {
@@ -2820,6 +3004,10 @@ impl SabiApp {
                             Action::ToggleZoomLock => {
                                 ("menu-view-zoom-lock", self.settings.zoom_lock)
                             }
+                            Action::ShowSlide if self.slide.is_some() => {
+                                ("menu-list-slide-stop", true)
+                            }
+                            Action::ShowSlide => ("menu-list-slide", false),
                             Action::ToggleFullscreen => ("menu-view-fullscreen", self.fullscreen),
                             Action::ToggleAnimPause => ("menu-anim-pause", self.anim_paused),
                             Action::AnimNextFrame => ("menu-anim-next-frame", false),
@@ -2978,8 +3166,27 @@ impl SabiApp {
         let menu_open = egui::Popup::is_any_open(ctx);
         let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
         let mut outputs = Vec::new();
+        let mut hovered = Vec2::ZERO;
+        let gestures = self.settings.input.gestures;
         for e in events {
             match e {
+                Event::Touch { id, phase, pos, .. } if gestures => {
+                    if phase == egui::TouchPhase::Start && (menu_open || !area.contains(pos)) {
+                        continue;
+                    }
+                    let room = self.room();
+                    if let Some(swipe) = self.touch.event(id, phase, pos, now, room) {
+                        // 続けて届く「左ボタンを離した」を、クリックにしない。
+                        self.mouse.cancel();
+                        actions.push(match swipe {
+                            Swipe::Left => Action::RightFile,
+                            Swipe::Right => Action::LeftFile,
+                        });
+                    }
+                    if self.touch.is_multi() {
+                        self.mouse.cancel();
+                    }
+                }
                 Event::WindowFocused(true) => self.focused_at = now,
                 Event::PointerButton {
                     pos,
@@ -3006,9 +3213,13 @@ impl SabiApp {
                     ..
                 } => outputs.extend(self.mouse.release(button, pos, now, &self.mouse_map)),
                 Event::PointerMoved(pos) => {
+                    if let Some(last) = self.hover_at.replace(pos) {
+                        hovered += pos - last;
+                    }
                     let slack = self.settings.input.drag_slack;
                     outputs.extend(self.mouse.moved(pos, slack, &self.mouse_map));
                 }
+                Event::PointerGone => self.hover_at = None,
                 // Ctrl（macOSではCmd）付きのホイールは、下の zoom_delta に入る。
                 Event::MouseWheel {
                     unit,
@@ -3060,12 +3271,69 @@ impl SabiApp {
             }
         }
 
-        // Ctrl+ホイール（とタッチパッドのピンチ）で拡大縮小。
+        if let Some(at) = self.touch.long_press(now) {
+            self.mouse.cancel();
+            self.open_popup(ctx, Menu::Root, at);
+        } else if let Some(wait) = self.touch.long_press_in(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
+
+        // ホバースクロール：ボタンを押さずにカーソルを動かしたとき。
+        if self.settings.hover_scroll
+            && hovered != Vec2::ZERO
+            && response.hovered()
+            && !menu_open
+            && !self.mouse.is_pressed()
+            && !self.touch.is_active()
+            && let (Some(at), Some(size), Some(scale)) =
+                (self.hover_at, self.image_size(), self.current_scale())
+        {
+            let input = &self.settings.input;
+            let margin = input.hover_margin.min(50) as f32 / 100.0;
+            let size = size * scale;
+            self.view.pan = view::hover_pan(
+                self.view.pan,
+                at,
+                hovered,
+                size,
+                area,
+                margin,
+                input.hover_min,
+            );
+        }
+
+        // 2本指での移動。
+        let two_fingers = ctx
+            .multi_touch()
+            .filter(|_| gestures && self.touch.is_multi());
+        if let Some(m) = two_fingers {
+            self.view.pan += m.translation_delta;
+        }
+        // Ctrl+ホイール（とタッチパッドのピンチ、2本指）で拡大縮小。
         let (zoom, pointer) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
-        if on_image && zoom != 1.0 {
+        let pointer = two_fingers.map(|m| m.center_pos).or(pointer);
+        let is_touch = ctx.multi_touch().is_some();
+        if (on_image && !is_touch || two_fingers.is_some()) && zoom != 1.0 {
             self.zoom_by(zoom, pointer.unwrap_or(area.center()));
             self.want_window_fit = true;
         }
+    }
+
+    /// 画像が、表示領域の左右にはみ出しているか。
+    fn room(&self) -> Room {
+        let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) else {
+            return Room::default();
+        };
+        let over = (size.x * scale - self.image_area.width()) / 2.0;
+        Room {
+            left: over - self.view.pan.x > 1.0,
+            right: over + self.view.pan.x > 1.0,
+        }
+    }
+
+    fn open_popup(&mut self, ctx: &egui::Context, menu: Menu, at: egui::Pos2) {
+        self.popup_menu = Some((menu, at));
+        egui::Popup::open_id(ctx, popup_id());
     }
 
     /// `at` の位置を動かさずに、倍率を `factor` 倍にする。
@@ -3202,7 +3470,7 @@ impl SabiApp {
         }
     }
 
-    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈見開き〉〈アニメ〉〈透明〉。書庫・自動は後の段階で足す。
+    /// 状態タグ（翻訳のキー）：〈Zoom〉〈Fit〉〈見開き〉〈自動〉〈アニメ〉〈透明〉。書庫は後の段階で足す。
     fn state_tags(&self) -> Vec<&'static str> {
         let mut tags = Vec::new();
         let Some(img) = &self.image else { return tags };
@@ -3213,6 +3481,9 @@ impl SabiApp {
         }
         if self.shown_partner().is_some() {
             tags.push("tag-spread");
+        }
+        if self.slide.is_some() {
+            tags.push("tag-slide");
         }
         if img.is_animated() {
             tags.push("tag-anim");
@@ -3716,11 +3987,13 @@ impl eframe::App for SabiApp {
         self.input_window(&ctx);
         self.end_window(&ctx);
         self.jump_window(&ctx);
+        self.slide_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
         }
         self.follow_manga(&ctx);
+        self.advance_slide(&ctx);
         self.fit_window_to_image(&ctx);
         self.load_source(&ctx);
         self.refresh_prescaled(&ctx);
@@ -3735,6 +4008,10 @@ impl eframe::App for SabiApp {
     fn on_exit(&mut self) {
         // これから渡されるものは開けないので、先に断るようにする。
         self.inbox = None;
+        // 自動スライドで全画面にしていただけなら、次は全画面で始めない。
+        if self.slide.as_ref().is_some_and(|s| s.entered_fullscreen) {
+            self.settings.window_fullscreen = false;
+        }
         self.remember_folder();
         let last = self.list.current().map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);
