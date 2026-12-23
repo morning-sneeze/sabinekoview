@@ -48,6 +48,8 @@ pub enum Action {
     /// 画面の下に、サムネイルを並べて出す・隠す。
     ToggleStrip,
     SetThumbSize(ThumbSize),
+    /// 画像の情報を右に出す・隠す。
+    ToggleInfo,
     RandomFile,
     Folder(FolderMove),
     ShowJump,
@@ -920,6 +922,13 @@ pub static COMMANDS: &[Command] = {
             "menu-view-scroll-bars",
             A::ToggleScrollBars,
             &["Ctrl+Shift+L"],
+        ),
+        c(
+            Group::View,
+            "image_info",
+            "menu-image-info",
+            A::ToggleInfo,
+            &["I"],
         ),
         c(
             Group::View,
