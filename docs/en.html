@@ -78,7 +78,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <ul>
 <li>Drop an image file, a folder or an archive on the window.</li>
 <li>Choose one with "File &gt; Open".</li>
-<li>Register the app with "Other &gt; File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.</li>
+<li>Check the formats in "Other &gt; File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.</li>
 <li>Choose "File &gt; Paste image from clipboard" to show a copied image in a new window.</li>
 </ul>
 <p>After that, the → and ← keys or the wheel move through the images in the same folder. When the contents of the folder change, the list follows by itself.</p>
@@ -309,7 +309,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <p>With <code>/user=name</code>, the settings and bookmarks are saved in <code>user/name/</code> in the folder of the program. Use it to keep different settings for different purposes.</p>
 <h2 id="s10">Where the settings are saved</h2>
 <p>The settings are saved in <code>sabinekoview.toml</code> in the folder of the program, and the bookmarks in <code>sabinekoview-bookmarks.toml</code>. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.</p>
-<p>The one exception is the file association, which is registered with the OS. After moving the program, register it again with "Other &gt; File associations". Before you stop using the app, press "Unregister" there.</p>
+<p>The one exception is the file association, which is registered with the OS. After moving the program, open "Other &gt; File associations" and press "Switch to this one". Before you stop using the app, press "Clear all" there for both images and archives.</p>
 <h2 id="s11">If something goes wrong</h2>
 <p><strong>The settings are not saved</strong></p>
 <p>The settings cannot be saved if the folder of the program is not writable. Keep the program in a folder you can write to, not in <code>Program Files</code> for example.</p>

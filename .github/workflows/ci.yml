@@ -44,6 +44,10 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+      # 本物のレジストリに書くので、ふだんのテストには入れていない。
+      - name: Test file associations (Windows registry)
+        if: runner.os == 'Windows'
+        run: cargo test --locked register_and_unregister -- --ignored
       - name: Pure Rust check (no C/C++ builds)
         shell: bash
         run: scripts/check-no-c.sh

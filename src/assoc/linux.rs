@@ -226,6 +226,9 @@ impl Places {
     }
 
     fn register(&self, exe: &Path, extensions: &[&str]) -> Result<(), String> {
+        if extensions.is_empty() {
+            return self.unregister();
+        }
         let types = types_of(extensions);
         write(&self.icon(), crate::icon_png().ok_or("icon")?)?;
         let desktop = desktop_file(exe, &self.icon(), &types);
@@ -310,13 +313,9 @@ pub fn status() -> Status {
     }
 }
 
-/// 渡した拡張子だけを登録する。前に登録したほかの拡張子は外す。
+/// 渡した拡張子だけが登録してある状態にする。空なら、登録をすべて消す。
 pub fn register(extensions: &[&str]) -> Result<(), String> {
     Places::of_user()?.register(&exe()?, extensions)
-}
-
-pub fn unregister() -> Result<(), String> {
-    Places::of_user()?.unregister()
 }
 
 /// 登録した種類の、既定のアプリにする。
@@ -391,9 +390,9 @@ mod tests {
         assert_eq!(count(&places.status(exe)), 1);
         assert_eq!(defaults(&places.read_mimeapps().unwrap()), ["image/png"]);
 
-        places.unregister().unwrap();
+        places.register(exe, &[]).unwrap();
         assert!(!places.status(exe).any() && !places.icon().exists());
         assert!(defaults(&places.read_mimeapps().unwrap()).is_empty());
-        places.unregister().unwrap();
+        places.register(exe, &[]).unwrap();
     }
 }

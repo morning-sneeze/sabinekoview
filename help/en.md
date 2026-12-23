@@ -8,7 +8,7 @@ You can open images in any of these ways.
 
 - Drop an image file, a folder or an archive on the window.
 - Choose one with "File > Open".
-- Register the app with "Other > File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.
+- Check the formats in "Other > File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.
 - Choose "File > Paste image from clipboard" to show a copied image in a new window.
 
 After that, the → and ← keys or the wheel move through the images in the same folder. When the contents of the folder change, the list follows by itself.
@@ -117,7 +117,7 @@ With `/user=name`, the settings and bookmarks are saved in `user/name/` in the f
 
 The settings are saved in `{id}.toml` in the folder of the program, and the bookmarks in `{id}-bookmarks.toml`. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.
 
-The one exception is the file association, which is registered with the OS. After moving the program, register it again with "Other > File associations". Before you stop using the app, press "Unregister" there.
+The one exception is the file association, which is registered with the OS. After moving the program, open "Other > File associations" and press "Switch to this one". Before you stop using the app, press "Clear all" there for both images and archives.
 
 ## If something goes wrong
 
