@@ -1,6 +1,9 @@
 //! 設定の読み書き。ポータブル運用のみ：実行ファイルと同じフォルダに保存する。
 
 use serde::{Deserialize, Serialize};
+
+use crate::keymap::KeySettings;
+use crate::mouse::MouseSettings;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -8,6 +11,76 @@ use crate::app_info;
 use crate::file_list::{ListRules, SortKey};
 use crate::resample::Method;
 use crate::view::{DisplayMode, FitOption, RotateOption};
+
+/// ドラッグで拡大になる向き。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomDrag {
+    #[default]
+    Right,
+    Left,
+    Up,
+    Down,
+}
+
+impl ZoomDrag {
+    pub const ALL: [(ZoomDrag, &'static str); 4] = [
+        (ZoomDrag::Right, "input-zoom-right"),
+        (ZoomDrag::Left, "input-zoom-left"),
+        (ZoomDrag::Up, "input-zoom-up"),
+        (ZoomDrag::Down, "input-zoom-down"),
+    ];
+
+    /// 動いた量のうち、拡大になる向きの分。
+    pub fn amount(self, delta: egui::Vec2) -> f32 {
+        match self {
+            ZoomDrag::Right => delta.x,
+            ZoomDrag::Left => -delta.x,
+            ZoomDrag::Up => -delta.y,
+            ZoomDrag::Down => delta.y,
+        }
+    }
+}
+
+/// キーとマウスの設定（シート No.174〜No.176）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputSettings {
+    /// ホイールでスクロールする量（論理ピクセル）。
+    pub wheel_scroll: f32,
+    /// ホイールの感度（%）。大きいほど、少し回しただけで反応する。
+    pub wheel_sensitivity: u32,
+    /// ドラッグでスクロールする量と、ズームする速さ（%）。
+    pub drag_scroll: u32,
+    pub drag_zoom: u32,
+    pub drag_zoom_direction: ZoomDrag,
+    /// ドラッグでズームしている間は、画質より速さを優先する。
+    pub drag_zoom_fast: bool,
+    /// ドラッグとみなすまでに動かす量（論理ピクセル）。
+    pub drag_slack: f32,
+    /// ウィンドウを手前に出すためのクリックでは、クリックの機能を使わない。
+    pub ignore_activating_click: bool,
+    /// 既定から変えた割り当て。
+    pub keys: KeySettings,
+    pub mouse: MouseSettings,
+}
+
+impl Default for InputSettings {
+    fn default() -> Self {
+        Self {
+            wheel_scroll: 100.0,
+            wheel_sensitivity: 100,
+            drag_scroll: 100,
+            drag_zoom: 100,
+            drag_zoom_direction: ZoomDrag::Right,
+            drag_zoom_fast: false,
+            drag_slack: 4.0,
+            ignore_activating_click: false,
+            keys: KeySettings::new(),
+            mouse: MouseSettings::new(),
+        }
+    }
+}
 
 /// 表示言語の選び方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -157,6 +230,8 @@ pub struct Settings {
     pub save_history: bool,
     /// 起動時に、前回終わったときのファイルを開く。
     pub open_last_file: bool,
+    /// キーとマウス。
+    pub input: InputSettings,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
     pub explorer_order: bool,
     /// 多重起動を許可する。外すと、動いているウィンドウで開く。
@@ -344,6 +419,7 @@ impl Default for Settings {
             jump_preview: true,
             history_folder_moves: false,
             save_history: true,
+            input: InputSettings::default(),
             open_last_file: false,
             explorer_order: true,
             allow_multiple: true,

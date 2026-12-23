@@ -238,30 +238,7 @@ impl SettingsDialog {
                     });
                 });
                 ui.separator();
-                ui.horizontal(|ui| {
-                    let size = vec2(BUTTON_WIDTH, 0.0);
-                    if ui
-                        .add(egui::Button::new(t("button-ok")).min_size(size))
-                        .clicked()
-                    {
-                        outcome = Outcome {
-                            apply: true,
-                            close: true,
-                        };
-                    }
-                    if ui
-                        .add(egui::Button::new(t("button-cancel")).min_size(size))
-                        .clicked()
-                    {
-                        outcome.close = true;
-                    }
-                    if ui
-                        .add(egui::Button::new(t("button-apply")).min_size(size))
-                        .clicked()
-                    {
-                        outcome.apply = true;
-                    }
-                });
+                outcome = buttons(ui, i18n);
             });
         if !open {
             outcome.close = true;
@@ -618,7 +595,7 @@ fn corner_key(c: Corner) -> &'static str {
 
 /// まとまりの上にポインタを合わせたときに、説明をヒントとして浮かべる（画面には並べない）。
 /// 使えなくなっている項目の上でも出す。
-fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let inner = ui.scope(add);
     let id = inner.response.id.with("hint");
     ui.interact(inner.response.rect, id, egui::Sense::hover())
@@ -627,8 +604,26 @@ fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::Ui) -
     inner.inner
 }
 
+/// 画面の下の「OK」「キャンセル」「適用」。
+pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
+    let button = |ui: &mut egui::Ui, key: &str| {
+        let button = egui::Button::new(i18n.tr(key)).min_size(vec2(BUTTON_WIDTH, 0.0));
+        ui.add(button).clicked()
+    };
+    ui.horizontal(|ui| {
+        let ok = button(ui, "button-ok");
+        let cancel = button(ui, "button-cancel");
+        let apply = button(ui, "button-apply");
+        Outcome {
+            apply: ok || apply,
+            close: ok || cancel,
+        }
+    })
+    .inner
+}
+
 /// 見出しをそろえた1行。
-fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         let height = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(

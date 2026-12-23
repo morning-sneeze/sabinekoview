@@ -2285,6 +2285,7 @@ dependencies = [
  "toml",
  "unic-langid",
  "windows",
+ "winit",
  "x11rb",
  "zune-core",
  "zune-jpeg",

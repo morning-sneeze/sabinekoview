@@ -1,0 +1,861 @@
+//! 操作の一覧と、キーやマウスに割り当てられる機能（シート No.174〜No.181）。
+
+use crate::file_list::SortKey;
+use crate::folder_nav::FolderMove;
+use crate::input_dialog::InputTab;
+use crate::resample::Method;
+use crate::settings::{LanguageSetting, Settings};
+use crate::view::{DisplayMode, FitOption, RotateOption};
+
+/// メニューやキーから起こす操作。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Next,
+    Prev,
+    First,
+    Last,
+    SkipNext,
+    SkipPrev,
+    RandomFile,
+    Folder(FolderMove),
+    ShowJump,
+    /// 履歴の、この番号のフォルダーを開く。
+    OpenHistory(usize),
+    ClearHistory,
+    /// 表示中のファイルを読み直す。
+    Reload,
+    /// 一覧を読み直す。
+    RefreshList,
+    SetSort(SortKey),
+    /// 今のフォルダーを開いているエクスプローラーの並び順にする。
+    SortLikeExplorer,
+    ToggleSortReverse,
+    ToggleSortNatural,
+    ZoomIn,
+    ZoomOut,
+    /// 元のサイズなら合わせ、そうでなければ元のサイズにする。
+    ToggleOriginalFit,
+    /// ウィンドウに合わせていれば元のサイズ、そうでなければ合わせる。
+    ToggleFitOriginal,
+    OriginalSize,
+    FitToWindow,
+    Scroll(ScrollDir, ScrollAmount),
+    /// 画像の左上から見た位置（0〜2 の、横と縦）を出す。
+    ScrollTo(u8, u8),
+    /// メニューを、カーソルの位置に出す。
+    Popup(Menu),
+    SetDisplayMode(DisplayMode),
+    SetFitOption(FitOption),
+    SetRotate(RotateOption),
+    ToggleZoomLock,
+    ToggleCenterImage,
+    ShowZoomDialog,
+    WindowRestore,
+    WindowMinimize,
+    WindowMaximize,
+    ToggleAlwaysOnTop,
+    ToggleCaption,
+    ToggleCenterWindow,
+    ToggleRestoreState,
+    ToggleCaptionFullPath,
+    ToggleFilenameFullscreen,
+    ToggleFilenameNoCaption,
+    ToggleHideCursor,
+    ToggleFullscreen,
+    LeaveFullscreen,
+    ToggleMenuBar,
+    ToggleStatusBar,
+    ToggleToolbar,
+    ToggleScrollBars,
+    ToggleToolbarCenter,
+    ToggleToolbarLarge,
+    ToggleAutoBars,
+    ToggleToolbarMinWidth,
+    ToggleInterpolate,
+    ToggleAnimate,
+    ToggleInterpolateOut,
+    ToggleLinearLight,
+    SetMethod(MethodSlot, Method),
+    ToggleAnimKeepTime,
+    /// アニメーションの一時停止・再開。
+    ToggleAnimPause,
+    /// 一時停止して、次のフレーム・前のフレームを出す。
+    AnimNextFrame,
+    AnimPrevFrame,
+    SetLanguage(LanguageSetting),
+    ShowAbout,
+    ShowSettings,
+    /// キーとマウスの設定を、このタブで開く。
+    ShowInput(InputTab),
+    ShowAssoc,
+    Exit,
+}
+
+/// キーでスクロールする向き（見える範囲を動かす向き）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollDir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// キーでスクロールする量。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollAmount {
+    /// 少し（表示領域の 1/10）
+    Small,
+    /// 表示領域の半分
+    Half,
+    /// 端まで
+    End,
+    /// 設定の「ホイールのスクロール量」
+    Wheel,
+}
+
+/// 拡大縮小の方式を決める場面。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MethodSlot {
+    WindowShrink,
+    WindowEnlarge,
+    FullscreenShrink,
+    FullscreenEnlarge,
+}
+
+impl MethodSlot {
+    pub const ALL: [(MethodSlot, &'static str); 4] = [
+        (MethodSlot::WindowShrink, "menu-method-window-shrink"),
+        (MethodSlot::WindowEnlarge, "menu-method-window-enlarge"),
+        (
+            MethodSlot::FullscreenShrink,
+            "menu-method-fullscreen-shrink",
+        ),
+        (
+            MethodSlot::FullscreenEnlarge,
+            "menu-method-fullscreen-enlarge",
+        ),
+    ];
+
+    pub fn get(self, s: &Settings) -> Method {
+        match self {
+            MethodSlot::WindowShrink => s.window_shrink,
+            MethodSlot::WindowEnlarge => s.window_enlarge,
+            MethodSlot::FullscreenShrink => s.fullscreen_shrink,
+            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge,
+        }
+    }
+
+    pub fn set(self, s: &mut Settings, m: Method) {
+        match self {
+            MethodSlot::WindowShrink => s.window_shrink = m,
+            MethodSlot::WindowEnlarge => s.window_enlarge = m,
+            MethodSlot::FullscreenShrink => s.fullscreen_shrink = m,
+            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge = m,
+        }
+    }
+}
+
+/// メニュー。右クリックメニュー（親）と、その中のメニュー（子・孫）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Menu {
+    Root,
+    File,
+    View,
+    List,
+    Other,
+    History,
+    DisplayOption,
+    FitOption,
+    RotateOption,
+    Method,
+    Animation,
+    ToolbarOption,
+    Window,
+    Sort,
+    Language,
+}
+
+impl Menu {
+    /// 右クリックメニューとメニューバーに並ぶもの。
+    pub const TOP: [Menu; 4] = [Menu::File, Menu::View, Menu::List, Menu::Other];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Menu::Root => "menu-root",
+            Menu::File => "menu-file",
+            Menu::View => "menu-view",
+            Menu::List => "menu-list",
+            Menu::Other => "menu-other",
+            Menu::History => "menu-file-history",
+            Menu::DisplayOption => "menu-view-display-option",
+            Menu::FitOption => "menu-view-fit-option",
+            Menu::RotateOption => "menu-view-rotate-option",
+            Menu::Method => "menu-method",
+            Menu::Animation => "menu-view-animation",
+            Menu::ToolbarOption => "menu-view-toolbar-options",
+            Menu::Window => "menu-window",
+            Menu::Sort => "menu-sort",
+            Menu::Language => "menu-other-language",
+        }
+    }
+}
+
+/// 割り当ての画面での、機能のまとまり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    File,
+    List,
+    View,
+    Window,
+    Animation,
+    Other,
+    Scroll,
+    Position,
+    Popup,
+}
+
+impl Group {
+    pub const ALL: [Group; 9] = [
+        Group::File,
+        Group::List,
+        Group::View,
+        Group::Window,
+        Group::Animation,
+        Group::Other,
+        Group::Scroll,
+        Group::Position,
+        Group::Popup,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::File => "menu-file",
+            Group::List => "menu-list",
+            Group::View => "menu-view",
+            Group::Window => "menu-window",
+            Group::Animation => "menu-view-animation",
+            Group::Other => "menu-other",
+            Group::Scroll => "group-scroll",
+            Group::Position => "group-position",
+            Group::Popup => "group-popup",
+        }
+    }
+}
+
+/// キーやマウスに割り当てられる機能。
+pub struct Command {
+    /// 設定ファイルに書く名前。変えると、割り当てを直した人の設定が効かなくなる。
+    pub id: &'static str,
+    /// 翻訳ファイルの名前。
+    pub label: &'static str,
+    pub group: Group,
+    pub action: Action,
+    /// 既定のキー（MassiGra 0.45 に合わせる）。先頭のものを、メニューに出す。
+    pub keys: &'static [&'static str],
+}
+
+/// 割り当てられる機能のすべて。割り当ての画面には、この順に並べる。
+pub static COMMANDS: &[Command] = {
+    use Action as A;
+    use ScrollAmount::{End, Half, Small, Wheel};
+    use ScrollDir::{Down, Left, Right, Up};
+    const fn c(
+        group: Group,
+        id: &'static str,
+        label: &'static str,
+        action: Action,
+        keys: &'static [&'static str],
+    ) -> Command {
+        Command {
+            id,
+            label,
+            group,
+            action,
+            keys,
+        }
+    }
+    &[
+        c(
+            Group::File,
+            "reload",
+            "menu-file-reload",
+            A::Reload,
+            &["Shift+R"],
+        ),
+        c(Group::File, "exit", "menu-file-exit", A::Exit, &["Escape"]),
+        c(
+            Group::List,
+            "prev",
+            "menu-list-prev",
+            A::Prev,
+            &["Backspace", "Left", "Num."],
+        ),
+        c(
+            Group::List,
+            "next",
+            "menu-list-next",
+            A::Next,
+            &["Space", "Right", "Num0"],
+        ),
+        c(
+            Group::List,
+            "skip_prev",
+            "menu-list-skip-prev",
+            A::SkipPrev,
+            &["Ctrl+PageUp"],
+        ),
+        c(
+            Group::List,
+            "skip_next",
+            "menu-list-skip-next",
+            A::SkipNext,
+            &["Ctrl+PageDown"],
+        ),
+        c(
+            Group::List,
+            "first",
+            "menu-list-first",
+            A::First,
+            &["Ctrl+Home"],
+        ),
+        c(
+            Group::List,
+            "last",
+            "menu-list-last",
+            A::Last,
+            &["Ctrl+End"],
+        ),
+        c(
+            Group::List,
+            "random_file",
+            "command-random-file",
+            A::RandomFile,
+            &["Ctrl+M"],
+        ),
+        c(
+            Group::List,
+            "prev_folder",
+            "menu-list-prev-folder",
+            A::Folder(FolderMove::Prev),
+            &["Up"],
+        ),
+        c(
+            Group::List,
+            "next_folder",
+            "menu-list-next-folder",
+            A::Folder(FolderMove::Next),
+            &["Down"],
+        ),
+        c(
+            Group::List,
+            "prev_sibling",
+            "menu-list-prev-sibling",
+            A::Folder(FolderMove::PrevSibling),
+            &["Ctrl+Up"],
+        ),
+        c(
+            Group::List,
+            "next_sibling",
+            "menu-list-next-sibling",
+            A::Folder(FolderMove::NextSibling),
+            &["Ctrl+Down"],
+        ),
+        c(
+            Group::List,
+            "parent_folder",
+            "menu-list-parent",
+            A::Folder(FolderMove::Parent),
+            &["Ctrl+Backspace"],
+        ),
+        c(Group::List, "jump", "menu-list-jump", A::ShowJump, &["J"]),
+        c(
+            Group::List,
+            "refresh_list",
+            "menu-list-refresh",
+            A::RefreshList,
+            &["F5"],
+        ),
+        c(
+            Group::List,
+            "sort_reverse",
+            "command-sort-reverse",
+            A::ToggleSortReverse,
+            &[],
+        ),
+        c(
+            Group::View,
+            "fullscreen",
+            "menu-view-fullscreen",
+            A::ToggleFullscreen,
+            &["Enter"],
+        ),
+        c(
+            Group::View,
+            "zoom_in",
+            "menu-view-zoom-in",
+            A::ZoomIn,
+            &["Plus", "Equals", "Semicolon"],
+        ),
+        c(
+            Group::View,
+            "zoom_out",
+            "menu-view-zoom-out",
+            A::ZoomOut,
+            &["Minus"],
+        ),
+        c(
+            Group::View,
+            "zoom_dialog",
+            "menu-view-zoom-dialog",
+            A::ShowZoomDialog,
+            &["Shift+Z"],
+        ),
+        c(
+            Group::View,
+            "zoom_lock",
+            "menu-view-zoom-lock",
+            A::ToggleZoomLock,
+            &["Shift+L"],
+        ),
+        c(
+            Group::View,
+            "original_size",
+            "menu-view-original-size",
+            A::OriginalSize,
+            &["G"],
+        ),
+        c(
+            Group::View,
+            "fit_to_window",
+            "menu-view-fit-to-window",
+            A::FitToWindow,
+            &["F"],
+        ),
+        c(
+            Group::View,
+            "original_or_fit",
+            "command-original-or-fit",
+            A::ToggleOriginalFit,
+            &[],
+        ),
+        c(
+            Group::View,
+            "fit_or_original",
+            "command-fit-or-original",
+            A::ToggleFitOriginal,
+            &[],
+        ),
+        c(
+            Group::View,
+            "center_image",
+            "menu-view-center-image",
+            A::ToggleCenterImage,
+            &[],
+        ),
+        c(
+            Group::Window,
+            "minimize",
+            "menu-window-minimize",
+            A::WindowMinimize,
+            &["M"],
+        ),
+        c(
+            Group::Window,
+            "maximize",
+            "menu-window-maximize",
+            A::WindowMaximize,
+            &[],
+        ),
+        c(
+            Group::Window,
+            "restore",
+            "menu-window-restore",
+            A::WindowRestore,
+            &[],
+        ),
+        c(
+            Group::Window,
+            "always_on_top",
+            "menu-window-on-top",
+            A::ToggleAlwaysOnTop,
+            &[],
+        ),
+        c(
+            Group::Window,
+            "caption",
+            "menu-window-caption",
+            A::ToggleCaption,
+            &["Ctrl+Shift+C"],
+        ),
+        c(
+            Group::Window,
+            "menu_bar",
+            "menu-view-menu-bar",
+            A::ToggleMenuBar,
+            &["Ctrl+Shift+M"],
+        ),
+        c(
+            Group::Window,
+            "toolbar",
+            "menu-view-toolbar",
+            A::ToggleToolbar,
+            &["Ctrl+Shift+T"],
+        ),
+        c(
+            Group::Window,
+            "status_bar",
+            "menu-view-status-bar",
+            A::ToggleStatusBar,
+            &["Ctrl+Shift+S"],
+        ),
+        c(
+            Group::Window,
+            "scroll_bars",
+            "menu-view-scroll-bars",
+            A::ToggleScrollBars,
+            &["Ctrl+Shift+L"],
+        ),
+        c(
+            Group::Animation,
+            "anim_pause",
+            "menu-anim-pause",
+            A::ToggleAnimPause,
+            &["Slash"],
+        ),
+        c(
+            Group::Animation,
+            "anim_next_frame",
+            "menu-anim-next-frame",
+            A::AnimNextFrame,
+            &["Period"],
+        ),
+        c(
+            Group::Animation,
+            "anim_prev_frame",
+            "menu-anim-prev-frame",
+            A::AnimPrevFrame,
+            &["Comma"],
+        ),
+        c(
+            Group::Other,
+            "settings",
+            "menu-other-settings",
+            A::ShowSettings,
+            &["P"],
+        ),
+        c(
+            Group::Other,
+            "key_settings",
+            "menu-other-keys",
+            A::ShowInput(InputTab::Keys),
+            &[],
+        ),
+        c(
+            Group::Other,
+            "mouse_settings",
+            "menu-other-mouse",
+            A::ShowInput(InputTab::Mouse),
+            &[],
+        ),
+        c(Group::Other, "about", "menu-other-about", A::ShowAbout, &[]),
+        c(
+            Group::Scroll,
+            "scroll_left_small",
+            "command-scroll-left-small",
+            A::Scroll(Left, Small),
+            &["Shift+Left"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_right_small",
+            "command-scroll-right-small",
+            A::Scroll(Right, Small),
+            &["Shift+Right"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_up_small",
+            "command-scroll-up-small",
+            A::Scroll(Up, Small),
+            &["Shift+Up"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_down_small",
+            "command-scroll-down-small",
+            A::Scroll(Down, Small),
+            &["Shift+Down"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_left_half",
+            "command-scroll-left-half",
+            A::Scroll(Left, Half),
+            &["Shift+PageUp"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_right_half",
+            "command-scroll-right-half",
+            A::Scroll(Right, Half),
+            &["Shift+PageDown"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_up_half",
+            "command-scroll-up-half",
+            A::Scroll(Up, Half),
+            &["PageUp"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_down_half",
+            "command-scroll-down-half",
+            A::Scroll(Down, Half),
+            &["PageDown"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_left_end",
+            "command-scroll-left-end",
+            A::Scroll(Left, End),
+            &["Shift+Home"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_right_end",
+            "command-scroll-right-end",
+            A::Scroll(Right, End),
+            &["Shift+End"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_up_end",
+            "command-scroll-up-end",
+            A::Scroll(Up, End),
+            &["Home"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_down_end",
+            "command-scroll-down-end",
+            A::Scroll(Down, End),
+            &["End"],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_left_wheel",
+            "command-scroll-left-wheel",
+            A::Scroll(Left, Wheel),
+            &[],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_right_wheel",
+            "command-scroll-right-wheel",
+            A::Scroll(Right, Wheel),
+            &[],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_up_wheel",
+            "command-scroll-up-wheel",
+            A::Scroll(Up, Wheel),
+            &[],
+        ),
+        c(
+            Group::Scroll,
+            "scroll_down_wheel",
+            "command-scroll-down-wheel",
+            A::Scroll(Down, Wheel),
+            &[],
+        ),
+        c(
+            Group::Position,
+            "position_top_left",
+            "command-position-top-left",
+            A::ScrollTo(0, 0),
+            &["Num7"],
+        ),
+        c(
+            Group::Position,
+            "position_top_center",
+            "command-position-top-center",
+            A::ScrollTo(1, 0),
+            &["Num8"],
+        ),
+        c(
+            Group::Position,
+            "position_top_right",
+            "command-position-top-right",
+            A::ScrollTo(2, 0),
+            &["Num9"],
+        ),
+        c(
+            Group::Position,
+            "position_middle_left",
+            "command-position-middle-left",
+            A::ScrollTo(0, 1),
+            &["Num4"],
+        ),
+        c(
+            Group::Position,
+            "position_middle_center",
+            "command-position-middle-center",
+            A::ScrollTo(1, 1),
+            &["Num5"],
+        ),
+        c(
+            Group::Position,
+            "position_middle_right",
+            "command-position-middle-right",
+            A::ScrollTo(2, 1),
+            &["Num6"],
+        ),
+        c(
+            Group::Position,
+            "position_bottom_left",
+            "command-position-bottom-left",
+            A::ScrollTo(0, 2),
+            &["Num1"],
+        ),
+        c(
+            Group::Position,
+            "position_bottom_center",
+            "command-position-bottom-center",
+            A::ScrollTo(1, 2),
+            &["Num2"],
+        ),
+        c(
+            Group::Position,
+            "position_bottom_right",
+            "command-position-bottom-right",
+            A::ScrollTo(2, 2),
+            &["Num3"],
+        ),
+        c(
+            Group::Popup,
+            "popup_root",
+            "menu-root",
+            A::Popup(Menu::Root),
+            &["Menu", "Shift+F10"],
+        ),
+        c(
+            Group::Popup,
+            "popup_file",
+            "menu-file",
+            A::Popup(Menu::File),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_view",
+            "menu-view",
+            A::Popup(Menu::View),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_list",
+            "menu-list",
+            A::Popup(Menu::List),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_other",
+            "menu-other",
+            A::Popup(Menu::Other),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_history",
+            "menu-file-history",
+            A::Popup(Menu::History),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_display_option",
+            "menu-view-display-option",
+            A::Popup(Menu::DisplayOption),
+            &["Y"],
+        ),
+        c(
+            Group::Popup,
+            "popup_fit_option",
+            "menu-view-fit-option",
+            A::Popup(Menu::FitOption),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_rotate_option",
+            "menu-view-rotate-option",
+            A::Popup(Menu::RotateOption),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_method",
+            "menu-method",
+            A::Popup(Menu::Method),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_animation",
+            "menu-view-animation",
+            A::Popup(Menu::Animation),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_toolbar_option",
+            "menu-view-toolbar-options",
+            A::Popup(Menu::ToolbarOption),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_window",
+            "menu-window",
+            A::Popup(Menu::Window),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_sort",
+            "menu-sort",
+            A::Popup(Menu::Sort),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_language",
+            "menu-other-language",
+            A::Popup(Menu::Language),
+            &[],
+        ),
+    ]
+};
+
+pub fn by_id(id: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{I18n, Language};
+
+    #[test]
+    fn every_command_has_a_name() {
+        let i18n = I18n::new(Language::Ja);
+        let labels = COMMANDS.iter().map(|c| c.label);
+        for label in labels.chain(Group::ALL.map(Group::label)) {
+            assert_ne!(i18n.tr(label), label);
+        }
+    }
+}

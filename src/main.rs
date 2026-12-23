@@ -7,6 +7,7 @@ mod app;
 mod app_info;
 mod assoc;
 mod color;
+mod command;
 mod decode;
 mod file_list;
 // Linux では使わないが、計算の部分のテストはどちらでも行う。
@@ -18,9 +19,13 @@ mod fonts;
 mod gpu;
 mod history;
 mod i18n;
+mod input_dialog;
 mod integrity;
 mod jump;
+mod keymap;
 mod loader;
+mod mouse;
+mod os_input;
 mod os_open;
 mod raise;
 mod resample;
@@ -176,6 +181,8 @@ fn main() -> eframe::Result {
             setup.display_handle = Some(Box::new(show));
         }
     }
+
+    os_input::install(&mut options);
 
     let result = eframe::run_native(
         app_info::APP_ID,

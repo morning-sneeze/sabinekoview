@@ -1,0 +1,388 @@
+//! キーとマウスの設定の画面（「その他 > キー設定」「その他 > マウス設定」。シート No.174〜No.176）。
+
+use egui::{PointerButton, Vec2, vec2};
+
+use crate::command::{self, COMMANDS, Command, Group};
+use crate::i18n::I18n;
+use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
+use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
+use crate::settings::{InputSettings, ZoomDrag};
+use crate::settings_dialog::{Outcome, buttons, row, with_hint};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputTab {
+    Keys,
+    Mouse,
+    MouseOptions,
+}
+
+impl InputTab {
+    const ALL: [(InputTab, &'static str); 3] = [
+        (InputTab::Keys, "input-tab-keys"),
+        (InputTab::Mouse, "input-tab-mouse"),
+        (InputTab::MouseOptions, "input-tab-mouse-options"),
+    ];
+}
+
+const CONTENT_WIDTH: f32 = 440.0;
+const CONTENT_HEIGHT: f32 = 380.0;
+/// 選んだ機能のキーを直す欄の高さ。
+const EDITOR_HEIGHT: f32 = 84.0;
+
+pub struct InputDialog {
+    draft: InputSettings,
+    pub tab: InputTab,
+    selected: &'static Command,
+    /// 割り当てるキーが押されるのを待っている。
+    capturing: bool,
+    /// 最後に割り当てたときの知らせ。
+    notice: String,
+    /// マウスの割り当ての、押しながらのボタン。
+    held: Option<PointerButton>,
+}
+
+impl InputDialog {
+    pub fn new(settings: &InputSettings, tab: InputTab) -> Self {
+        Self {
+            draft: settings.clone(),
+            tab,
+            selected: &COMMANDS[0],
+            capturing: false,
+            notice: String::new(),
+            held: None,
+        }
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.capturing
+    }
+
+    /// 待っているときに押されたキーを割り当てる。ほかの機能のキーなら、そちらから外す。
+    pub fn capture(&mut self, key: Shortcut, i18n: &I18n) {
+        self.capturing = false;
+        let taken = assign(&mut self.draft.keys, self.selected, key);
+        self.notice = match taken {
+            Some(c) => i18n.tr_args(
+                "input-key-taken",
+                &[("key", &key.label()), ("command", &name(c, i18n))],
+            ),
+            None => String::new(),
+        };
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
+        let mut open = true;
+        let mut outcome = Outcome::default();
+        egui::Window::new(i18n.tr("input-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(crate::app::dialog_frame(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(CONTENT_WIDTH);
+                ui.horizontal(|ui| {
+                    for (tab, key) in InputTab::ALL {
+                        if ui
+                            .selectable_value(&mut self.tab, tab, i18n.tr(key))
+                            .clicked()
+                        {
+                            self.capturing = false;
+                        }
+                    }
+                });
+                ui.separator();
+                ui.allocate_ui(vec2(CONTENT_WIDTH, CONTENT_HEIGHT), |ui| {
+                    ui.set_min_size(vec2(CONTENT_WIDTH, CONTENT_HEIGHT));
+                    ui.vertical(|ui| match self.tab {
+                        InputTab::Keys => self.keys_tab(ui, i18n),
+                        InputTab::Mouse => self.mouse_tab(ui, i18n),
+                        InputTab::MouseOptions => self.options_tab(ui, i18n),
+                    });
+                });
+                ui.separator();
+                outcome = buttons(ui, i18n);
+            });
+        outcome.close |= !open;
+        (outcome, &self.draft)
+    }
+
+    fn keys_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .max_height(CONTENT_HEIGHT - EDITOR_HEIGHT)
+            .show(ui, |ui| {
+                for group in Group::ALL {
+                    ui.strong(t(group.label()));
+                    for c in COMMANDS.iter().filter(|c| c.group == group) {
+                        let keys = keymap::keys_of(&self.draft.keys, c);
+                        let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
+                        let button =
+                            egui::Button::selectable(self.selected.id == c.id, name(c, i18n))
+                                .shortcut_text(keys.join("  "))
+                                .min_size(vec2(ui.available_width(), 0.0));
+                        if ui.add(button).clicked() {
+                            self.selected = c;
+                            self.capturing = false;
+                            self.notice.clear();
+                        }
+                    }
+                    ui.add_space(8.0);
+                }
+            });
+        ui.separator();
+        let selected = self.selected;
+        let mut keys = keymap::keys_of(&self.draft.keys, selected);
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(name(selected, i18n));
+            for (i, key) in keys.clone().into_iter().enumerate() {
+                ui.menu_button(key.label(), |ui| {
+                    if ui
+                        .add_enabled(i > 0, egui::Button::new(t("input-key-first")))
+                        .clicked()
+                    {
+                        keys[..=i].rotate_right(1);
+                        changed = true;
+                    }
+                    if ui.button(t("input-key-remove")).clicked() {
+                        keys.remove(i);
+                        changed = true;
+                    }
+                });
+            }
+        });
+        if changed {
+            keymap::set_keys(&mut self.draft.keys, selected, &keys);
+        }
+        ui.horizontal(|ui| {
+            if self.capturing {
+                ui.colored_label(crate::app::WARN_COLOR, t("input-key-press"));
+                if ui.button(t("button-cancel")).clicked() {
+                    self.capturing = false;
+                }
+                return;
+            }
+            let add = egui::Button::new(t("input-key-add"));
+            if ui.add_enabled(keys.len() < MAX_KEYS, add).clicked() {
+                self.capturing = true;
+                self.notice.clear();
+            }
+            if ui.button(t("input-reset-one")).clicked() {
+                // 既定のキーを、ほかの機能に付けていることがある。
+                self.draft.keys.remove(selected.id);
+                for key in keymap::default_keys(selected) {
+                    assign(&mut self.draft.keys, selected, key);
+                }
+                self.notice.clear();
+            }
+            if ui.button(t("input-reset-all")).clicked() {
+                self.draft.keys.clear();
+                self.notice.clear();
+            }
+        });
+        ui.weak(&self.notice);
+    }
+
+    fn mouse_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        ui.label(t("input-held"));
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut self.held, None, t("input-held-none"));
+            for b in BUTTONS {
+                ui.radio_value(&mut self.held, Some(b), t(button_label(b)));
+            }
+        });
+        ui.add_space(8.0);
+        let held = self.held;
+        let map = &mut self.draft.mouse;
+        if let Some(b) = held {
+            row(ui, &t("input-drag"), |ui| {
+                let id = mouse::drag_id(b);
+                let now = mouse::get(map, &id).to_owned();
+                let label = |d: Option<Drag>| t(drag_label(d));
+                let current = Drag::ALL.into_iter().find(|d| d.id() == now);
+                ui.menu_button(label(current), |ui| {
+                    let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
+                    for d in std::iter::once(None).chain(choices) {
+                        if ui.radio(d == current, label(d)).clicked() {
+                            mouse::set(map, &id, d.map_or("", Drag::id));
+                        }
+                    }
+                });
+            });
+        }
+        for trigger in Trigger::all().filter(|tr| held.is_none_or(|h| tr.works_with(h))) {
+            row(ui, &trigger_label(trigger, i18n), |ui| {
+                command_menu(ui, map, &trigger.id(held), i18n);
+            });
+        }
+        ui.add_space(8.0);
+        if ui.button(t("input-reset-all")).clicked() {
+            map.clear();
+        }
+    }
+
+    fn options_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let d = &mut self.draft;
+        let percent = |value| {
+            egui::DragValue::new(value)
+                .range(10..=1000)
+                .speed(1.0)
+                .suffix(" %")
+        };
+        ui.strong(t("input-wheel"));
+        row(ui, &t("input-wheel-scroll"), |ui| {
+            ui.add(
+                egui::DragValue::new(&mut d.wheel_scroll)
+                    .range(1.0..=2000.0)
+                    .suffix(" px"),
+            );
+        });
+        with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
+            row(ui, &t("input-wheel-sensitivity"), |ui| {
+                ui.add(percent(&mut d.wheel_sensitivity));
+            });
+        });
+        ui.add_space(8.0);
+        ui.strong(t("input-drag"));
+        row(ui, &t("input-drag-scroll"), |ui| {
+            ui.add(percent(&mut d.drag_scroll));
+        });
+        row(ui, &t("input-drag-zoom"), |ui| {
+            ui.add(percent(&mut d.drag_zoom));
+        });
+        row(ui, &t("input-drag-zoom-direction"), |ui| {
+            for (dir, label) in ZoomDrag::ALL {
+                ui.radio_value(&mut d.drag_zoom_direction, dir, t(label));
+            }
+        });
+        with_hint(ui, &t("input-drag-zoom-fast-note"), |ui| {
+            ui.checkbox(&mut d.drag_zoom_fast, t("input-drag-zoom-fast"));
+        });
+        with_hint(ui, &t("input-drag-slack-note"), |ui| {
+            row(ui, &t("input-drag-slack"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut d.drag_slack)
+                        .range(0.0..=100.0)
+                        .speed(0.1)
+                        .suffix(" px"),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        ui.strong(t("input-click"));
+        ui.checkbox(
+            &mut d.ignore_activating_click,
+            t("input-ignore-activating-click"),
+        );
+        ui.add_space(8.0);
+        if ui.button(t("input-reset-all")).clicked() {
+            *d = InputSettings {
+                keys: std::mem::take(&mut d.keys),
+                mouse: std::mem::take(&mut d.mouse),
+                ..InputSettings::default()
+            };
+        }
+    }
+}
+
+/// `key` を `command` に付ける。ほかの機能が使っていれば外して、その機能を返す。
+fn assign(
+    settings: &mut KeySettings,
+    command: &Command,
+    key: Shortcut,
+) -> Option<&'static Command> {
+    let mut taken = None;
+    for c in COMMANDS.iter().filter(|c| c.id != command.id) {
+        let mut keys = keymap::keys_of(settings, c);
+        if keys.contains(&key) {
+            keys.retain(|k| *k != key);
+            keymap::set_keys(settings, c, &keys);
+            taken = Some(c);
+        }
+    }
+    let mut keys = keymap::keys_of(settings, command);
+    if !keys.contains(&key) {
+        keys.push(key);
+        keymap::set_keys(settings, command, &keys);
+    }
+    taken
+}
+
+/// 機能の名前。メニューの項目の「…」は付けない。
+fn name(command: &Command, i18n: &I18n) -> String {
+    i18n.tr(command.label).trim_end_matches('…').to_owned()
+}
+
+/// 機能を選ぶメニュー。
+fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18n) {
+    let now = mouse::get(map, id).to_owned();
+    let label = command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| name(c, i18n));
+    ui.menu_button(label, |ui| {
+        if ui.radio(now.is_empty(), i18n.tr("input-none")).clicked() {
+            mouse::set(map, id, "");
+        }
+        for group in Group::ALL {
+            ui.menu_button(i18n.tr(group.label()), |ui| {
+                for c in COMMANDS.iter().filter(|c| c.group == group) {
+                    if ui.radio(now == c.id, name(c, i18n)).clicked() {
+                        mouse::set(map, id, c.id);
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn button_label(b: PointerButton) -> &'static str {
+    match b {
+        PointerButton::Primary => "input-button-left",
+        PointerButton::Secondary => "input-button-right",
+        PointerButton::Middle => "input-button-middle",
+        PointerButton::Extra1 => "input-button-x1",
+        PointerButton::Extra2 => "input-button-x2",
+    }
+}
+
+fn trigger_label(trigger: Trigger, i18n: &I18n) -> String {
+    let button = |key, b| i18n.tr_args(key, &[("button", &i18n.tr(button_label(b)))]);
+    match trigger {
+        Trigger::Click(b) => button("input-click-of", b),
+        Trigger::DoubleClick(b) => button("input-double-click-of", b),
+        Trigger::WheelUp => i18n.tr("input-wheel-up"),
+        Trigger::WheelDown => i18n.tr("input-wheel-down"),
+    }
+}
+
+fn drag_label(d: Option<Drag>) -> &'static str {
+    match d {
+        None => "input-none",
+        Some(Drag::Scroll) => "input-drag-to-scroll",
+        Some(Drag::Zoom) => "input-drag-to-zoom",
+        Some(Drag::MoveWindow) => "input-drag-to-move-window",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assigning_a_used_key_moves_it() {
+        let mut s = KeySettings::new();
+        let (reload, jump) = (
+            command::by_id("reload").unwrap(),
+            command::by_id("jump").unwrap(),
+        );
+        let j = Shortcut::parse("J").unwrap();
+        assert_eq!(assign(&mut s, reload, j).unwrap().id, "jump");
+        assert_eq!(keymap::keys_of(&s, reload).len(), 2);
+        assert!(keymap::keys_of(&s, jump).is_empty());
+        assert_eq!(assign(&mut s, jump, j).unwrap().id, "reload");
+        assert!(s.is_empty());
+    }
+}
