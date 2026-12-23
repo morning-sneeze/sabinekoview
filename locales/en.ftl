@@ -91,6 +91,9 @@ menu-manga-one-forward = Forward one page
 menu-manga-right-to-left = Read right to left
 menu-manga-left-to-right = Read left to right
 menu-manga-single-landscape = Show landscape images alone
+menu-manga-single-first = Show the first image alone
+menu-manga-single-first-note = Keeps the pairs right in folders that start with a cover.
+    If the pairs are off later on, fix them with "Forward one page".
 command-left-file = Previous file (next when reading manga right to left)
 command-right-file = Next file (previous when reading manga right to left)
 command-reading-left-small = Scroll left (a little; reversed when reading right to left)
