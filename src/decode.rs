@@ -249,6 +249,81 @@ fn decode_jpeg_rgba(bytes: &[u8]) -> Option<RgbaImage> {
     RgbaImage::from_raw(w as u32, h as u32, d.decode().ok()?)
 }
 
+/// JPEG を、縮めた大きさ（1/2・1/4・1/8）で直接展開する。原寸の画素を持たないので、速くて軽い。
+pub struct ReducedJpeg<'a> {
+    decoder: jpeg_decoder::Decoder<&'a [u8]>,
+    orientation: Option<Orientation>,
+    profile: Option<moxcms::ColorProfile>,
+    /// 向きを直したあとの、原寸の大きさ。
+    pub width: u32,
+    pub height: u32,
+    progressive: bool,
+}
+
+impl<'a> ReducedJpeg<'a> {
+    /// CMYK など、特別な変換が要るものは None（普通の読み方に任せる）。
+    pub fn open(bytes: &'a [u8]) -> Option<Self> {
+        let mut header = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).ok()?;
+        let orientation = header.orientation().ok();
+        let icc = header.icc_profile().ok().flatten();
+        let mut decoder = jpeg_decoder::Decoder::new(bytes);
+        decoder.read_info().ok()?;
+        let info = decoder.info()?;
+        use jpeg_decoder::{CodingProcess, PixelFormat};
+        if !matches!(info.pixel_format, PixelFormat::RGB24 | PixelFormat::L8) {
+            return None;
+        }
+        let (mut width, mut height) = (u32::from(info.width), u32::from(info.height));
+        use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
+        if let Some(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) = orientation {
+            (width, height) = (height, width);
+        }
+        Some(Self {
+            decoder,
+            orientation,
+            profile: icc.and_then(|icc| color::ColorInfo::Icc(icc).profile()),
+            width,
+            height,
+            progressive: info.coding_process == CodingProcess::DctProgressive,
+        })
+    }
+
+    /// 展開に使うメモリの見積もり（バイト）。プログレッシブは、全部の係数を持つので多い。
+    pub fn work_bytes(&self) -> u64 {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        pixels / if self.progressive { 1 } else { 8 } * 4
+    }
+
+    /// 長い辺が `long` 以上になる、いちばん小さい大きさで読む。原寸でないと足りなければ None。
+    pub fn decode(mut self, long: u32) -> Option<RgbaImage> {
+        let size = self.width.max(self.height);
+        let eighths = [1, 2, 4].into_iter().find(|n| size * n / 8 >= long)?;
+        let info = self.decoder.info()?;
+        let part = |v: u16| (u32::from(v) * eighths / 8).max(1) as u16;
+        let (w, h) = self
+            .decoder
+            .scale(part(info.width), part(info.height))
+            .ok()?;
+        let pixels = self.decoder.decode().ok()?;
+        let (w, h) = (u32::from(w), u32::from(h));
+        let image = match info.pixel_format {
+            jpeg_decoder::PixelFormat::L8 => {
+                DynamicImage::ImageLuma8(image::GrayImage::from_raw(w, h, pixels)?)
+            }
+            _ => DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, pixels)?),
+        };
+        let mut rgba = image.into_rgba8();
+        if let Some(p) = &self.profile {
+            color::rgba_to_srgb(&mut rgba, p);
+        }
+        let mut image = DynamicImage::ImageRgba8(rgba);
+        if let Some(o) = self.orientation {
+            image.apply_orientation(o);
+        }
+        Some(image.into_rgba8())
+    }
+}
+
 /// PNG を1行ずつ読みながら RGBA にする（元の形式のまま全体を読んでから直すより、メモリが少なくて済む）。
 struct PngRows<'a> {
     reader: png::Reader<Cursor<&'a [u8]>>,

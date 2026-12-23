@@ -360,7 +360,7 @@ impl SabiApp {
     /// ドロップされたものを、開いているダイアログに渡す。渡したら true。
     pub(super) fn drop_on_dialog(&mut self, path: &Path) -> bool {
         if let Some(dialog) = &mut self.files.apps {
-            if path.is_file() {
+            if AppsDialog::accepts(path) {
                 dialog.set_program(path);
             }
             return true;

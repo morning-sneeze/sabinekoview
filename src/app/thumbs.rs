@@ -13,7 +13,7 @@ const CORNER: f32 = 4.0;
 
 #[derive(Default)]
 pub struct ThumbView {
-    /// どちらも出していない間は持たない（メモリとスレッドを使わない）。
+    /// 初めて出すときに作る。閉じても、すぐ出し直せるように残す。
     cache: Option<Thumbs>,
     grid: Option<Grid>,
     /// フィルムストリップで、最後に真ん中へ寄せたファイル。
@@ -81,7 +81,7 @@ impl SabiApp {
         }
     }
 
-    /// 使っていなければ片付け、使っていれば描く用意をする。
+    /// 描く用意をする。
     fn prepare_thumbs(&mut self, ctx: &egui::Context) -> &mut Thumbs {
         let side = self.settings.thumbnails.size.points() * ctx.pixels_per_point();
         let cache = self.thumbs.cache.get_or_insert_with(|| Thumbs::new(ctx));
@@ -96,10 +96,12 @@ impl SabiApp {
             && self.list.len() > 0
     }
 
-    /// 出していないときは、覚えている見本を捨てる。
-    pub(super) fn drop_unused_thumbs(&mut self) {
+    /// 出していないときは、残りを作るのをやめる。
+    pub(super) fn rest_unused_thumbs(&mut self) {
         if !self.thumbs.is_grid_open() && !self.settings.thumbnails.strip {
-            self.thumbs.cache = None;
+            if let Some(cache) = &mut self.thumbs.cache {
+                cache.hide();
+            }
             self.thumbs.centered = None;
         }
     }

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use egui::ColorImage;
 
+use crate::anim_stream::StreamFrame;
+
 /// 覚えておく量の上限（バイト）。
 pub const HISTORY_BYTES: usize = 192 << 20;
 
@@ -17,6 +19,16 @@ pub struct ShownFrame {
     pub index: usize,
     pub images: Vec<ColorImage>,
     pub delay: Duration,
+}
+
+impl From<StreamFrame> for ShownFrame {
+    fn from(f: StreamFrame) -> Self {
+        Self {
+            index: f.index,
+            images: f.images,
+            delay: f.delay,
+        }
+    }
 }
 
 impl ShownFrame {

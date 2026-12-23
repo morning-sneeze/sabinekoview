@@ -240,21 +240,27 @@ pub enum Due {
 
 impl AnimStream {
     /// 読み始める。最初のフレームは表示済みとみなし、1周目は2枚目から渡す。
+    /// `first` があれば、代わりにそのフレームから渡す（前に見ていたところから続けるとき）。
     /// `prepare` はフレームを表示用の段に変える（回転・縮小の段の作成など）。
-    pub fn start<F>(source: AnimSource, ctx: egui::Context, prepare: F) -> Self
+    pub fn start<F>(
+        source: AnimSource,
+        ctx: egui::Context,
+        first: Option<usize>,
+        prepare: F,
+    ) -> Self
     where
         F: Fn(RgbaImage) -> Vec<ColorImage> + Send + Sync + 'static,
     {
-        Self::start_with(source, ctx, Arc::new(prepare), false)
+        Self::start_with(source, ctx, Arc::new(prepare), first.unwrap_or(1))
     }
 
-    /// 最初から読み直す（前のフレームへ戻るとき）。最初のフレームも渡す。
-    pub fn restart(&self) -> Self {
+    /// 最初から読み直す（前のフレームへ戻るとき）。`first` 番目のフレームから渡す（0 が最初）。
+    pub fn restart(&self, first: usize) -> Self {
         let s = Self::start_with(
             self.source.clone(),
             self.ctx.clone(),
             self.prepare.clone(),
-            true,
+            first,
         );
         s.set_keep_time(false);
         // 全体のフレーム数は分かっていれば引き継ぐ（最後のフレームへ戻るときに使う）。
@@ -263,12 +269,7 @@ impl AnimStream {
         s
     }
 
-    fn start_with(
-        source: AnimSource,
-        ctx: egui::Context,
-        prepare: Prepare,
-        send_first: bool,
-    ) -> Self {
+    fn start_with(source: AnimSource, ctx: egui::Context, prepare: Prepare, first: usize) -> Self {
         let (src, ctx2, prep) = (source.clone(), ctx.clone(), prepare.clone());
         let (tx, rx) = sync_channel::<StreamFrame>(READ_AHEAD);
         let shared = Arc::new(Shared {
@@ -347,7 +348,9 @@ impl AnimStream {
                         // 間に合わないフレームは渡さない。1周目を覚えている途中なら、2周目から
                         // 使い回せるよう準備だけはして覚える（覚えないなら準備ごと飛ばす）。
                         let late_now = !(first_pass && index == 0) && late(at, delay, last_sent);
-                        if late_now && cache.is_none() {
+                        // 渡し始めるフレームより前。重ね合わせのため、読むことは飛ばせない。
+                        let before_first = first_pass && index < first;
+                        if (late_now || before_first) && cache.is_none() {
                             continue;
                         }
                         let t = Instant::now();
@@ -375,8 +378,7 @@ impl AnimStream {
                                 });
                             }
                         }
-                        // 最初のフレームは表示済みなので、1周目は送らない。
-                        if late_now || (first_pass && index == 0 && !send_first) {
+                        if late_now || before_first {
                             continue;
                         }
                         if tx.send(f).is_err() {
@@ -474,6 +476,24 @@ impl AnimStream {
         Some(self.shared.start()? + self.pending.as_ref()?.offset)
     }
 
+    /// 次のフレームが用意できるまで、`timeout` まで待つ。用意できたか。
+    pub fn wait_ready(&mut self, timeout: Duration) -> bool {
+        if self.pending.is_none() {
+            self.pending = self.rx.recv_timeout(timeout).ok();
+        }
+        self.pending.is_some()
+    }
+
+    /// 次のフレームを受け取ってある。
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// まだ1枚も渡していない（最初のフレームを出したまま）。
+    pub fn is_untouched(&self) -> bool {
+        self.shown_offset.is_zero()
+    }
+
     /// 次のフレームが用意できていれば受け取る。`Err(true)` は読み終えて止まったこと。
     pub fn try_next(&mut self) -> Result<StreamFrame, bool> {
         let f = match self.pending.take() {
@@ -546,7 +566,7 @@ mod tests {
             bytes: Arc::new(gif(5)),
             kind: AnimKind::Gif,
         };
-        let mut stream = AnimStream::start(source, egui::Context::default(), |img| {
+        let mut stream = AnimStream::start(source, egui::Context::default(), None, |img| {
             vec![ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],
                 img.as_raw(),
@@ -569,7 +589,7 @@ mod tests {
         assert_eq!(stream.total(), Some(5));
 
         // 読み直すと、最初のフレームから渡す。
-        let mut again = stream.restart();
+        let mut again = stream.restart(0);
         let mut seen = Vec::new();
         while seen.len() < 6 {
             match again.try_next() {
@@ -579,6 +599,28 @@ mod tests {
             }
         }
         assert_eq!(seen, [0, 1, 2, 3, 4, 0]);
+    }
+
+    /// 見ていたところから続ける。無い番号（ファイルが短くなった）なら、最初から渡す。
+    #[test]
+    fn starts_from_the_given_frame() {
+        for (first, expected) in [(3, [3, 4, 0, 1]), (4, [4, 0, 1, 2]), (9, [0, 1, 2, 3])] {
+            let source = AnimSource {
+                bytes: Arc::new(gif(5)),
+                kind: AnimKind::Gif,
+            };
+            let mut stream =
+                AnimStream::start(source, egui::Context::default(), Some(first), solid);
+            assert!(stream.is_untouched());
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                assert!(stream.wait_ready(Duration::from_secs(5)));
+                let f = stream.try_next().ok().unwrap();
+                assert_eq!(f.images[0].pixels()[0].r(), f.index as u8 * 10);
+                seen.push(f.index);
+            }
+            assert_eq!(seen, expected);
+        }
     }
 
     fn solid(img: RgbaImage) -> Vec<ColorImage> {
@@ -595,7 +637,7 @@ mod tests {
             kind: AnimKind::Gif,
         };
         // 再生の基準を 1 秒前にして、はじめから大きく遅れている状態を作る。
-        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         stream.set_keep_time(true);
         let now = Instant::now();
         stream.sync(Duration::from_millis(1000), now);
@@ -623,7 +665,7 @@ mod tests {
             bytes: Arc::new(gif(5)),
             kind: AnimKind::Gif,
         };
-        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         // 時間を優先しないなら、大きく遅れていても1枚も飛ばさない。
         stream.sync(Duration::from_secs(10), Instant::now());
         let mut seen = Vec::new();
@@ -643,7 +685,7 @@ mod tests {
             bytes: Arc::new(gif(5)),
             kind: AnimKind::Gif,
         };
-        let mut stream = AnimStream::start(source, egui::Context::default(), solid);
+        let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         stream.set_keep_time(true);
         stream.sync(Duration::ZERO, Instant::now());
         // 別の画像を見ている間（表示されないまま）、読むスレッドは先へ進む。

@@ -230,7 +230,6 @@ mod os {
 mod os {
     use std::ffi::OsString;
     use std::fs::{File, OpenOptions};
-    use std::io::Write;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::path::{Path, PathBuf};
@@ -297,8 +296,9 @@ mod os {
                 return;
             }
             let _ = on(&mut server);
-            // 相手が読み終えるまで待ってから切る。
-            let _ = server.flush();
+            // 相手が返事を読み終えるまで待ってから切る（FlushFileBuffers）。先に切ると返事が失われ、
+            // 相手が同じものをもう一度渡してくる。`flush` は、Windows の File では何もしない。
+            let _ = server.sync_all();
             // SAFETY: 上と同じ。
             let _ = unsafe { DisconnectNamedPipe(handle) };
         }
@@ -373,6 +373,12 @@ mod tests {
                 Start::HandedOver
             ));
             assert_eq!(wait(&inbox), handover(path));
+        }
+        // 続けて渡しても、返事が失われて二重に届くことがない。
+        for i in 0..200 {
+            let sent = handover(&format!("{i}.png"));
+            assert!(matches!(start_at(&name, &sent), Start::HandedOver));
+            assert_eq!(wait(&inbox), sent);
         }
         let empty = Handover {
             path: None,

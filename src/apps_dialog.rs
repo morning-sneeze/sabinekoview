@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use egui::{Vec2, vec2};
 
 use crate::apps::{self, APPS, App, Send, WindowState};
+use crate::drop_zone::{self, State};
+use crate::file_list::is_image_path;
 use crate::i18n::I18n;
 use crate::settings_dialog::{Outcome, buttons, row, tabbed, with_hint};
 
@@ -31,6 +33,11 @@ impl AppsDialog {
 
     pub fn apps(&self) -> &[App; APPS] {
         &self.draft
+    }
+
+    /// ドロップされたものを、実行ファイルとして受け取れるか。
+    pub fn accepts(path: &Path) -> bool {
+        path.is_file() && !is_image_path(path)
     }
 
     /// 選んだ実行ファイルや、ドロップされた実行ファイルを入れる。
@@ -97,6 +104,15 @@ impl AppsDialog {
                 text(ui, &mut app.command, usize::MAX);
                 self.browse |= ui.button(t("transfer-browse")).clicked();
             });
+        });
+        let hovered = drop_zone::hovered(ui.ctx());
+        let state = State::of(hovered.as_deref(), Self::accepts);
+        let key = match state {
+            State::Reject => "apps-drop-reject",
+            _ => "apps-drop",
+        };
+        with_hint(ui, &t("apps-command-note"), |ui| {
+            row(ui, "", |ui| drop_zone::zone(ui, FIELD_WIDTH, state, t(key)));
         });
         with_hint(ui, &t("apps-send-note"), |ui| {
             row(ui, &t("apps-send"), |ui| {

@@ -7,6 +7,7 @@ use egui::{Event, Key, Modifiers, MouseWheelUnit, Vec2, vec2};
 
 use crate::app::{WARN_COLOR, dialog_frame};
 use crate::command::Transfer;
+use crate::drop_zone::{self, State};
 use crate::file_ops::{self, BadName, Failure, Job};
 use crate::i18n::I18n;
 use crate::settings::{REGISTERED_FOLDERS, TransferSettings};
@@ -283,6 +284,18 @@ impl TransferDialog {
                     }
                 });
             }
+            // どのファイルも、そのフォルダーを行き先として受け取れる。
+            let hovered = drop_zone::hovered(ctx).filter(|_| enabled);
+            let state = State::of(hovered.as_deref(), |_| true);
+            let slot = (self.slot + 1).to_string();
+            let text = if self.draft.use_registered {
+                i18n.tr_args("transfer-drop-slot", &[("slot", &slot)])
+            } else {
+                t("transfer-drop")
+            };
+            ui.add_enabled_ui(enabled, |ui| {
+                drop_zone::zone(ui, FOLDER_WIDTH, state, text);
+            });
             ui.small(t("transfer-note"));
             ui.add_space(SPACING);
             ui.checkbox(&mut self.draft.confirm, t("transfer-confirm"));

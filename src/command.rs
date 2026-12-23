@@ -123,6 +123,8 @@ pub enum Action {
     ToggleLinearLight,
     SetMethod(MethodSlot, Method),
     ToggleAnimKeepTime,
+    /// ほかの画像から戻ってきたとき、アニメーションを続きから（オフなら先頭から）再生する。
+    SetAnimResume(bool),
     /// アニメーションの一時停止・再開。
     ToggleAnimPause,
     /// 一時停止して、次のフレーム・前のフレームを出す。
