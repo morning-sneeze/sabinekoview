@@ -205,6 +205,7 @@ fn run(
     }
     let key = ScaleKey {
         path: picture.path,
+        version: 0,
         params,
     };
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);

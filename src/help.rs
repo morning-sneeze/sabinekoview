@@ -26,6 +26,7 @@ pub enum Topic {
     Transfer,
     Apps,
     Print,
+    Save,
     SettingsView,
     SettingsBackground,
     SettingsFileName,
@@ -33,6 +34,7 @@ pub enum Topic {
     SettingsMove,
     SettingsList,
     SettingsFiles,
+    SettingsEdit,
     SettingsManga,
     SettingsFont,
     Keys,
@@ -51,6 +53,7 @@ impl Topic {
             Topic::Transfer => "transfer",
             Topic::Apps => "apps",
             Topic::Print => "print",
+            Topic::Save => "save",
             Topic::SettingsView => "settings-view",
             Topic::SettingsBackground => "settings-background",
             Topic::SettingsFileName => "settings-filename",
@@ -58,6 +61,7 @@ impl Topic {
             Topic::SettingsMove => "settings-move",
             Topic::SettingsList => "settings-list",
             Topic::SettingsFiles => "settings-files",
+            Topic::SettingsEdit => "settings-edit",
             Topic::SettingsManga => "settings-manga",
             Topic::SettingsFont => "settings-font",
             Topic::Keys => "keys",
@@ -405,7 +409,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 19] = [
+    const TOPICS: [Topic; 21] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -413,6 +417,7 @@ mod tests {
         Topic::Transfer,
         Topic::Apps,
         Topic::Print,
+        Topic::Save,
         Topic::SettingsView,
         Topic::SettingsBackground,
         Topic::SettingsFileName,
@@ -420,6 +425,7 @@ mod tests {
         Topic::SettingsMove,
         Topic::SettingsList,
         Topic::SettingsFiles,
+        Topic::SettingsEdit,
         Topic::SettingsManga,
         Topic::SettingsFont,
         Topic::Keys,

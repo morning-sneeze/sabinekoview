@@ -43,6 +43,8 @@ impl Source {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ScaleKey {
     pub path: PathBuf,
+    /// 編集した画像の、どの段階のものか（ファイルのままなら 0）。
+    pub version: u64,
     pub params: Params,
 }
 

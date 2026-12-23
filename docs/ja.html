@@ -69,6 +69,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#transfer">移動とコピー</a></li>
 <li class="sub"><a href="#apps">他のアプリの設定</a></li>
 <li class="sub"><a href="#bookmarks">しおり</a></li>
+<li><a href="#edit">画像を編集する</a></li>
+<li class="sub"><a href="#save">保存する</a></li>
 <li><a href="#wallpaper">壁紙にする</a></li>
 <li><a href="#print">印刷する</a></li>
 <li><a href="#settings">設定の画面</a></li>
@@ -79,6 +81,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#settings-move">移動</a></li>
 <li class="sub"><a href="#settings-list">ファイルリスト</a></li>
 <li class="sub"><a href="#settings-files">ファイル操作</a></li>
+<li class="sub"><a href="#settings-edit">編集と保存</a></li>
 <li class="sub"><a href="#settings-manga">漫画モード</a></li>
 <li class="sub"><a href="#settings-font">フォント</a></li>
 <li><a href="#input">キーとマウスの設定</a></li>
@@ -196,6 +199,25 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>名前を変更</td><td>しおりの名前を変えます。ファイルの名前は変わりません。</td></tr>
 <tr><td>外す</td><td>しおりを外します。ファイルは消えません。</td></tr>
 </tbody></table>
+<h2 id="edit">画像を編集する</h2>
+<p>表示中の画像の向きなどを変えて、保存できます。保存するまで、元のファイルは変わりません。</p>
+<ul>
+<li>「画像」のメニューから、左右への回転と、上下・左右の反転ができます。</li>
+<li>「編集 &gt; 元に戻す」で、変える前に戻します。戻したものは「やり直し」でもう一度行えます。戻れる回数は、設定の画面で変えられます。</li>
+<li>変更があるときは、ウィンドウの題名に〈変更あり〉と出ます。保存しないで別の画像に移ろうとすると、保存するかを確認します。ただし、90° の回転と反転だけのときは、確認しません。</li>
+<li>アニメーションを変えると、表示中のフレームだけの、動かない画像になります。</li>
+</ul>
+<h3 id="save">保存する</h3>
+<p>「ファイル &gt; 上書き保存」は、元のファイルを今の画像に置き換えます。「ファイル &gt; 名前を付けて保存」は、形式と画質などを選んで、別のファイルに保存します。</p>
+<p>書庫の中の画像、アニメーション、見開き、JPEG XL と SVG には上書きできないので、「上書き保存」を選んでも、別のファイルに保存します。</p>
+<table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
+<tr><td>形式</td><td>写真には JPEG、図や画面の写しには PNG か WebP が向いています。保存する場所を選ぶ画面で別の形式の拡張子を付けると、その形式で保存します。</td></tr>
+<tr><td>画質</td><td>JPEG の画質です。大きいほどきれいで、ファイルも大きくなります。</td></tr>
+<tr><td>圧縮レベル</td><td>PNG のファイルをどれだけ小さくするかです。画質は変わりません。</td></tr>
+<tr><td>透明な部分</td><td>透明な部分を残すか、色で塗るかを選びます。JPEG と BMP には透明な部分を残せないので、決めた色で塗ります。</td></tr>
+<tr><td>撮影の情報（Exif）とコメントを引き継ぐ</td><td>撮影の日時や場所を残すかを選びます。インターネットに出す画像では、外しておくと安心です。</td></tr>
+<tr><td>ファイルの更新日時を変えない</td><td>ファイルの更新日時を、元のファイルと同じにします。</td></tr>
+</tbody></table>
 <h2 id="wallpaper">壁紙にする</h2>
 <p>「その他 &gt; 壁紙にする」で、表示中の画像を壁紙にします。Linux では、デスクトップによっては置き方を選べません。そのときは、デスクトップの設定で変えてください。</p>
 <p>壁紙の画像は、設定ファイルと同じフォルダーに置きます。「設定した壁紙を外す」を選ぶと、壁紙をなくして背景の色だけにし、この画像も消します。今の壁紙がほかの画像なら、壁紙はそのままにして、残っている画像だけを消します。Linux では、デスクトップによっては外せません。そのときは、デスクトップの設定で変えてください。</p>
@@ -267,6 +289,14 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>削除や移動をしたら、次のファイルを表示する</td><td>オンなら、画像を見ながら続けて整理できます。</td></tr>
 <tr><td>名前を変えたら、並べ直す</td><td>外すと、一覧を更新するまで、元の場所に置いたままにします。</td></tr>
 </tbody></table>
+<h3 id="settings-edit">編集と保存</h3>
+<table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
+<tr><td>上書きする前に確認する</td><td>元のファイルに上書きする前に確認します。外すと、すぐに上書きします。</td></tr>
+<tr><td>保存の設定の画面を毎回出す</td><td>上書きするたびに、画質などを選びます。</td></tr>
+<tr><td>前に保存したフォルダーから始める</td><td>「名前を付けて保存」で、前に保存したフォルダーから始めます。画像を1つのフォルダーに集めるときに便利です。</td></tr>
+<tr><td>保存するかを確認する</td><td>外すと、保存していない変更を、確認せずに捨てます。</td></tr>
+<tr><td>戻れる回数 / 使うメモリの上限</td><td>どちらかの上限を超えたら、古いものから順に戻れなくなります。</td></tr>
+</tbody></table>
 <h3 id="settings-manga">漫画モード</h3>
 <table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
 <tr><td>つなげる前に、1枚ずつ回転オプションの処理をする</td><td>外すと、2枚をつなげたあとの画像を回転します。</td></tr>
@@ -309,6 +339,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
 <tr><td>開く</td><td>O</td></tr>
 <tr><td>再読み込み</td><td>Shift+R</td></tr>
+<tr><td>上書き保存</td><td>Ctrl+S</td></tr>
+<tr><td>名前を付けて保存</td><td>S</td></tr>
 <tr><td>名前を変更</td><td>F2</td></tr>
 <tr><td>移動</td><td>F7</td></tr>
 <tr><td>コピー</td><td>F8</td></tr>
@@ -337,10 +369,21 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <h3>編集</h3>
 <div class="keys">
 <table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>元に戻す</td><td>Ctrl+Z</td></tr>
+<tr><td>やり直し</td><td>Ctrl+Y / Ctrl+Shift+Z</td></tr>
 <tr><td>ファイル名</td><td>Ctrl+N</td></tr>
 <tr><td>フルパス</td><td>Ctrl+Shift+N</td></tr>
 <tr><td>フォルダー名</td><td>Alt+N</td></tr>
 <tr><td>フォルダーのパス</td><td>Shift+Alt+N</td></tr>
+</tbody></table>
+</div>
+<h3>画像</h3>
+<div class="keys">
+<table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
+<tr><td>左に回転</td><td>L</td></tr>
+<tr><td>右に回転</td><td>R</td></tr>
+<tr><td>上下反転</td><td>V</td></tr>
+<tr><td>左右反転</td><td>H</td></tr>
 </tbody></table>
 </div>
 <h3>リスト</h3>

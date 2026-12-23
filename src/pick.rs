@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use crate::archive::ARCHIVE_EXTENSIONS;
 use crate::file_list::IMAGE_EXTENSIONS;
 use crate::i18n::I18n;
+use crate::save::Format;
 
 /// 何を選ぶか。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub enum Purpose {
     Destination,
     /// 登録するアプリ。
     Program,
+    /// 画像を保存するファイル。はじめに入れておく名前と、形式。
+    Save { name: String, format: Format },
 }
 
 /// 出している画面。別のスレッドで待つので、その間も表示は止まらない。
@@ -38,7 +41,7 @@ impl Picker {
         if let Some(dir) = start {
             dialog = dialog.set_directory(dir);
         }
-        let title = match purpose {
+        let title = match &purpose {
             Purpose::Open => {
                 dialog = dialog
                     .add_filter(i18n.tr("open-filter-images"), &extensions())
@@ -57,15 +60,25 @@ impl Picker {
                 }
                 "apps-browse-title"
             }
+            Purpose::Save { name, format } => {
+                // 選んだ形式を先頭に。ほかの形式の拡張子を付けてもよい。
+                dialog = dialog
+                    .set_file_name(name)
+                    .add_filter(format.label(), &both_cases(format.extensions()));
+                for f in Format::ALL.iter().filter(|f| *f != format) {
+                    dialog = dialog.add_filter(f.label(), &both_cases(f.extensions()));
+                }
+                "save-as-title"
+            }
         };
         let dialog = dialog.set_title(i18n.tr(title));
         let (tx, rx) = channel();
-        let (ctx, folder) = (ctx.clone(), purpose == Purpose::Destination);
+        let (ctx, what) = (ctx.clone(), purpose.clone());
         std::thread::spawn(move || {
-            let picked = if folder {
-                dialog.pick_folder()
-            } else {
-                dialog.pick_file()
+            let picked = match what {
+                Purpose::Destination => dialog.pick_folder(),
+                Purpose::Save { .. } => dialog.save_file(),
+                Purpose::Open | Purpose::Program => dialog.pick_file(),
             };
             let _ = tx.send(picked);
             ctx.request_repaint();
@@ -83,9 +96,14 @@ impl Picker {
     }
 }
 
-/// 「画像と書庫」として見せる拡張子。Linux では大文字と小文字を区別するので、両方を渡す。
+/// 「画像と書庫」として見せる拡張子。
 fn extensions() -> Vec<String> {
-    let known = || IMAGE_EXTENSIONS.iter().chain(ARCHIVE_EXTENSIONS);
+    both_cases(&[IMAGE_EXTENSIONS, ARCHIVE_EXTENSIONS].concat())
+}
+
+/// Linux では大文字と小文字を区別するので、両方を渡す。
+fn both_cases(extensions: &[&str]) -> Vec<String> {
+    let known = || extensions.iter();
     let lower = known().map(|e| e.to_string());
     if cfg!(windows) {
         return lower.collect();

@@ -69,6 +69,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#transfer">Moving and copying</a></li>
 <li class="sub"><a href="#apps">App settings</a></li>
 <li class="sub"><a href="#bookmarks">Bookmarks</a></li>
+<li><a href="#edit">Editing images</a></li>
+<li class="sub"><a href="#save">Saving</a></li>
 <li><a href="#wallpaper">Setting the wallpaper</a></li>
 <li><a href="#print">Printing</a></li>
 <li><a href="#settings">Settings</a></li>
@@ -79,6 +81,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#settings-move">Moving</a></li>
 <li class="sub"><a href="#settings-list">File list</a></li>
 <li class="sub"><a href="#settings-files">File operations</a></li>
+<li class="sub"><a href="#settings-edit">Edit and save</a></li>
 <li class="sub"><a href="#settings-manga">Manga mode</a></li>
 <li class="sub"><a href="#settings-font">Font</a></li>
 <li><a href="#input">Key and mouse settings</a></li>
@@ -196,6 +199,25 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Rename</td><td>Changes the name of the bookmark. The name of the file does not change.</td></tr>
 <tr><td>Remove</td><td>Removes the bookmark. The file is not deleted.</td></tr>
 </tbody></table>
+<h2 id="edit">Editing images</h2>
+<p>You can turn and flip the current image and save it. The original file does not change until you save.</p>
+<ul>
+<li>The "Image" menu rotates the image left or right and flips it vertically or horizontally.</li>
+<li>"Edit &gt; Undo" goes back to the image before a change, and "Redo" does the change again. You can set the number of steps in the settings.</li>
+<li>While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.</li>
+<li>An animation becomes a still image of the current frame when you change it.</li>
+</ul>
+<h3 id="save">Saving</h3>
+<p>"File &gt; Save" replaces the original file with the current image. "File &gt; Save as" lets you choose the format and quality and saves another file.</p>
+<p>Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.</p>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Format</td><td>JPEG is good for photos, and PNG or WebP for drawings and screenshots. If you type the extension of another format when you choose the place, that format is used.</td></tr>
+<tr><td>Quality</td><td>The quality of a JPEG. Higher values look better and make larger files.</td></tr>
+<tr><td>Compression level</td><td>How small a PNG file is made. The quality is the same.</td></tr>
+<tr><td>Transparent areas</td><td>Keeps the transparent areas or fills them with a color. JPEG and BMP can't keep them, so they are filled.</td></tr>
+<tr><td>Keep the photo information (Exif) and comments</td><td>Whether to keep when and where a photo was taken. Turn it off for images that you put on the internet.</td></tr>
+<tr><td>Keep the modified date of the file</td><td>Gives the new file the same modified date as the original file.</td></tr>
+</tbody></table>
 <h2 id="wallpaper">Setting the wallpaper</h2>
 <p>"Other &gt; Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.</p>
 <p>The wallpaper image is kept in the same folder as the settings file. "Remove the wallpaper set here" removes the wallpaper, leaves only the background color, and deletes this image. If the current wallpaper is another image, it stays as it is and only the leftover image is deleted. On Linux, some desktops do not let the app remove the wallpaper. In that case, change it in the desktop settings.</p>
@@ -267,6 +289,14 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Show the next file after deleting or moving</td><td>Lets you go on sorting while you view the images.</td></tr>
 <tr><td>Sort again after renaming</td><td>If this is off, the file stays where it was until the list is refreshed.</td></tr>
 </tbody></table>
+<h3 id="settings-edit">Edit and save</h3>
+<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Ask before overwriting</td><td>Asks before the original file is overwritten. If this is off, it is overwritten at once.</td></tr>
+<tr><td>Always show the save options</td><td>Lets you choose the quality and so on each time you overwrite.</td></tr>
+<tr><td>Start from the last folder</td><td>"Save as" starts from the folder used last time. Useful when you collect images in one folder.</td></tr>
+<tr><td>Ask whether to save</td><td>If this is off, unsaved changes are discarded without asking.</td></tr>
+<tr><td>Number of steps / Memory limit</td><td>When either limit is reached, the oldest steps are dropped.</td></tr>
+</tbody></table>
 <h3 id="settings-manga">Manga mode</h3>
 <table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
 <tr><td>Apply the rotation option to each page before joining</td><td>If this is off, the two pages are joined first and then rotated.</td></tr>
@@ -309,6 +339,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Open</td><td>O</td></tr>
 <tr><td>Reload</td><td>Shift+R</td></tr>
+<tr><td>Save</td><td>Ctrl+S</td></tr>
+<tr><td>Save as</td><td>S</td></tr>
 <tr><td>Rename</td><td>F2</td></tr>
 <tr><td>Move</td><td>F7</td></tr>
 <tr><td>Copy</td><td>F8</td></tr>
@@ -337,10 +369,21 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <h3>Edit</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Undo</td><td>Ctrl+Z</td></tr>
+<tr><td>Redo</td><td>Ctrl+Y / Ctrl+Shift+Z</td></tr>
 <tr><td>File name</td><td>Ctrl+N</td></tr>
 <tr><td>Full path</td><td>Ctrl+Shift+N</td></tr>
 <tr><td>Folder name</td><td>Alt+N</td></tr>
 <tr><td>Folder path</td><td>Shift+Alt+N</td></tr>
+</tbody></table>
+</div>
+<h3>Image</h3>
+<div class="keys">
+<table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
+<tr><td>Rotate left</td><td>L</td></tr>
+<tr><td>Rotate right</td><td>R</td></tr>
+<tr><td>Flip vertically</td><td>V</td></tr>
+<tr><td>Flip horizontally</td><td>H</td></tr>
 </tbody></table>
 </div>
 <h3>List</h3>

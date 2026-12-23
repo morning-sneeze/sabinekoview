@@ -123,6 +123,8 @@ pub struct FrameTextures {
 /// 読み込んだ画像。
 pub struct LoadedImage {
     pub path: PathBuf,
+    /// 編集した画像の、どの段階のものか（ファイルのままなら 0）。
+    pub version: u64,
     /// 漫画モードで、つなげて見開きにした相手（次のファイル）。
     pub partner: Option<PathBuf>,
     /// 相手が読めず、1枚だけになった。
@@ -567,7 +569,7 @@ fn is_large(width: u32, height: u32) -> bool {
 }
 
 /// 壊れたファイルでデコーダーがパニックしても、読み込みのスレッドは残す。
-fn catch_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn catch_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
         .unwrap_or_else(|_| Err("decoder panicked".into()))
 }
@@ -769,13 +771,16 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
     let scaled = resizer.finish()?;
     let key = ScaleKey {
         path: req.path.clone(),
+        version: 0,
         params,
     };
     let prescaled = scaler::upload(ctx, &scaled, key);
     drop(scaled);
     let levels = build_levels(RgbaImage::from_raw(w, h, base)?, opaque);
+    let texture_options = req.options.texture_options;
     Some(LoadedImage {
         path: req.path.clone(),
+        version: 0,
         partner: None,
         partner_failed: false,
         width,
@@ -784,14 +789,14 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
         format: "PNG".into(),
         truncated: false,
         frames: vec![FrameTextures {
-            textures: upload_levels(ctx, req, base_level, &levels),
+            textures: upload_levels(ctx, &req.path, texture_options, base_level, &levels),
             delay: Duration::ZERO,
         }],
         source: None,
         stream: None,
         shown_frame: 0,
         start_at: None,
-        texture_options: req.options.texture_options,
+        texture_options,
         base_level,
         prescaled: Some(prescaled),
         file_size: meta.len,
@@ -805,11 +810,12 @@ fn load_banded(ctx: &egui::Context, req: &Request) -> Option<LoadedImage> {
 /// 縮めた段をテクスチャにする。`levels` の最初が段 `first` にあたる。
 fn upload_levels<L: std::ops::Deref<Target = RgbaImage>>(
     ctx: &egui::Context,
-    req: &Request,
+    path: &Path,
+    options: TextureOptions,
     first: usize,
     levels: impl IntoIterator<Item = L>,
 ) -> Vec<TextureHandle> {
-    let name = req.path.to_string_lossy();
+    let name = path.to_string_lossy();
     levels
         .into_iter()
         .enumerate()
@@ -817,7 +823,7 @@ fn upload_levels<L: std::ops::Deref<Target = RgbaImage>>(
             let size = [l.width() as usize, l.height() as usize];
             let color = ColorImage::from_rgba_unmultiplied(size, l.as_raw());
             let name = format!("{name}#{}", first + i);
-            ctx.load_texture(name, color, req.options.texture_options)
+            ctx.load_texture(name, color, options)
         })
         .collect()
 }
@@ -867,7 +873,8 @@ fn load(
         .unwrap_or(levels.len() - 1);
     let textures = upload_levels(
         ctx,
-        req,
+        &req.path,
+        req.options.texture_options,
         base_level,
         levels[base_level..].iter().map(|l| &**l),
     );
@@ -878,6 +885,7 @@ fn load(
         Some(prescale) if !animated => prescale(width, height).map(|params| {
             let key = ScaleKey {
                 path: req.path.clone(),
+                version: 0,
                 params,
             };
             scaler::run(ctx, &source, key)
@@ -909,6 +917,7 @@ fn load(
     }
     Ok(LoadedImage {
         path: req.path.clone(),
+        version: 0,
         partner,
         partner_failed,
         width,
@@ -933,6 +942,94 @@ fn load(
         has_alpha: !opaque,
         load_time: prepared.time + start.elapsed(),
     })
+}
+
+/// 編集した画像を表示するために、元の画像から受け継ぐもの。
+#[derive(Clone)]
+pub struct Look {
+    pub path: PathBuf,
+    pub partner: Option<PathBuf>,
+    pub format: String,
+    pub file_size: u64,
+    pub modified: Option<SystemTime>,
+    pub bits_per_pixel: u16,
+    pub load_time: Duration,
+}
+
+impl LoadedImage {
+    pub fn look(&self) -> Look {
+        Look {
+            path: self.path.clone(),
+            partner: self.partner.clone(),
+            format: self.format.clone(),
+            file_size: self.file_size,
+            modified: self.modified,
+            bits_per_pixel: self.bits_per_pixel,
+            load_time: self.load_time,
+        }
+    }
+}
+
+/// 編集した画素（sRGB）を、表示できるようにする。画面用の拡大縮小まで済ませる。
+pub fn from_pixels(
+    ctx: &egui::Context,
+    look: Look,
+    version: u64,
+    image: Arc<RgbaImage>,
+    options: &LoadOptions,
+    prescale: &PrescaleFn,
+) -> LoadedImage {
+    let (width, height) = image.dimensions();
+    let opaque = is_opaque(&image);
+    let source = Source::Pixels(image.clone());
+    let smaller = smaller_levels(&image, opaque);
+    let levels: Vec<Arc<RgbaImage>> = std::iter::once(image)
+        .chain(smaller.into_iter().map(Arc::new))
+        .collect();
+    let max = options.max_texture_side as u32;
+    let base_level = levels
+        .iter()
+        .position(|l| uploads_original(l.width(), l.height(), max))
+        .unwrap_or(levels.len() - 1);
+    let texture_options = options.texture_options;
+    let shown = levels[base_level..].iter().map(|l| &**l);
+    let textures = upload_levels(ctx, &look.path, texture_options, base_level, shown);
+    let prescaled = prescale(width, height).map(|params| {
+        let path = look.path.clone();
+        let key = ScaleKey {
+            path,
+            version,
+            params,
+        };
+        scaler::run(ctx, &source, key)
+    });
+    LoadedImage {
+        path: look.path,
+        version,
+        partner: look.partner,
+        partner_failed: false,
+        width,
+        height,
+        quarter_turns: 0,
+        format: look.format,
+        truncated: false,
+        frames: vec![FrameTextures {
+            textures,
+            delay: Duration::ZERO,
+        }],
+        source: Some(source),
+        stream: None,
+        shown_frame: 0,
+        start_at: None,
+        texture_options,
+        base_level,
+        prescaled,
+        file_size: look.file_size,
+        modified: look.modified,
+        bits_per_pixel: look.bits_per_pixel,
+        has_alpha: !opaque,
+        load_time: look.load_time,
+    }
 }
 
 /// 時計回りに `turns` 回、90° 回す。

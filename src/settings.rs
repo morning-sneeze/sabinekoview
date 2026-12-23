@@ -10,9 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::app_info;
 use crate::apps::App;
+use crate::edit::EditSettings;
 use crate::file_list::{ListRules, SortKey};
 use crate::print::PrintSettings;
 use crate::resample::Method;
+use crate::save::SaveSettings;
 use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
@@ -354,6 +356,8 @@ pub struct Settings {
     pub slide: SlideSettings,
     pub print: PrintSettings,
     pub files: FileSettings,
+    pub save: SaveSettings,
+    pub edit: EditSettings,
     pub thumbnails: ThumbSettings,
     /// 「他のアプリで開く」のアプリ。空なら初期状態。
     pub apps: Vec<App>,
@@ -561,6 +565,8 @@ impl Default for Settings {
             slide: SlideSettings::default(),
             print: PrintSettings::default(),
             files: FileSettings::default(),
+            save: SaveSettings::default(),
+            edit: EditSettings::default(),
             thumbnails: ThumbSettings::default(),
             apps: Vec::new(),
             hover_scroll: false,

@@ -27,12 +27,13 @@ enum Tab {
     Move,
     List,
     Files,
+    Edit,
     Manga,
     Font,
 }
 
 impl Tab {
-    const ALL: [Tab; 9] = [
+    const ALL: [Tab; 10] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
@@ -40,6 +41,7 @@ impl Tab {
         Tab::Move,
         Tab::List,
         Tab::Files,
+        Tab::Edit,
         Tab::Manga,
         Tab::Font,
     ];
@@ -53,6 +55,7 @@ impl Tab {
             Tab::Move => "settings-tab-move",
             Tab::List => "settings-tab-list",
             Tab::Files => "settings-tab-files",
+            Tab::Edit => "settings-tab-edit",
             Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
         }
@@ -67,6 +70,7 @@ impl Tab {
             Tab::Move => Topic::SettingsMove,
             Tab::List => Topic::SettingsList,
             Tab::Files => Topic::SettingsFiles,
+            Tab::Edit => Topic::SettingsEdit,
             Tab::Manga => Topic::SettingsManga,
             Tab::Font => Topic::SettingsFont,
         }
@@ -140,6 +144,12 @@ macro_rules! for_each_field {
             files.next_after_removal,
             files.move_to.confirm,
             files.copy_to.confirm,
+            save.confirm_overwrite,
+            save.overwrite_dialog,
+            save.confirm_unsaved,
+            save.keep_folder,
+            edit.undo_steps,
+            edit.undo_memory,
             manga.rotate_first,
             manga.heights,
             manga.fill_color,
@@ -269,6 +279,7 @@ impl SettingsDialog {
                     Tab::Move => self.move_tab(ui, i18n),
                     Tab::List => self.list_tab(ui, i18n),
                     Tab::Files => self.files_tab(ui, i18n),
+                    Tab::Edit => self.edit_tab(ui, i18n),
                     Tab::Manga => self.manga_tab(ui, i18n),
                     Tab::Font => self.font_tab(ui, i18n),
                 });
@@ -589,6 +600,42 @@ impl SettingsDialog {
                 &mut f.sort_after_rename,
                 t("settings-files-sort-after-rename"),
             );
+        });
+    }
+
+    fn edit_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let s = &mut self.draft.save;
+        ui.strong(t("menu-file-save"));
+        ui.checkbox(&mut s.confirm_overwrite, t("settings-save-confirm"));
+        with_hint(ui, &t("settings-save-dialog-note"), |ui| {
+            ui.checkbox(&mut s.overwrite_dialog, t("settings-save-dialog"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("menu-file-save-as"));
+        with_hint(ui, &t("settings-save-keep-folder-note"), |ui| {
+            ui.checkbox(&mut s.keep_folder, t("settings-save-keep-folder"));
+        });
+        ui.add_space(8.0);
+        ui.strong(t("settings-unsaved"));
+        with_hint(ui, &t("settings-unsaved-confirm-note"), |ui| {
+            ui.checkbox(&mut s.confirm_unsaved, t("settings-unsaved-confirm"));
+        });
+        ui.add_space(8.0);
+        let e = &mut self.draft.edit;
+        with_hint(ui, &t("settings-undo-note"), |ui| {
+            ui.strong(t("menu-edit-undo"));
+            row(ui, &t("settings-undo-steps"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut e.undo_steps)
+                        .range(0..=1000)
+                        .speed(0.1),
+                );
+            });
+            row(ui, &t("settings-undo-memory"), |ui| {
+                let memory = egui::DragValue::new(&mut e.undo_memory);
+                ui.add(memory.range(0..=65_536).speed(4.0).suffix(" MB"));
+            });
         });
     }
 

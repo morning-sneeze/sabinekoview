@@ -51,6 +51,15 @@ impl Files {
         self.picker.is_some()
     }
 
+    /// OS の画面を出す。もう出ていれば、何もしない。
+    pub fn pick(&mut self, purpose: Purpose, dir: Option<PathBuf>) -> bool {
+        let free = self.picker.is_none() && self.pick.is_none();
+        if free {
+            self.pick = Some((purpose, dir));
+        }
+        free
+    }
+
     pub fn cancel_deferred(&mut self) {
         self.deferred = None;
     }
@@ -452,6 +461,7 @@ impl SabiApp {
             self.apply_file_action(ctx, action);
         }
         self.follow_picker(ctx, frame);
+        self.edit_windows(ctx);
         self.apps_window(ctx);
         if let Some(mut confirm) = self.files.confirm.take() {
             match confirm.show(ctx, &self.i18n) {
@@ -548,6 +558,10 @@ impl SabiApp {
             return;
         };
         let purpose = self.files.picker.take().map(|p| p.purpose);
+        if let Some(Purpose::Save { .. }) = purpose {
+            self.place_chosen(ctx, picked);
+            return;
+        }
         let Some(path) = picked else { return };
         match purpose {
             Some(Purpose::Open) => self.open_path(ctx, &path),
@@ -561,7 +575,7 @@ impl SabiApp {
                     dialog.set_program(&path);
                 }
             }
-            None => {}
+            Some(Purpose::Save { .. }) | None => {}
         }
     }
 }
