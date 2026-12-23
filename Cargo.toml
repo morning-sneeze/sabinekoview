@@ -60,12 +60,15 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # GPU の準備を早めに始めるスレッドで使う（eframe も使っている小さな純Rustのクレート）。
 pollster = "1"
+# テンキーと、ウィンドウの枠の上のボタンを見分けるため、eframe が使っている winit の Windows 用の口を使う。
+winit = { version = "0.30", default-features = false }
 
 # Linux（X11）では、起動前にモニターの配置と作業領域を X サーバーに尋ねる（純Rust の x11rb。winit も使っている）。
 [target.'cfg(target_os = "linux")'.dependencies]

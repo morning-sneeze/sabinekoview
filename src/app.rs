@@ -15,6 +15,7 @@ use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
 use crate::assoc;
+use crate::command::{Action, Menu, MethodSlot, ScrollAmount, ScrollDir};
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated};
 use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
@@ -22,8 +23,12 @@ use crate::folder_watch::{self, FolderWatch, Scan};
 use crate::fonts;
 use crate::history;
 use crate::i18n::{I18n, Language};
+use crate::input_dialog::{InputDialog, InputTab};
 use crate::jump::{self, JumpDialog};
+use crate::keymap::{Keymap, Shortcut};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
+use crate::mouse::{self, Drag, Mouse, MouseMap};
+use crate::os_input::{self, OsInput};
 use crate::os_open;
 use crate::raise;
 use crate::resample::{Method, Params, Region};
@@ -74,6 +79,10 @@ pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
+/// ドラッグでズームするとき、1論理ピクセルあたりの倍率の変化（自然対数）。
+const DRAG_ZOOM_RATE: f32 = 0.005;
+/// ウィンドウが手前に来てからこの時間（秒）のうちに押したら、手前に出すためのクリックとみなす。
+const ACTIVATING_CLICK_SECONDS: f64 = 0.15;
 
 /// 履歴のメニューに出すフォルダーの場所の、長さの上限（文字数）。
 const HISTORY_LABEL_CHARS: usize = 60;
@@ -113,143 +122,6 @@ impl AssocDialog {
             status,
             checks,
             message: None,
-        }
-    }
-}
-
-/// メニューやキーから起こす操作。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Action {
-    Next,
-    Prev,
-    First,
-    Last,
-    SkipNext,
-    SkipPrev,
-    RandomFile,
-    Folder(FolderMove),
-    ShowJump,
-    /// 履歴の、この番号のフォルダーを開く。
-    OpenHistory(usize),
-    ClearHistory,
-    /// 表示中のファイルを読み直す。
-    Reload,
-    /// 一覧を読み直す。
-    RefreshList,
-    SetSort(SortKey),
-    /// 今のフォルダーを開いているエクスプローラーの並び順にする。
-    SortLikeExplorer,
-    ToggleSortReverse,
-    ToggleSortNatural,
-    ZoomIn,
-    ZoomOut,
-    ToggleOriginalFit,
-    OriginalSize,
-    FitToWindow,
-    Scroll(ScrollDir, ScrollAmount),
-    SetDisplayMode(DisplayMode),
-    SetFitOption(FitOption),
-    SetRotate(RotateOption),
-    ToggleZoomLock,
-    ToggleCenterImage,
-    ShowZoomDialog,
-    WindowRestore,
-    WindowMinimize,
-    WindowMaximize,
-    ToggleAlwaysOnTop,
-    ToggleCaption,
-    ToggleCenterWindow,
-    ToggleRestoreState,
-    ToggleCaptionFullPath,
-    ToggleFilenameFullscreen,
-    ToggleFilenameNoCaption,
-    ToggleHideCursor,
-    ToggleFullscreen,
-    LeaveFullscreen,
-    ToggleMenuBar,
-    ToggleStatusBar,
-    ToggleToolbar,
-    ToggleScrollBars,
-    ToggleToolbarCenter,
-    ToggleToolbarLarge,
-    ToggleAutoBars,
-    ToggleToolbarMinWidth,
-    ToggleInterpolate,
-    ToggleAnimate,
-    ToggleInterpolateOut,
-    ToggleLinearLight,
-    SetMethod(MethodSlot, Method),
-    ToggleAnimKeepTime,
-    /// アニメーションの一時停止・再開。
-    ToggleAnimPause,
-    /// 一時停止して、次のフレーム・前のフレームを出す。
-    AnimNextFrame,
-    AnimPrevFrame,
-    SetLanguage(LanguageSetting),
-    ShowAbout,
-    ShowSettings,
-    ShowAssoc,
-    Exit,
-}
-
-/// キーでスクロールする向き（見える範囲を動かす向き）。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum ScrollDir {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
-/// キーでスクロールする量。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum ScrollAmount {
-    /// 少し（表示領域の 1/10）
-    Small,
-    /// 表示領域の半分
-    Half,
-    /// 端まで
-    End,
-}
-
-/// 拡大縮小の方式を決める場面。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum MethodSlot {
-    WindowShrink,
-    WindowEnlarge,
-    FullscreenShrink,
-    FullscreenEnlarge,
-}
-
-impl MethodSlot {
-    const ALL: [(MethodSlot, &'static str); 4] = [
-        (MethodSlot::WindowShrink, "menu-method-window-shrink"),
-        (MethodSlot::WindowEnlarge, "menu-method-window-enlarge"),
-        (
-            MethodSlot::FullscreenShrink,
-            "menu-method-fullscreen-shrink",
-        ),
-        (
-            MethodSlot::FullscreenEnlarge,
-            "menu-method-fullscreen-enlarge",
-        ),
-    ];
-
-    fn get(self, s: &Settings) -> Method {
-        match self {
-            MethodSlot::WindowShrink => s.window_shrink,
-            MethodSlot::WindowEnlarge => s.window_enlarge,
-            MethodSlot::FullscreenShrink => s.fullscreen_shrink,
-            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge,
-        }
-    }
-
-    fn set(self, s: &mut Settings, m: Method) {
-        match self {
-            MethodSlot::WindowShrink => s.window_shrink = m,
-            MethodSlot::WindowEnlarge => s.window_enlarge = m,
-            MethodSlot::FullscreenShrink => s.fullscreen_shrink = m,
-            MethodSlot::FullscreenEnlarge => s.fullscreen_enlarge = m,
         }
     }
 }
@@ -471,6 +343,16 @@ pub struct SabiApp {
     list: FileList,
     /// フォルダーを見張る係。最初の画像を出してから作る（起動を遅らせないため）。
     folder_watch: Option<FolderWatch>,
+    keymap: Keymap,
+    mouse: Mouse,
+    mouse_map: MouseMap,
+    input_dialog: Option<InputDialog>,
+    /// 右クリックなどで出しているメニューと、その位置。
+    popup_menu: Option<(Menu, egui::Pos2)>,
+    /// ドラッグでズームしている間、高画質の縮小を作らない。
+    fast_zoom: bool,
+    /// ウィンドウが手前に来た時刻（秒）。
+    focused_at: f64,
     inbox: Option<Inbox>,
     /// エクスプローラーから開いたファイルと、そのとき手前にあったウィンドウ。並び順を読み始めたら None。
     from_explorer: Option<(PathBuf, u64)>,
@@ -549,6 +431,9 @@ impl SabiApp {
         origin: Origin,
     ) -> Self {
         let ctx = &cc.egui_ctx;
+        os_input::set_context(ctx);
+        let keymap = Keymap::new(&settings.input.keys);
+        let mouse_map = MouseMap::new(&settings.input.mouse);
         // ダークテーマはOSの設定によらず常に使う。タイトルバーもWindowsではダークにする。
         ctx.set_theme(egui::ThemePreference::Dark);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
@@ -602,6 +487,13 @@ impl SabiApp {
             prescale_mark: (None, 0.0),
             list: FileList::default(),
             folder_watch: None,
+            keymap,
+            mouse: Mouse::default(),
+            mouse_map,
+            input_dialog: None,
+            popup_menu: None,
+            fast_zoom: false,
+            focused_at: f64::NEG_INFINITY,
             inbox: origin.inbox,
             from_explorer: None,
             view_order_rx: None,
@@ -1474,6 +1366,9 @@ impl SabiApp {
             }
         }
 
+        if self.fast_zoom {
+            return false;
+        }
         let Some(source) = img.source.clone() else {
             // 元の画素を裏で読み直している。今すぐ要るので急がせる。
             self.loader.hurry_source();
@@ -1927,6 +1822,20 @@ impl SabiApp {
                 }
                 self.want_window_fit = true;
             }
+            Action::ToggleFitOriginal => {
+                let mut fit = self.fit();
+                fit.mode = DisplayMode::FitWindow;
+                let is_fit = self.image_size().is_some_and(|size| {
+                    let want = view::fit_scale(size, self.image_area.size(), &fit);
+                    self.current_scale() == Some(want)
+                });
+                let next = if is_fit {
+                    Action::OriginalSize
+                } else {
+                    Action::FitToWindow
+                };
+                self.apply(ctx, next);
+            }
             Action::OriginalSize => {
                 self.view.reset();
                 self.view.manual_zoom = Some(1.0);
@@ -1953,6 +1862,7 @@ impl SabiApp {
                     ScrollAmount::Small => len / 10.0,
                     ScrollAmount::Half => len / 2.0,
                     ScrollAmount::End => f32::INFINITY,
+                    ScrollAmount::Wheel => self.settings.input.wheel_scroll,
                 };
                 // 画像の位置は描くときに端で止まる。
                 match dir {
@@ -1961,6 +1871,20 @@ impl SabiApp {
                     ScrollDir::Left => self.view.pan.x += step(area.x),
                     ScrollDir::Right => self.view.pan.x -= step(area.x),
                 }
+            }
+            Action::ScrollTo(x, y) => {
+                let pan = |at: u8| match at {
+                    0 => f32::INFINITY,
+                    1 => 0.0,
+                    _ => f32::NEG_INFINITY,
+                };
+                self.view.pan = vec2(pan(x), pan(y));
+            }
+            Action::Popup(menu) => {
+                let pointer = ctx.input(|i| i.pointer.hover_pos());
+                let pos = pointer.unwrap_or(self.image_area.center());
+                self.popup_menu = Some((menu, pos));
+                egui::Popup::open_id(ctx, popup_id());
             }
             Action::SetDisplayMode(mode) => {
                 self.settings.display_mode = mode;
@@ -1992,6 +1916,8 @@ impl SabiApp {
                     self.end_dialog = None;
                 } else if self.jump_dialog.is_some() {
                     self.jump_dialog = None;
+                } else if self.input_dialog.is_some() {
+                    self.input_dialog = None;
                 } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
                 } else if self.assoc_dialog.is_some() {
@@ -2105,6 +2031,10 @@ impl SabiApp {
                     self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
                 }
             }
+            Action::ShowInput(tab) => match &mut self.input_dialog {
+                Some(dialog) => dialog.tab = tab,
+                None => self.input_dialog = Some(InputDialog::new(&self.settings.input, tab)),
+            },
             Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             // フォルダーを探すのに時間がかかっているときは、それをやめるだけにする。
             Action::Exit if self.folder_search.is_some() => self.folder_search = None,
@@ -2112,450 +2042,410 @@ impl SabiApp {
         }
     }
 
-    /// キー操作。既定の割り当ては MassiGra 0.45 に合わせる（キー設定は段階2）。
-    /// テンキーは egui では普通の数字キーと見分けられないので、テンキー専用の割り当て
-    /// （位置指定スクロール、Num0・Num. の前後）は今は入れていない。
-    fn keyboard_actions(&self, ctx: &egui::Context) -> Vec<Action> {
-        use ScrollAmount::{End, Half, Small};
-        use ScrollDir::{Down, Left, Right, Up};
-        let none = Modifiers::NONE;
-        let shift = Modifiers::SHIFT;
-        let ctrl = Modifiers::COMMAND;
-        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let bindings: &[(Modifiers, Key, Action)] = &[
-            // リスト
-            (none, Key::ArrowRight, Action::Next),
-            (none, Key::Space, Action::Next),
-            (none, Key::ArrowLeft, Action::Prev),
-            (none, Key::Backspace, Action::Prev),
-            (ctrl, Key::Home, Action::First),
-            (ctrl, Key::End, Action::Last),
-            (ctrl, Key::PageUp, Action::SkipPrev),
-            (ctrl, Key::PageDown, Action::SkipNext),
-            (ctrl, Key::M, Action::RandomFile),
-            (none, Key::F5, Action::RefreshList),
-            (none, Key::ArrowUp, Action::Folder(FolderMove::Prev)),
-            (none, Key::ArrowDown, Action::Folder(FolderMove::Next)),
-            (ctrl, Key::ArrowUp, Action::Folder(FolderMove::PrevSibling)),
-            (
-                ctrl,
-                Key::ArrowDown,
-                Action::Folder(FolderMove::NextSibling),
-            ),
-            (ctrl, Key::Backspace, Action::Folder(FolderMove::Parent)),
-            (none, Key::J, Action::ShowJump),
-            // スクロール
-            (shift, Key::ArrowLeft, Action::Scroll(Left, Small)),
-            (shift, Key::ArrowRight, Action::Scroll(Right, Small)),
-            (shift, Key::ArrowUp, Action::Scroll(Up, Small)),
-            (shift, Key::ArrowDown, Action::Scroll(Down, Small)),
-            (shift, Key::PageUp, Action::Scroll(Left, Half)),
-            (shift, Key::PageDown, Action::Scroll(Right, Half)),
-            (shift, Key::Home, Action::Scroll(Left, End)),
-            (shift, Key::End, Action::Scroll(Right, End)),
-            (none, Key::PageUp, Action::Scroll(Up, Half)),
-            (none, Key::PageDown, Action::Scroll(Down, Half)),
-            (none, Key::Home, Action::Scroll(Up, End)),
-            (none, Key::End, Action::Scroll(Down, End)),
-            // 表示
-            (none, Key::Plus, Action::ZoomIn),
-            (none, Key::Equals, Action::ZoomIn),
-            (none, Key::Semicolon, Action::ZoomIn),
-            (none, Key::Minus, Action::ZoomOut),
-            (shift, Key::Z, Action::ShowZoomDialog),
-            (shift, Key::L, Action::ToggleZoomLock),
-            (none, Key::Slash, Action::ToggleAnimPause),
-            (none, Key::Period, Action::AnimNextFrame),
-            (none, Key::Comma, Action::AnimPrevFrame),
-            (none, Key::G, Action::OriginalSize),
-            (none, Key::F, Action::FitToWindow),
-            (none, Key::Enter, Action::ToggleFullscreen),
-            (none, Key::M, Action::WindowMinimize),
-            (none, Key::P, Action::ShowSettings),
-            (ctrl_shift, Key::C, Action::ToggleCaption),
-            (ctrl_shift, Key::M, Action::ToggleMenuBar),
-            (ctrl_shift, Key::S, Action::ToggleStatusBar),
-            (ctrl_shift, Key::T, Action::ToggleToolbar),
-            (ctrl_shift, Key::L, Action::ToggleScrollBars),
-            // ファイル
-            (shift, Key::R, Action::Reload),
-            (none, Key::Escape, Action::Exit),
-        ];
-        // egui は余分な Shift・Alt を無視して照合するので、修飾キーの多い割り当てから試す
-        // （Shift+→ が「次のファイル」にならないように）。
-        let mut bindings = bindings.to_vec();
-        bindings.sort_by_key(|(m, _, _)| {
-            std::cmp::Reverse(u8::from(m.shift) + u8::from(m.command || m.ctrl) + u8::from(m.alt))
-        });
-        let mut actions = Vec::new();
-        // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
-        let typing = self.zoom_dialog.is_some()
+    /// ダイアログを開いていて、キーをそちらに渡すか。
+    fn is_typing(&self) -> bool {
+        self.zoom_dialog.is_some()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.assoc_dialog.is_some()
-            || self.settings_dialog.is_some();
+            || self.settings_dialog.is_some()
+            || self.input_dialog.is_some()
+    }
+
+    /// 押されたキーに割り当てられた機能（割り当ては keymap.rs）。
+    fn keyboard_actions(&mut self, ctx: &egui::Context) -> Vec<Action> {
+        let typing = self.is_typing();
+        let menu_open = egui::Popup::is_any_open(ctx);
+        let capturing = self.input_dialog.as_ref().is_some_and(|d| d.is_capturing());
+        os_input::set_enabled(!typing || capturing);
+
+        let mut actions = Vec::new();
+        let mut pressed = Vec::new();
+        for input in os_input::take() {
+            match input {
+                OsInput::Key(b) => {
+                    pressed.push(Shortcut::new(b, ctx.input(|i| i.modifiers)));
+                }
+                OsInput::FramePrev if !typing => actions.push(Action::Prev),
+                OsInput::FrameNext if !typing => actions.push(Action::Next),
+                OsInput::FramePrev | OsInput::FrameNext => {}
+            }
+        }
+        let keymap = &self.keymap;
         ctx.input_mut(|i| {
-            for (m, k, a) in &bindings {
+            i.events.retain(|e| {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = e
+                else {
+                    return true;
+                };
+                if capturing {
+                    pressed.push(Shortcut::new(os_input::button(*key), *modifiers));
+                    return false;
+                }
+                // メニューを開いている間は、矢印や Esc をメニューに渡す。
+                if menu_open {
+                    return true;
+                }
+                // ダイアログに入力している間は、Esc でダイアログだけを閉じる。
                 if typing {
-                    // ダイアログに入力している間は、Esc でダイアログだけを閉じる。
-                    if *k == Key::Escape && i.consume_key(*m, *k) {
+                    if *key == Key::Escape {
                         actions.push(Action::LeaveFullscreen);
                     }
-                    continue;
+                    return *key != Key::Escape;
                 }
-                let presses = i.count_and_consume_key(*m, *k);
-                // 描画が遅れてキー入力がたまっても、前後への移動は押した回数だけ進める。
-                let n = match a {
-                    Action::Next | Action::Prev | Action::SkipNext | Action::SkipPrev => presses,
-                    _ => presses.min(1),
-                };
-                actions.extend(std::iter::repeat_n(*a, n));
-            }
+                let shortcut = Shortcut::new(os_input::button(*key), *modifiers);
+                match keymap.action(shortcut) {
+                    Some(a) => {
+                        if !repeat || repeats(a) {
+                            actions.push(a);
+                        }
+                        false
+                    }
+                    None => true,
+                }
+            });
         });
+        if capturing {
+            // 修飾キーだけのものは飛ばして、組み合わせのキーを待つ。
+            let key = pressed.into_iter().find(|k| k.is_usable());
+            if let (Some(dialog), Some(key)) = (&mut self.input_dialog, key) {
+                dialog.capture(key, &self.i18n);
+            }
+        } else if !typing && !menu_open {
+            actions.extend(pressed.iter().filter_map(|k| self.keymap.action(*k)));
+        }
         actions
     }
 
-    fn menu_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let t = |k: &str| self.i18n.tr(k);
+    /// 文字の後ろに、その機能のキーを添える。
+    fn with_key(&self, text: String, action: Action) -> String {
+        match self.keymap.label(action) {
+            "" => text,
+            key => format!("{text}  ({key})"),
+        }
+    }
+
+    fn menu_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(t("menu-file"), |ui| {
-                let reload = egui::Button::new(t("menu-file-reload")).shortcut_text("Shift+R");
+            for menu in Menu::TOP {
+                self.submenu(ui, menu, actions);
+            }
+        });
+    }
+
+    /// 右クリックなどで、カーソルの位置に出すメニュー。
+    fn show_popup_menu(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let Some((menu, pos)) = self.popup_menu else {
+            return;
+        };
+        let layer = egui::LayerId::background();
+        egui::Popup::new(popup_id(), ctx.clone(), pos, layer)
+            .kind(egui::PopupKind::Menu)
+            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+            .style(egui::containers::menu::menu_style)
+            .gap(0.0)
+            .open_memory(None)
+            .show(|ui| self.menu_items(ui, menu, actions));
+        if !egui::Popup::is_id_open(ctx, popup_id()) {
+            self.popup_menu = None;
+        }
+    }
+
+    fn submenu(&self, ui: &mut egui::Ui, menu: Menu, actions: &mut Vec<Action>) {
+        ui.menu_button(self.i18n.tr(menu.label()), |ui| {
+            self.menu_items(ui, menu, actions);
+        });
+    }
+
+    /// メニューの中身。メニューバーと右クリックメニューで同じものを使う。
+    fn menu_items(&self, ui: &mut egui::Ui, menu: Menu, actions: &mut Vec<Action>) {
+        let t = |k: &str| self.i18n.tr(k);
+        let s = &self.settings;
+        // 項目。キーがあれば右に添える。
+        let button = |key: &str, action: Action| {
+            egui::Button::new(t(key)).shortcut_text(self.keymap.label(action).to_owned())
+        };
+        // オン・オフの項目。
+        let check = |ui: &mut egui::Ui, on: bool, key: &str, action: Action| {
+            let text = self.with_key(t(key), action);
+            ui.checkbox(&mut on.clone(), text)
+        };
+        match menu {
+            Menu::Root => {
+                for menu in Menu::TOP {
+                    self.submenu(ui, menu, actions);
+                }
+            }
+            Menu::File => {
+                let reload = button("menu-file-reload", Action::Reload);
                 if ui
                     .add_enabled(self.list.current().is_some(), reload)
                     .clicked()
                 {
                     actions.push(Action::Reload);
                 }
-                ui.menu_button(t("menu-file-history"), |ui| {
-                    if self.history.is_empty() {
-                        ui.add_enabled(false, egui::Button::new(t("history-empty")));
-                    }
-                    for (i, file) in self.history.iter().enumerate() {
-                        let dir = file.parent().unwrap_or(file);
-                        let label = history::shorten(dir, HISTORY_LABEL_CHARS);
-                        if ui.button(label).clicked() {
-                            actions.push(Action::OpenHistory(i));
-                        }
-                    }
-                    ui.separator();
-                    let clear = egui::Button::new(t("history-clear"));
-                    if ui.add_enabled(!self.history.is_empty(), clear).clicked() {
-                        actions.push(Action::ClearHistory);
-                    }
-                });
+                self.submenu(ui, Menu::History, actions);
                 ui.separator();
-                if ui
-                    .add(egui::Button::new(t("menu-file-exit")).shortcut_text("Esc"))
-                    .clicked()
-                {
+                if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
                     actions.push(Action::Exit);
                 }
-            });
-            ui.menu_button(t("menu-view"), |ui| {
-                ui.menu_button(t("menu-view-display-option"), |ui| {
-                    for (mode, key) in DisplayMode::ALL {
-                        if ui
-                            .radio(self.settings.display_mode == mode, t(key))
-                            .clicked()
-                        {
-                            actions.push(Action::SetDisplayMode(mode));
-                        }
-                    }
-                });
-                ui.menu_button(t("menu-view-fit-option"), |ui| {
-                    for (option, key) in FitOption::ALL {
-                        if ui
-                            .radio(self.settings.fit_option == option, t(key))
-                            .clicked()
-                        {
-                            actions.push(Action::SetFitOption(option));
-                        }
-                    }
-                });
-                ui.menu_button(t("menu-view-rotate-option"), |ui| {
-                    for (rotate, key) in RotateOption::ALL {
-                        if ui.radio(self.settings.rotate == rotate, t(key)).clicked() {
-                            actions.push(Action::SetRotate(rotate));
-                        }
-                    }
-                });
-                if ui
-                    .checkbox(
-                        &mut self.settings.center_image.clone(),
-                        t("menu-view-center-image"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleCenterImage);
+            }
+            Menu::History => {
+                if self.history.is_empty() {
+                    ui.add_enabled(false, egui::Button::new(t("history-empty")));
                 }
-                ui.separator();
-                for (key, action, shortcut) in [
-                    ("menu-view-zoom-in", Action::ZoomIn, "+"),
-                    ("menu-view-zoom-out", Action::ZoomOut, "-"),
-                    ("menu-view-zoom-dialog", Action::ShowZoomDialog, "Shift+Z"),
-                    ("menu-view-original-size", Action::OriginalSize, "G"),
-                    ("menu-view-fit-to-window", Action::FitToWindow, "F"),
-                    ("menu-view-fullscreen", Action::ToggleFullscreen, "Enter"),
-                ] {
+                for (i, file) in self.history.iter().enumerate() {
+                    let dir = file.parent().unwrap_or(file);
                     if ui
-                        .add(egui::Button::new(t(key)).shortcut_text(shortcut))
+                        .button(history::shorten(dir, HISTORY_LABEL_CHARS))
                         .clicked()
                     {
+                        actions.push(Action::OpenHistory(i));
+                    }
+                }
+                ui.separator();
+                let clear = egui::Button::new(t("history-clear"));
+                if ui.add_enabled(!self.history.is_empty(), clear).clicked() {
+                    actions.push(Action::ClearHistory);
+                }
+            }
+            Menu::View => {
+                for menu in [Menu::DisplayOption, Menu::FitOption, Menu::RotateOption] {
+                    self.submenu(ui, menu, actions);
+                }
+                let center = Action::ToggleCenterImage;
+                if check(ui, s.center_image, "menu-view-center-image", center).clicked() {
+                    actions.push(center);
+                }
+                ui.separator();
+                for (key, action) in [
+                    ("menu-view-zoom-in", Action::ZoomIn),
+                    ("menu-view-zoom-out", Action::ZoomOut),
+                    ("menu-view-zoom-dialog", Action::ShowZoomDialog),
+                    ("menu-view-original-size", Action::OriginalSize),
+                    ("menu-view-fit-to-window", Action::FitToWindow),
+                    ("menu-view-fullscreen", Action::ToggleFullscreen),
+                ] {
+                    if ui.add(button(key, action)).clicked() {
                         actions.push(action);
                     }
                 }
-                if ui
-                    .checkbox(
-                        &mut self.settings.zoom_lock.clone(),
-                        t("menu-view-zoom-lock"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleZoomLock);
+                let lock = Action::ToggleZoomLock;
+                if check(ui, s.zoom_lock, "menu-view-zoom-lock", lock).clicked() {
+                    actions.push(lock);
                 }
                 ui.separator();
-                if ui
-                    .checkbox(
-                        &mut self.settings.interpolate_on_zoom_in.clone(),
-                        t("menu-view-interpolate"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleInterpolate);
+                for (on, key, action) in [
+                    (
+                        s.interpolate_on_zoom_in,
+                        "menu-view-interpolate",
+                        Action::ToggleInterpolate,
+                    ),
+                    (
+                        s.interpolate_on_zoom_out,
+                        "menu-view-interpolate-out",
+                        Action::ToggleInterpolateOut,
+                    ),
+                ] {
+                    if check(ui, on, key, action).clicked() {
+                        actions.push(action);
+                    }
                 }
-                if ui
-                    .checkbox(
-                        &mut self.settings.interpolate_on_zoom_out.clone(),
-                        t("menu-view-interpolate-out"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleInterpolateOut);
+                self.submenu(ui, Menu::Method, actions);
+                self.submenu(ui, Menu::Animation, actions);
+                for (on, key, action) in [
+                    (s.show_menu_bar, "menu-view-menu-bar", Action::ToggleMenuBar),
+                    (
+                        s.show_status_bar,
+                        "menu-view-status-bar",
+                        Action::ToggleStatusBar,
+                    ),
+                    (s.show_toolbar, "menu-view-toolbar", Action::ToggleToolbar),
+                    (
+                        s.show_scroll_bars,
+                        "menu-view-scroll-bars",
+                        Action::ToggleScrollBars,
+                    ),
+                ] {
+                    if check(ui, on, key, action).clicked() {
+                        actions.push(action);
+                    }
                 }
-                ui.menu_button(t("menu-method"), |ui| {
-                    for (slot, key) in MethodSlot::ALL {
-                        ui.menu_button(t(key), |ui| {
-                            let current = slot.get(&self.settings);
-                            for m in Method::ALL {
-                                if ui.radio(current == m, m.label()).clicked() {
-                                    actions.push(Action::SetMethod(slot, m));
-                                }
+                self.submenu(ui, Menu::ToolbarOption, actions);
+                self.submenu(ui, Menu::Window, actions);
+            }
+            Menu::DisplayOption => {
+                for (mode, key) in DisplayMode::ALL {
+                    if ui.radio(s.display_mode == mode, t(key)).clicked() {
+                        actions.push(Action::SetDisplayMode(mode));
+                    }
+                }
+            }
+            Menu::FitOption => {
+                for (option, key) in FitOption::ALL {
+                    if ui.radio(s.fit_option == option, t(key)).clicked() {
+                        actions.push(Action::SetFitOption(option));
+                    }
+                }
+            }
+            Menu::RotateOption => {
+                for (rotate, key) in RotateOption::ALL {
+                    if ui.radio(s.rotate == rotate, t(key)).clicked() {
+                        actions.push(Action::SetRotate(rotate));
+                    }
+                }
+            }
+            Menu::Method => {
+                for (slot, key) in MethodSlot::ALL {
+                    ui.menu_button(t(key), |ui| {
+                        let current = slot.get(s);
+                        for m in Method::ALL {
+                            if ui.radio(current == m, m.label()).clicked() {
+                                actions.push(Action::SetMethod(slot, m));
                             }
-                        });
-                    }
-                    ui.separator();
-                    if ui
-                        .checkbox(
-                            &mut self.settings.linear_light_display.clone(),
-                            t("menu-method-linear-light"),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::ToggleLinearLight);
-                    }
-                });
-                ui.menu_button(t("menu-view-animation"), |ui| {
-                    let anim = self.image.as_ref().is_some_and(|i| i.is_animated());
-                    if ui
-                        .add_enabled(
-                            anim,
-                            egui::Checkbox::new(
-                                &mut self.anim_paused.clone(),
-                                t("menu-anim-pause"),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::ToggleAnimPause);
-                    }
-                    if ui
-                        .add_enabled(
-                            anim,
-                            egui::Button::new(t("menu-anim-next-frame")).shortcut_text("."),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::AnimNextFrame);
-                    }
-                    if ui
-                        .add_enabled(
-                            anim,
-                            egui::Button::new(t("menu-anim-prev-frame")).shortcut_text(","),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::AnimPrevFrame);
-                    }
-                    ui.separator();
-                    if ui
-                        .checkbox(&mut self.settings.animate.clone(), t("menu-view-animate"))
-                        .clicked()
-                    {
-                        actions.push(Action::ToggleAnimate);
-                    }
-                    if ui
-                        .checkbox(
-                            &mut self.settings.anim_keep_time.clone(),
-                            t("menu-view-anim-keep-time"),
-                        )
-                        .on_hover_text(t("menu-view-anim-keep-time-tip"))
-                        .clicked()
-                    {
-                        actions.push(Action::ToggleAnimKeepTime);
-                    }
-                });
-                if ui
-                    .checkbox(
-                        &mut self.settings.show_menu_bar.clone(),
-                        t("menu-view-menu-bar"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleMenuBar);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.show_status_bar.clone(),
-                        t("menu-view-status-bar"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleStatusBar);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.show_toolbar.clone(),
-                        t("menu-view-toolbar"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleToolbar);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.show_scroll_bars.clone(),
-                        t("menu-view-scroll-bars"),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ToggleScrollBars);
-                }
-                ui.menu_button(t("menu-view-toolbar-options"), |ui| {
-                    let s = &self.settings;
-                    for (value, key, action) in [
-                        (
-                            s.toolbar_center,
-                            "menu-toolbar-center",
-                            Action::ToggleToolbarCenter,
-                        ),
-                        (
-                            s.toolbar_large,
-                            "menu-toolbar-large",
-                            Action::ToggleToolbarLarge,
-                        ),
-                        (s.auto_bars, "menu-toolbar-auto", Action::ToggleAutoBars),
-                        (
-                            s.toolbar_min_width,
-                            "menu-toolbar-min-width",
-                            Action::ToggleToolbarMinWidth,
-                        ),
-                    ] {
-                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
-                            actions.push(action);
                         }
+                    });
+                }
+                ui.separator();
+                let linear = Action::ToggleLinearLight;
+                let on = s.linear_light_display;
+                if check(ui, on, "menu-method-linear-light", linear).clicked() {
+                    actions.push(linear);
+                }
+            }
+            Menu::Animation => {
+                let animated = self.image.as_ref().is_some_and(|i| i.is_animated());
+                ui.add_enabled_ui(animated, |ui| {
+                    let pause = Action::ToggleAnimPause;
+                    if check(ui, self.anim_paused, "menu-anim-pause", pause).clicked() {
+                        actions.push(pause);
                     }
-                });
-                ui.menu_button(t("menu-window"), |ui| {
                     for (key, action) in [
-                        ("menu-window-restore", Action::WindowRestore),
-                        ("menu-window-minimize", Action::WindowMinimize),
-                        ("menu-window-maximize", Action::WindowMaximize),
+                        ("menu-anim-next-frame", Action::AnimNextFrame),
+                        ("menu-anim-prev-frame", Action::AnimPrevFrame),
                     ] {
-                        if ui.button(t(key)).clicked() {
-                            actions.push(action);
-                        }
-                    }
-                    ui.separator();
-                    let s = &self.settings;
-                    for (value, key, action) in [
-                        (
-                            s.always_on_top,
-                            "menu-window-on-top",
-                            Action::ToggleAlwaysOnTop,
-                        ),
-                        (s.show_caption, "menu-window-caption", Action::ToggleCaption),
-                        (
-                            s.caption_full_path,
-                            "menu-window-full-path",
-                            Action::ToggleCaptionFullPath,
-                        ),
-                        (
-                            s.filename_in_fullscreen,
-                            "menu-window-name-fullscreen",
-                            Action::ToggleFilenameFullscreen,
-                        ),
-                        (
-                            s.filename_without_caption,
-                            "menu-window-name-no-caption",
-                            Action::ToggleFilenameNoCaption,
-                        ),
-                        (
-                            s.hide_cursor_in_fullscreen,
-                            "menu-window-hide-cursor",
-                            Action::ToggleHideCursor,
-                        ),
-                        (
-                            s.center_window,
-                            "menu-window-center",
-                            Action::ToggleCenterWindow,
-                        ),
-                        (
-                            s.restore_window_state,
-                            "menu-window-restore-state",
-                            Action::ToggleRestoreState,
-                        ),
-                    ] {
-                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
+                        if ui.add(button(key, action)).clicked() {
                             actions.push(action);
                         }
                     }
                 });
-            });
-            ui.menu_button(t("menu-list"), |ui| {
-                for (key, action, shortcut) in [
-                    ("menu-list-prev", Action::Prev, "BackSpace"),
-                    ("menu-list-next", Action::Next, "Space"),
-                    ("menu-list-skip-prev", Action::SkipPrev, "Ctrl+PageUp"),
-                    ("menu-list-skip-next", Action::SkipNext, "Ctrl+PageDown"),
-                    ("menu-list-first", Action::First, "Ctrl+Home"),
-                    ("menu-list-last", Action::Last, "Ctrl+End"),
+                ui.separator();
+                if check(ui, s.animate, "menu-view-animate", Action::ToggleAnimate).clicked() {
+                    actions.push(Action::ToggleAnimate);
+                }
+                let keep = Action::ToggleAnimKeepTime;
+                if check(ui, s.anim_keep_time, "menu-view-anim-keep-time", keep)
+                    .on_hover_text(t("menu-view-anim-keep-time-tip"))
+                    .clicked()
+                {
+                    actions.push(keep);
+                }
+            }
+            Menu::ToolbarOption => {
+                for (on, key, action) in [
                     (
-                        "menu-list-prev-folder",
-                        Action::Folder(FolderMove::Prev),
-                        "↑",
+                        s.toolbar_center,
+                        "menu-toolbar-center",
+                        Action::ToggleToolbarCenter,
                     ),
                     (
-                        "menu-list-next-folder",
-                        Action::Folder(FolderMove::Next),
-                        "↓",
+                        s.toolbar_large,
+                        "menu-toolbar-large",
+                        Action::ToggleToolbarLarge,
                     ),
+                    (s.auto_bars, "menu-toolbar-auto", Action::ToggleAutoBars),
+                    (
+                        s.toolbar_min_width,
+                        "menu-toolbar-min-width",
+                        Action::ToggleToolbarMinWidth,
+                    ),
+                ] {
+                    if check(ui, on, key, action).clicked() {
+                        actions.push(action);
+                    }
+                }
+            }
+            Menu::Window => {
+                for (key, action) in [
+                    ("menu-window-restore", Action::WindowRestore),
+                    ("menu-window-minimize", Action::WindowMinimize),
+                    ("menu-window-maximize", Action::WindowMaximize),
+                ] {
+                    if ui.add(button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                }
+                ui.separator();
+                for (on, key, action) in [
+                    (
+                        s.always_on_top,
+                        "menu-window-on-top",
+                        Action::ToggleAlwaysOnTop,
+                    ),
+                    (s.show_caption, "menu-window-caption", Action::ToggleCaption),
+                    (
+                        s.caption_full_path,
+                        "menu-window-full-path",
+                        Action::ToggleCaptionFullPath,
+                    ),
+                    (
+                        s.filename_in_fullscreen,
+                        "menu-window-name-fullscreen",
+                        Action::ToggleFilenameFullscreen,
+                    ),
+                    (
+                        s.filename_without_caption,
+                        "menu-window-name-no-caption",
+                        Action::ToggleFilenameNoCaption,
+                    ),
+                    (
+                        s.hide_cursor_in_fullscreen,
+                        "menu-window-hide-cursor",
+                        Action::ToggleHideCursor,
+                    ),
+                    (
+                        s.center_window,
+                        "menu-window-center",
+                        Action::ToggleCenterWindow,
+                    ),
+                    (
+                        s.restore_window_state,
+                        "menu-window-restore-state",
+                        Action::ToggleRestoreState,
+                    ),
+                ] {
+                    if check(ui, on, key, action).clicked() {
+                        actions.push(action);
+                    }
+                }
+            }
+            Menu::List => {
+                for (key, action) in [
+                    ("menu-list-prev", Action::Prev),
+                    ("menu-list-next", Action::Next),
+                    ("menu-list-skip-prev", Action::SkipPrev),
+                    ("menu-list-skip-next", Action::SkipNext),
+                    ("menu-list-first", Action::First),
+                    ("menu-list-last", Action::Last),
+                    ("menu-list-prev-folder", Action::Folder(FolderMove::Prev)),
+                    ("menu-list-next-folder", Action::Folder(FolderMove::Next)),
                     (
                         "menu-list-prev-sibling",
                         Action::Folder(FolderMove::PrevSibling),
-                        "Ctrl+↑",
                     ),
                     (
                         "menu-list-next-sibling",
                         Action::Folder(FolderMove::NextSibling),
-                        "Ctrl+↓",
                     ),
-                    (
-                        "menu-list-parent",
-                        Action::Folder(FolderMove::Parent),
-                        "Ctrl+BackSpace",
-                    ),
-                    ("menu-list-jump", Action::ShowJump, "J"),
-                    ("menu-list-refresh", Action::RefreshList, "F5"),
+                    ("menu-list-parent", Action::Folder(FolderMove::Parent)),
+                    ("menu-list-jump", Action::ShowJump),
+                    ("menu-list-refresh", Action::RefreshList),
                 ] {
                     if matches!(
                         action,
@@ -2563,83 +2453,73 @@ impl SabiApp {
                     ) {
                         ui.separator();
                     }
-                    if ui
-                        .add(egui::Button::new(t(key)).shortcut_text(shortcut))
-                        .clicked()
-                    {
+                    if ui.add(button(key, action)).clicked() {
                         actions.push(action);
                     }
                 }
-                ui.menu_button(t("menu-sort"), |ui| {
-                    let s = &self.settings;
-                    let explorer = self.view_order.is_some();
-                    if cfg!(windows)
-                        && ui
-                            .radio(explorer, t("menu-sort-explorer"))
-                            .on_hover_text(t("menu-sort-explorer-note"))
-                            .clicked()
-                    {
-                        actions.push(Action::SortLikeExplorer);
-                    }
-                    for (sort, key) in SortKey::ALL {
-                        if ui.radio(s.sort == sort && !explorer, t(key)).clicked() {
-                            actions.push(Action::SetSort(sort));
-                        }
-                    }
-                    ui.separator();
-                    for (value, key, action) in [
-                        (
-                            s.sort_reverse,
-                            "menu-sort-reverse",
-                            Action::ToggleSortReverse,
-                        ),
-                        (
-                            s.sort_natural,
-                            "menu-sort-natural",
-                            Action::ToggleSortNatural,
-                        ),
-                    ] {
-                        if ui.checkbox(&mut value.clone(), t(key)).clicked() {
-                            actions.push(action);
-                        }
-                    }
-                });
-            });
-            ui.menu_button(t("menu-other"), |ui| {
-                ui.menu_button(t("menu-other-language"), |ui| {
-                    if ui
-                        .radio(
-                            self.settings.language == LanguageSetting::Auto,
-                            t("language-auto"),
-                        )
+                self.submenu(ui, Menu::Sort, actions);
+            }
+            Menu::Sort => {
+                let explorer = self.view_order.is_some();
+                if cfg!(windows)
+                    && ui
+                        .radio(explorer, t("menu-sort-explorer"))
+                        .on_hover_text(t("menu-sort-explorer-note"))
                         .clicked()
-                    {
-                        actions.push(Action::SetLanguage(LanguageSetting::Auto));
+                {
+                    actions.push(Action::SortLikeExplorer);
+                }
+                for (sort, key) in SortKey::ALL {
+                    if ui.radio(s.sort == sort && !explorer, t(key)).clicked() {
+                        actions.push(Action::SetSort(sort));
                     }
-                    for lang in Language::ALL {
-                        let setting = lang.as_setting();
-                        if ui
-                            .radio(self.settings.language == setting, lang.native_name())
-                            .clicked()
-                        {
-                            actions.push(Action::SetLanguage(setting));
-                        }
-                    }
-                });
-                if ui
-                    .add(egui::Button::new(t("menu-other-settings")).shortcut_text("P"))
+                }
+                ui.separator();
+                let reverse = Action::ToggleSortReverse;
+                if check(ui, s.sort_reverse, "menu-sort-reverse", reverse).clicked() {
+                    actions.push(reverse);
+                }
+                let natural = Action::ToggleSortNatural;
+                if check(ui, s.sort_natural, "menu-sort-natural", natural)
+                    .on_hover_text(t("menu-sort-natural-note"))
                     .clicked()
                 {
-                    actions.push(Action::ShowSettings);
+                    actions.push(natural);
                 }
-                if assoc::SUPPORTED && ui.button(t("menu-other-assoc")).clicked() {
-                    actions.push(Action::ShowAssoc);
+            }
+            Menu::Other => {
+                self.submenu(ui, Menu::Language, actions);
+                for (key, action) in [
+                    ("menu-other-settings", Action::ShowSettings),
+                    ("menu-other-keys", Action::ShowInput(InputTab::Keys)),
+                    ("menu-other-mouse", Action::ShowInput(InputTab::Mouse)),
+                    ("menu-other-assoc", Action::ShowAssoc),
+                    ("menu-other-about", Action::ShowAbout),
+                ] {
+                    if action == Action::ShowAssoc && !assoc::SUPPORTED {
+                        continue;
+                    }
+                    if ui.add(button(key, action)).clicked() {
+                        actions.push(action);
+                    }
                 }
-                if ui.button(t("menu-other-about")).clicked() {
-                    actions.push(Action::ShowAbout);
+            }
+            Menu::Language => {
+                let auto = LanguageSetting::Auto;
+                if ui.radio(s.language == auto, t("language-auto")).clicked() {
+                    actions.push(Action::SetLanguage(auto));
                 }
-            });
-        });
+                for lang in Language::ALL {
+                    let setting = lang.as_setting();
+                    if ui
+                        .radio(s.language == setting, lang.native_name())
+                        .clicked()
+                    {
+                        actions.push(Action::SetLanguage(setting));
+                    }
+                }
+            }
+        }
     }
 
     /// ツールバーの並び。
@@ -2693,28 +2573,26 @@ impl SabiApp {
                 match item {
                     Item::Separator => toolbar::separator(ui, large),
                     Item::Button(icon, action) => {
-                        let (tip, key, on) = match action {
-                            Action::First => ("menu-list-first", "Ctrl+Home", false),
-                            Action::Prev => ("menu-list-prev", "BackSpace", false),
-                            Action::Next => ("menu-list-next", "Space", false),
-                            Action::Last => ("menu-list-last", "Ctrl+End", false),
-                            Action::ZoomIn => ("menu-view-zoom-in", "+", false),
-                            Action::ZoomOut => ("menu-view-zoom-out", "-", false),
-                            Action::OriginalSize => ("menu-view-original-size", "G", false),
-                            Action::FitToWindow => ("menu-view-fit-to-window", "F", false),
+                        let (tip, on) = match action {
+                            Action::First => ("menu-list-first", false),
+                            Action::Prev => ("menu-list-prev", false),
+                            Action::Next => ("menu-list-next", false),
+                            Action::Last => ("menu-list-last", false),
+                            Action::ZoomIn => ("menu-view-zoom-in", false),
+                            Action::ZoomOut => ("menu-view-zoom-out", false),
+                            Action::OriginalSize => ("menu-view-original-size", false),
+                            Action::FitToWindow => ("menu-view-fit-to-window", false),
                             Action::ToggleZoomLock => {
-                                ("menu-view-zoom-lock", "Shift+L", self.settings.zoom_lock)
+                                ("menu-view-zoom-lock", self.settings.zoom_lock)
                             }
-                            Action::ToggleFullscreen => {
-                                ("menu-view-fullscreen", "Enter", self.fullscreen)
-                            }
-                            Action::ToggleAnimPause => ("menu-anim-pause", "/", self.anim_paused),
-                            Action::AnimNextFrame => ("menu-anim-next-frame", ".", false),
-                            _ => ("", "", false),
+                            Action::ToggleFullscreen => ("menu-view-fullscreen", self.fullscreen),
+                            Action::ToggleAnimPause => ("menu-anim-pause", self.anim_paused),
+                            Action::AnimNextFrame => ("menu-anim-next-frame", false),
+                            _ => ("", false),
                         };
                         let enabled = has_image || matches!(action, Action::ToggleFullscreen);
                         let r = toolbar::button(ui, icon, large, on, enabled)
-                            .on_hover_text(format!("{}  ({key})", t(tip)));
+                            .on_hover_text(self.with_key(t(tip), action));
                         if r.clicked() {
                             actions.push(action);
                         }
@@ -2861,6 +2739,115 @@ impl SabiApp {
         });
     }
 
+    /// 画像の上でのマウスの操作。
+    fn mouse_input(&mut self, ui: &egui::Ui, response: &egui::Response, actions: &mut Vec<Action>) {
+        use egui::{Event, MouseWheelUnit, PointerButton::Primary, PointerButton::Secondary};
+        let area = self.image_area;
+        let ctx = ui.ctx();
+        let on_image = response.hovered() || response.is_pointer_button_down_on();
+        let menu_open = egui::Popup::is_any_open(ctx);
+        let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
+        let mut outputs = Vec::new();
+        for e in events {
+            match e {
+                Event::WindowFocused(true) => self.focused_at = now,
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    modifiers,
+                } if on_image => {
+                    // タイトルバーが無いときは、Ctrl を押しながらの左ドラッグでウィンドウを動かす。
+                    let no_caption = !self.settings.show_caption && !self.fullscreen;
+                    if button == Primary && modifiers.ctrl && no_caption {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                        continue;
+                    }
+                    let activating = self.settings.input.ignore_activating_click
+                        && now - self.focused_at < ACTIVATING_CLICK_SECONDS;
+                    // メニューの外を押したときは、メニューを閉じるだけにする。
+                    let closing = menu_open && button != Secondary;
+                    self.mouse.press(button, pos, activating || closing);
+                }
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: false,
+                    ..
+                } => outputs.extend(self.mouse.release(button, pos, now, &self.mouse_map)),
+                Event::PointerMoved(pos) => {
+                    let slack = self.settings.input.drag_slack;
+                    outputs.extend(self.mouse.moved(pos, slack, &self.mouse_map));
+                }
+                // Ctrl（macOSではCmd）付きのホイールは、下の zoom_delta に入る。
+                Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                    ..
+                } if on_image && !modifiers.command && !modifiers.ctrl => {
+                    // マウスのホイールは1段ごと、タッチパッドの細かいスクロールはためてから送る。
+                    self.wheel_accum += match unit {
+                        MouseWheelUnit::Point => delta.y,
+                        _ => delta.y * WHEEL_STEP,
+                    };
+                }
+                _ => {}
+            }
+        }
+        if self
+            .mouse
+            .keep_down(|b| ctx.input(|i| i.pointer.button_down(b)))
+        {
+            outputs.push(mouse::Output::DragEnd);
+        }
+        let step = WHEEL_STEP * 100.0 / self.settings.input.wheel_sensitivity.max(1) as f32;
+        if self.wheel_accum.abs() >= step {
+            outputs.extend(self.mouse.wheel(self.wheel_accum > 0.0, &self.mouse_map));
+            self.wheel_accum = 0.0;
+        }
+
+        for output in outputs {
+            match output {
+                mouse::Output::Action(a) => actions.push(a),
+                mouse::Output::Drag(Drag::Scroll, delta, _) => {
+                    self.view.pan += delta * self.settings.input.drag_scroll as f32 / 100.0;
+                }
+                mouse::Output::Drag(Drag::Zoom, delta, from) => {
+                    let input = &self.settings.input;
+                    let amount = input.drag_zoom_direction.amount(delta);
+                    let speed = input.drag_zoom as f32 / 100.0;
+                    self.fast_zoom = input.drag_zoom_fast;
+                    self.zoom_by((amount * speed * DRAG_ZOOM_RATE).exp(), from);
+                }
+                mouse::Output::Drag(Drag::MoveWindow, ..) => {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                mouse::Output::DragEnd => {
+                    self.want_window_fit |= self.fast_zoom;
+                    self.fast_zoom = false;
+                }
+            }
+        }
+
+        // Ctrl+ホイール（とタッチパッドのピンチ）で拡大縮小。
+        let (zoom, pointer) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        if on_image && zoom != 1.0 {
+            self.zoom_by(zoom, pointer.unwrap_or(area.center()));
+            self.want_window_fit = true;
+        }
+    }
+
+    /// `at` の位置を動かさずに、倍率を `factor` 倍にする。
+    fn zoom_by(&mut self, factor: f32, at: egui::Pos2) {
+        if let (Some(size), Some(scale)) = (self.image_size(), self.current_scale()) {
+            let area = self.image_area;
+            let fit = self.fit();
+            self.view
+                .zoom_to(scale * factor, at - area.center(), size, area, &fit);
+        }
+    }
+
     fn image_view(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let area = ui.max_rect();
         self.image_area = area;
@@ -2868,17 +2855,7 @@ impl SabiApp {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, BACKGROUND);
 
-        // マウスの既定の割り当て（MassiGra 0.45）：左ダブルクリックで全画面、中クリックで終了、
-        // X2 クリックで「元のサイズで表示 / ウィンドウに合わせる」を交互に。
-        if response.double_clicked() {
-            actions.push(Action::ToggleFullscreen);
-        }
-        if response.clicked_by(egui::PointerButton::Middle) {
-            actions.push(Action::Exit);
-        }
-        if response.clicked_by(egui::PointerButton::Extra2) {
-            actions.push(Action::ToggleOriginalFit);
-        }
+        self.mouse_input(ui, &response, actions);
 
         let Some(size) = self.image_size() else {
             let loading = self.pending_path.is_some() || self.initial_path.is_some();
@@ -2900,53 +2877,6 @@ impl SabiApp {
             return;
         };
         let fit = self.fit();
-
-        // 左ドラッグでスクロール。
-        if response.dragged_by(egui::PointerButton::Primary) {
-            self.view.pan += response.drag_delta();
-        }
-        // Ctrl+ホイール（とタッチパッドのピンチ）で拡大縮小、ホイールだけなら前後のファイル。
-        if response.hovered() {
-            let (zoom, pointer, wheel) = ui.input(|i| {
-                // Ctrl（macOSではCmd）付きのホイールは zoom_delta に入るので、ここでは除く。
-                let mut lines = 0.0;
-                let mut points = 0.0;
-                for e in &i.events {
-                    if let egui::Event::MouseWheel {
-                        unit,
-                        delta,
-                        modifiers,
-                        ..
-                    } = e
-                        && !modifiers.command
-                        && !modifiers.ctrl
-                    {
-                        match unit {
-                            egui::MouseWheelUnit::Point => points += delta.y,
-                            _ => lines += delta.y,
-                        }
-                    }
-                }
-                (i.zoom_delta(), i.pointer.hover_pos(), (lines, points))
-            });
-            if zoom != 1.0 {
-                let anchor = pointer.map(|p| p - area.center()).unwrap_or_default();
-                let scale = self.view.scale(size, area.size(), &fit);
-                self.view.zoom_to(scale * zoom, anchor, size, area, &fit);
-                self.want_window_fit = true;
-            } else {
-                let (lines, points) = wheel;
-                // マウスのホイールは1段ごと、タッチパッドの細かいスクロールはためてから送る。
-                self.wheel_accum += points + lines * WHEEL_STEP;
-                if self.wheel_accum >= WHEEL_STEP {
-                    self.wheel_accum = 0.0;
-                    actions.push(Action::Prev);
-                } else if self.wheel_accum <= -WHEEL_STEP {
-                    self.wheel_accum = 0.0;
-                    actions.push(Action::Next);
-                }
-            }
-        }
 
         let rect = self.view.image_rect(size, area, &fit);
         let rect = snap_rect(rect, ui.ctx().pixels_per_point());
@@ -3384,6 +3314,21 @@ impl SabiApp {
         }
     }
 
+    fn input_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.input_dialog else {
+            return;
+        };
+        let (outcome, input) = dialog.show(ctx, &self.i18n);
+        if outcome.apply {
+            self.settings.input = input.clone();
+            self.keymap = Keymap::new(&input.keys);
+            self.mouse_map = MouseMap::new(&input.mouse);
+        }
+        if outcome.close {
+            self.input_dialog = None;
+        }
+    }
+
     fn about_window(&mut self, ctx: &egui::Context) {
         let text = self.i18n.tr_args(
             "about-text",
@@ -3521,6 +3466,7 @@ impl eframe::App for SabiApp {
             let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
             self.settings.status_bar_height = bar.response.rect.height();
         }
+        self.show_popup_menu(&ctx, &mut actions);
         egui::CentralPanel::no_frame().show(ui, |ui| self.image_view(ui, &mut actions));
         if auto_bars {
             self.auto_bars(&ctx, &mut actions);
@@ -3538,6 +3484,7 @@ impl eframe::App for SabiApp {
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);
+        self.input_window(&ctx);
         self.end_window(&ctx);
         self.jump_window(&ctx);
 
@@ -3636,6 +3583,27 @@ fn make_checker(ctx: &egui::Context, a: [u8; 3], b: [u8; 3]) -> TextureHandle {
 pub fn snap_rect(r: Rect, ppp: f32) -> Rect {
     let s = |v: f32| (v * ppp).round() / ppp;
     Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))
+}
+
+/// 右クリックなどで出すメニュー。
+fn popup_id() -> egui::Id {
+    egui::Id::unique("popup_menu")
+}
+
+/// 押し続けたとき、くり返す機能か。オン・オフの切り替えなどは、1回だけにする。
+fn repeats(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        Next | Prev
+            | SkipNext
+            | SkipPrev
+            | ZoomIn
+            | ZoomOut
+            | Scroll(..)
+            | AnimNextFrame
+            | AnimPrevFrame
+    )
 }
 
 /// その場かぎりの乱数（並べ替えや、ファイルを選ぶのに使う）。
