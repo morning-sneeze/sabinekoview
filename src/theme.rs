@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use egui::{
-    Color32, Context, CornerRadius, Painter, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2,
-    Visuals, pos2, vec2,
+    Color32, Context, CornerRadius, Frame, Margin, Painter, Pos2, Rect, Response, Sense, Shape,
+    Stroke, Ui, Vec2, Visuals, pos2, vec2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +97,8 @@ pub struct Palette {
     /// ダイアログとメニューの角の丸み。
     window_radius: u8,
     menu_radius: u8,
+    /// ボタンやメニューの行の、文字の左右の余白。角が丸いほど広くする。
+    pad: i8,
     /// 猫の絵と肉球の印を出す。
     pub cat: bool,
 }
@@ -139,6 +141,7 @@ static DARK: Palette = Palette {
     radius: 3,
     window_radius: 4,
     menu_radius: 3,
+    pad: 4,
     cat: false,
 };
 
@@ -172,6 +175,7 @@ static LIGHT: Palette = Palette {
     radius: 3,
     window_radius: 4,
     menu_radius: 3,
+    pad: 4,
     cat: false,
 };
 
@@ -206,6 +210,7 @@ static SABINEKO: Palette = Palette {
     radius: 11,
     window_radius: 17,
     menu_radius: 13,
+    pad: 9,
     cat: true,
 };
 
@@ -393,6 +398,9 @@ impl Follower {
             false => (egui::Theme::Light, egui::SystemTheme::Light),
         };
         ctx.set_visuals_of(theme, palette.visuals());
+        ctx.style_mut_of(theme, |s| {
+            s.spacing.button_padding.x = f32::from(palette.pad)
+        });
         ctx.set_theme(theme);
         // Windows では、任せないと、OS の明暗が変わったときに知らせが来ない。
         let system = match self.setting {
@@ -461,7 +469,7 @@ pub fn warn_label(ui: &mut Ui, text: impl Into<String>) -> Response {
     let text = egui::RichText::new(text).color(color);
     let add = |ui: &mut Ui| {
         let size = ui.text_style_height(&egui::TextStyle::Body);
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
         warn_mark(ui.painter(), rect.center(), size * 0.85, color);
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(text)
@@ -475,6 +483,7 @@ pub fn warn_label(ui: &mut Ui, text: impl Into<String>) -> Response {
 /// メニューの中身を描く前に呼ぶ。カーソルを重ねた項目と、開いている項目を、選んだ色にする。
 pub fn menu_colors(ui: &mut Ui) {
     let palette = palette();
+    ui.spacing_mut().button_padding.x = f32::from(palette.pad);
     let visuals = ui.visuals_mut();
     visuals.weak_text_color = Some(palette.text_key);
     let w = &mut visuals.widgets;
@@ -485,24 +494,41 @@ pub fn menu_colors(ui: &mut Ui) {
     }
 }
 
-/// メニューの中のチェックや丸。ほかの項目と同じように、重ねた行に色を付ける。
+/// メニューバーを描く前に呼ぶ。名前の間隔は変えずに、色の付く幅だけを広げる。
+pub fn menu_bar_colors(ui: &mut Ui) {
+    menu_colors(ui);
+    let spacing = ui.spacing_mut();
+    spacing.button_padding.x = 6.0;
+    spacing.item_spacing.x = 0.0;
+}
+
+/// メニューの中のチェックや丸。ほかの項目と同じように、行の全体で押せて、重ねると色が付く。
 /// egui のメニューは枠をすべて消すので、枠も付け直す。
 pub fn menu_choice(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
     let palette = palette();
     ui.scope(|ui| {
+        let id = ui.next_auto_id().with("row");
         let row = ui.painter().add(Shape::Noop);
+        // カーソルは行が受け取るので、箱の見た目は、前の回に重なっていたかで決める。
+        let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.bg_stroke = Stroke::new(1.0, palette.border);
         w.hovered.bg_stroke = Stroke::new(1.0, palette.select_text);
         w.active.bg_stroke = w.hovered.bg_stroke;
         let (radius, expansion) = (w.hovered.corner_radius, w.hovered.expansion);
-        let response = add(ui);
-        if response.hovered() || response.has_focus() {
-            let rect = response.rect.expand(expansion);
-            let fill = Shape::rect_filled(rect, radius, palette.select);
+        if hovered {
+            w.inactive = w.hovered;
+        }
+        let margin = Margin::symmetric(palette.pad, 0);
+        let inner = Frame::new().inner_margin(margin).show(ui, add);
+        let rect = inner.response.rect;
+        // キーボードでは、中のチェックや丸を選ぶ。
+        let whole = ui.interact(rect, id, Sense::CLICK);
+        if whole.hovered() || inner.inner.has_focus() {
+            let fill = Shape::rect_filled(rect.expand(expansion), radius, palette.select);
             ui.painter().set(row, fill);
         }
-        response
+        whole | inner.inner
     })
     .inner
 }

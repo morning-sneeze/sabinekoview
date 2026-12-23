@@ -3186,7 +3186,7 @@ impl SabiApp {
 
     fn menu_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::MenuBar::new().ui(ui, |ui| {
-            theme::menu_colors(ui);
+            theme::menu_bar_colors(ui);
             for menu in Menu::TOP {
                 self.submenu(ui, menu, actions);
             }
