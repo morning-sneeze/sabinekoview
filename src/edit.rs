@@ -12,6 +12,7 @@ use image::imageops;
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
+use crate::adjust::{self, Adjust};
 use crate::color;
 use crate::decode;
 use crate::filter;
@@ -102,6 +103,8 @@ pub enum Op {
     Canvas(Canvas),
     /// 時計回りに、この角度だけ回す。広がった所の色（sRGB）。
     Rotate(f64, [u8; 4]),
+    /// 色の調整、シャープ、ぼかし。範囲を選んでいれば、その中だけ。
+    Adjust(Option<Area>, Adjust),
 }
 
 #[derive(Debug, Clone)]
@@ -131,7 +134,7 @@ impl Op {
     /// 画素の位置が変わる（それまでの選択範囲は使えない）。
     pub fn moves_pixels(&self) -> bool {
         match self {
-            Op::Fill(..) | Op::Paste(..) => false,
+            Op::Fill(..) | Op::Paste(..) | Op::Adjust(..) => false,
             Op::Quick(_) | Op::Crop(_) | Op::Resize(_) | Op::Canvas(_) | Op::Rotate(..) => true,
         }
     }
@@ -229,6 +232,9 @@ impl State {
             Op::Rotate(degrees, background) => {
                 let background = own_color(*background).0;
                 next.image = Arc::new(filter::rotate(&self.image, *degrees, background));
+            }
+            Op::Adjust(area, adjust) => {
+                next.image = Arc::new(adjust::run(&self.image, *area, adjust));
             }
         }
         next

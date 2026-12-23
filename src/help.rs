@@ -32,6 +32,11 @@ pub enum Topic {
     Resize,
     Canvas,
     Rotate,
+    Levels,
+    Brightness,
+    Hue,
+    Sharpen,
+    Blur,
     SettingsView,
     SettingsBackground,
     SettingsFileName,
@@ -64,6 +69,11 @@ impl Topic {
             Topic::Resize => "resize",
             Topic::Canvas => "canvas",
             Topic::Rotate => "rotate",
+            Topic::Levels => "levels",
+            Topic::Brightness => "brightness",
+            Topic::Hue => "hue",
+            Topic::Sharpen => "sharpen",
+            Topic::Blur => "blur",
             Topic::SettingsView => "settings-view",
             Topic::SettingsBackground => "settings-background",
             Topic::SettingsFileName => "settings-filename",
@@ -419,7 +429,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 26] = [
+    const TOPICS: [Topic; 31] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -433,6 +443,11 @@ mod tests {
         Topic::Resize,
         Topic::Canvas,
         Topic::Rotate,
+        Topic::Levels,
+        Topic::Brightness,
+        Topic::Hue,
+        Topic::Sharpen,
+        Topic::Blur,
         Topic::SettingsView,
         Topic::SettingsBackground,
         Topic::SettingsFileName,

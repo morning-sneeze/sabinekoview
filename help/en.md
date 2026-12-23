@@ -191,6 +191,54 @@ Turn on "Edit > Selection mode" and drag over the image to select an area. Drag 
 
 "Image > Rotate by angle" rotates the image by any angle. A positive angle is clockwise, a negative one counterclockwise. The image grows so that no corner is cut off, and the added area gets the background color.
 
+### Levels {#levels}
+
+"Image > Levels" changes the range of brightness in the image. The graph shows how many pixels have each value, from dark (left) to bright (right).
+
+You can watch the image while you make this and the following adjustments. If an area is selected, only that area changes, and the graph shows that area.
+
+| Item | Description |
+| --- | --- |
+| {=levels-input} | Move the triangles below the graph or type the values. Everything darker than the left one becomes black, and everything brighter than the right one becomes white. Moving the middle one (gamma) to the left brightens the midtones. |
+| {=levels-output} | The values the darkest and brightest parts get. Swapping them inverts light and dark. |
+| {=levels-each} | Sets red, green and blue separately, for example to remove a color cast. |
+| {=levels-auto} | Stretches the used range to the full range. "Auto contrast" and "Auto levels" (red, green and blue separately) do this directly from the menu. |
+| {=adjust-preview} | When off, the original image is shown, so that you can compare. |
+
+### Brightness {#brightness}
+
+"Image > Brightness" changes the brightness and the contrast. Gamma changes only the midtones and leaves black and white as they are.
+
+### Hue {#hue}
+
+"Image > Hue" changes the hue and the saturation.
+
+| Item | Description |
+| --- | --- |
+| {=hue-unify} | Gives the whole image the same hue, for example for a sepia photo. |
+| {=hue-gray} | How the brightness is calculated when the saturation is lowered or a single hue is used. "Luminance" is a good choice for most images. |
+
+### Unsharp mask {#sharpen}
+
+The "Image > Sharpen / Blur" menu has sharpening and blurring with fixed strengths. "Unsharp mask" lets you set the details of the sharpening.
+
+It is best to check the effect with the image shown at 100%.
+
+| Item | Description |
+| --- | --- |
+| {=sharpen-radius} | How wide the emphasized band around the edges is. |
+| {=sharpen-amount} | The strength. If it is too large, edges get white or black borders. |
+| {=sharpen-threshold} | With a larger value, only parts where the color changes strongly are sharpened. It keeps noise from standing out. |
+
+### Gaussian blur {#blur}
+
+"Image > Sharpen / Blur > Gaussian blur" blurs the image.
+
+| Item | Description |
+| --- | --- |
+| {=sharpen-radius} | A larger value makes the blur stronger. |
+| {=blur-transparency} | How much of the original image remains. A larger value makes the blur fainter. |
+
 ### Saving {#save}
 
 "File > Save" replaces the original file with the current image. "File > Save as" lets you choose the format and quality and saves another file.

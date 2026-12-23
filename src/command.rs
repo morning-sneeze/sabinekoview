@@ -1,5 +1,6 @@
 //! 操作の一覧と、キーやマウスに割り当てられる機能（シート No.174〜No.181）。
 
+use crate::adjust::Preset;
 use crate::edit::Quick;
 use crate::file_list::SortKey;
 use crate::folder_nav::FolderMove;
@@ -38,6 +39,14 @@ pub enum Action {
     ShowResize,
     ShowCanvas,
     ShowRotate,
+    /// ダイアログを出さずに行う、色の調整など。
+    Adjust(Preset),
+    /// レベル、明るさ、色合い、アンシャープマスク、ガウスぼかしの画面を出す。
+    ShowLevels,
+    ShowBrightness,
+    ShowHue,
+    ShowSharpen,
+    ShowBlur,
     /// 選択モードにする・やめる。
     ToggleSelect,
     /// 選択範囲を数値で決める画面を出す。
@@ -317,6 +326,7 @@ pub enum Menu {
     OpenWith,
     Edit,
     SelectUnit,
+    Sharpness,
     /// 「画像」。
     Image,
     CopyName,
@@ -362,6 +372,7 @@ impl Menu {
             Menu::OpenWith => "menu-open-with",
             Menu::Edit => "menu-edit",
             Menu::SelectUnit => "menu-edit-select-unit",
+            Menu::Sharpness => "menu-image-sharpness",
             Menu::Image => "menu-image",
             Menu::CopyName => "menu-copy-name",
             Menu::View => "menu-view",
@@ -925,6 +936,99 @@ pub static COMMANDS: &[Command] = {
             A::ShowCanvas,
             &[],
         ),
+        c(
+            Group::Image,
+            "auto_contrast",
+            Preset::AutoContrast.label(),
+            A::Adjust(Preset::AutoContrast),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "auto_levels",
+            Preset::AutoLevels.label(),
+            A::Adjust(Preset::AutoLevels),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "levels",
+            "menu-image-levels",
+            A::ShowLevels,
+            &["Ctrl+L"],
+        ),
+        c(
+            Group::Image,
+            "brightness",
+            "menu-image-brightness",
+            A::ShowBrightness,
+            &["Ctrl+B"],
+        ),
+        c(Group::Image, "hue", "menu-image-hue", A::ShowHue, &[]),
+        c(
+            Group::Image,
+            "invert",
+            Preset::Invert.label(),
+            A::Adjust(Preset::Invert),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "gray",
+            Preset::Gray.label(),
+            A::Adjust(Preset::Gray),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "sharpen_weak",
+            Preset::SharpenWeak.label(),
+            A::Adjust(Preset::SharpenWeak),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "sharpen_strong",
+            Preset::SharpenStrong.label(),
+            A::Adjust(Preset::SharpenStrong),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "sharpen_edges",
+            Preset::SharpenEdges.label(),
+            A::Adjust(Preset::SharpenEdges),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "sharpen",
+            "menu-image-sharpen",
+            A::ShowSharpen,
+            &[],
+        ),
+        c(
+            Group::Image,
+            "blur_weak",
+            Preset::BlurWeak.label(),
+            A::Adjust(Preset::BlurWeak),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "blur_strong",
+            Preset::BlurStrong.label(),
+            A::Adjust(Preset::BlurStrong),
+            &[],
+        ),
+        c(
+            Group::Image,
+            "blur_soft",
+            Preset::BlurSoft.label(),
+            A::Adjust(Preset::BlurSoft),
+            &[],
+        ),
+        c(Group::Image, "blur", "menu-image-blur", A::ShowBlur, &[]),
         c(
             Group::List,
             "prev",

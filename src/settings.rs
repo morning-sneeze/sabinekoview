@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::adjust_dialogs::AdjustSettings;
 use crate::keymap::KeySettings;
 use crate::manga::MangaSettings;
 use crate::mouse::MouseSettings;
@@ -363,6 +364,7 @@ pub struct Settings {
     pub edit: EditSettings,
     pub select: SelectSettings,
     pub size: SizeSettings,
+    pub adjust: AdjustSettings,
     /// 画像の情報で、使われている色の数を数える。
     pub count_colors: bool,
     pub new_image: NewImage,
@@ -577,6 +579,7 @@ impl Default for Settings {
             edit: EditSettings::default(),
             select: SelectSettings::default(),
             size: SizeSettings::default(),
+            adjust: AdjustSettings::default(),
             count_colors: false,
             new_image: NewImage::default(),
             thumbnails: ThumbSettings::default(),
