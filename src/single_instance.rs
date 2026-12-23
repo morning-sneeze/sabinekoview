@@ -274,8 +274,10 @@ mod os {
 
     pub fn from_bytes(bytes: Vec<u8>) -> PathBuf {
         let wide: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
             .collect();
         OsString::from_wide(&wide).into()
     }

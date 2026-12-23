@@ -246,7 +246,11 @@ settings-open-last-file = At startup, open the file shown last time
 settings-save-history = Save recent folders
 settings-history-folder-moves = Also remember folders reached by moving between folders
 
-menu-sort-explorer = Explorer's order
+menu-sort-explorer = Same as Explorer
+menu-sort-explorer-note = Uses the order of the Explorer window that shows this folder.
+    Files opened from Explorer get this order automatically (see "File list" in the settings).
+    If you change the order in Explorer afterwards, choose this again.
+explorer-order-not-found = No Explorer window shows this folder
 settings-explorer-order = Use Explorer's order when opened from Explorer
 settings-explorer-order-note = Files opened with "Open" or by drag and drop use the order chosen in "List > Sort files".
 settings-instances = Instances and dropped files

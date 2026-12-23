@@ -137,6 +137,8 @@ enum Action {
     /// 一覧を読み直す。
     RefreshList,
     SetSort(SortKey),
+    /// 今のフォルダーを開いているエクスプローラーの並び順にする。
+    SortLikeExplorer,
     ToggleSortReverse,
     ToggleSortNatural,
     ZoomIn,
@@ -472,7 +474,8 @@ pub struct SabiApp {
     inbox: Option<Inbox>,
     /// エクスプローラーから開いたファイルと、そのとき手前にあったウィンドウ。並び順を読み始めたら None。
     from_explorer: Option<(PathBuf, u64)>,
-    view_order_rx: Option<Receiver<ViewOrder>>,
+    /// 裏で読んでいる並び順（読めなければ None が届く）と、メニューで選んだかどうか。
+    view_order_rx: Option<(Receiver<Option<ViewOrder>>, bool)>,
     /// 今のフォルダーの、エクスプローラーでの並び順。
     view_order: Option<Arc<ViewOrder>>,
     /// ランダムに並べるときの種。
@@ -729,14 +732,15 @@ impl SabiApp {
 
     /// エクスプローラーから開いたときは、その並び順を裏で読む。
     fn follow_explorer(&mut self, ctx: &egui::Context) {
-        if let Some(order) = self
-            .view_order_rx
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
+        if let Some((rx, chosen)) = &self.view_order_rx
+            && let Ok(order) = rx.try_recv()
         {
+            let chosen = *chosen;
             self.view_order_rx = None;
-            if order.dir == self.list.dir {
-                self.view_order = Some(Arc::new(order));
+            match order.filter(|o| o.dir == self.list.dir) {
+                Some(order) => self.view_order = Some(Arc::new(order)),
+                None if chosen => self.show_toast(ctx, self.i18n.tr("explorer-order-not-found")),
+                None => {}
             }
         }
         // 最初の画像を出すのと取り合わないよう、読み込みが落ち着いてから始める。
@@ -749,15 +753,19 @@ impl SabiApp {
         if !cfg!(windows) || !self.settings.explorer_order || !path.is_file() {
             return;
         }
+        self.read_view_order(ctx, path, foreground, false);
+    }
+
+    /// `path` のフォルダーを開いているエクスプローラーの並び順を、裏で読み始める。
+    /// `chosen` は、メニューで選んだとき（見つからなければ知らせる）。
+    fn read_view_order(&mut self, ctx: &egui::Context, path: PathBuf, near: u64, chosen: bool) {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            if let Some(order) = crate::view_order::read(&path, foreground) {
-                let _ = tx.send(order);
-                ctx.request_repaint();
-            }
+            let _ = tx.send(crate::view_order::read(&path, near));
+            ctx.request_repaint();
         });
-        self.view_order_rx = Some(rx);
+        self.view_order_rx = Some((rx, chosen));
     }
 
     /// 起動時のファイルを開く。
@@ -1871,6 +1879,11 @@ impl SabiApp {
                     self.random_seed = random_number();
                 }
             }
+            Action::SortLikeExplorer => {
+                if let Some(path) = self.list.current().map(Path::to_path_buf) {
+                    self.read_view_order(ctx, path, 0, true);
+                }
+            }
             Action::ToggleSortReverse => {
                 self.forget_explorer();
                 self.settings.sort_reverse = !self.settings.sort_reverse;
@@ -2559,10 +2572,14 @@ impl SabiApp {
                 }
                 ui.menu_button(t("menu-sort"), |ui| {
                     let s = &self.settings;
-                    // エクスプローラーから開いたときだけ。ほかを選ぶと、そちらに変わる。
                     let explorer = self.view_order.is_some();
-                    if explorer {
-                        let _ = ui.radio(true, t("menu-sort-explorer"));
+                    if cfg!(windows)
+                        && ui
+                            .radio(explorer, t("menu-sort-explorer"))
+                            .on_hover_text(t("menu-sort-explorer-note"))
+                            .clicked()
+                    {
+                        actions.push(Action::SortLikeExplorer);
                     }
                     for (sort, key) in SortKey::ALL {
                         if ui.radio(s.sort == sort && !explorer, t(key)).clicked() {
