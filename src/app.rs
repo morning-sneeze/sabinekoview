@@ -59,6 +59,7 @@ use crate::view_order::ViewOrder;
 mod files;
 mod info;
 mod output;
+pub use output::ShownImage;
 mod thumbs;
 
 /// 画像のまわりの背景色。
@@ -2526,6 +2527,7 @@ impl SabiApp {
             | Action::OpenWith(_)
             | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
+            Action::ShowPrint => self.show_print(ctx),
             Action::NewWindow(what) => self.new_window(ctx, what),
             Action::SetWallpaper(placement) => self.set_wallpaper(ctx, placement),
             Action::RemoveWallpaper => self.remove_wallpaper(ctx),
@@ -2809,6 +2811,8 @@ impl SabiApp {
                     self.input_dialog = None;
                 } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
+                } else if self.output.print.is_some() {
+                    self.output.print = None;
                 } else if self.list_dialog.is_some() {
                     self.list_dialog = None;
                 } else if self.assoc_dialog.is_some() {
@@ -2952,6 +2956,7 @@ impl SabiApp {
             || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.list_dialog.is_some()
+            || self.output.print.is_some()
             || self.settings_dialog.is_some()
             || self.input_dialog.is_some()
     }
@@ -3166,6 +3171,11 @@ impl SabiApp {
                     if has_target && !usable {
                         item.on_disabled_hover_text(t("archive-read-only"));
                     }
+                }
+                ui.separator();
+                let print = button("menu-print", Action::ShowPrint);
+                if ui.add_enabled(self.image.is_some(), print).clicked() {
+                    actions.push(Action::ShowPrint);
                 }
                 ui.separator();
                 if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
@@ -4847,6 +4857,7 @@ impl eframe::App for SabiApp {
         }
         self.about_window(&ctx);
         self.list_window(&ctx);
+        self.print_window(&ctx);
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);

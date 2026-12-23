@@ -62,11 +62,12 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li><a href="#s3">Changing how images are shown</a></li>
 <li><a href="#s4">Working with files</a></li>
 <li><a href="#s5">Setting the wallpaper</a></li>
-<li><a href="#s6">Default keys</a></li>
-<li><a href="#s7">Default mouse actions</a></li>
-<li><a href="#s8">Launch options</a></li>
-<li><a href="#s9">Where the settings are saved</a></li>
-<li><a href="#s10">If something goes wrong</a></li>
+<li><a href="#s6">Printing</a></li>
+<li><a href="#s7">Default keys</a></li>
+<li><a href="#s8">Default mouse actions</a></li>
+<li><a href="#s9">Launch options</a></li>
+<li><a href="#s10">Where the settings are saved</a></li>
+<li><a href="#s11">If something goes wrong</a></li>
 </ol>
 </nav>
 <main>
@@ -125,7 +126,16 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <h2 id="s5">Setting the wallpaper</h2>
 <p>"Other &gt; Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.</p>
 <p>The wallpaper image is kept in the same folder as the settings file. "Delete the wallpaper file" removes it, but if that file is in use, your wallpaper may disappear.</p>
-<h2 id="s6">Default keys</h2>
+<h2 id="s6">Printing</h2>
+<p>"File &gt; Print" prints the current image, with a preview. One image is printed on each sheet.</p>
+<ul>
+<li>For the <strong>image size</strong>, you can fill the area inside the margins, follow the DPI of the image, or set the size yourself. An image without a DPI value is treated as 72.</li>
+<li>For the <strong>position</strong>, drag the image in the preview.</li>
+<li>Anything outside the margins is not printed.</li>
+<li>On Windows, "Choose printer and paper" changes the printer, the paper and the orientation. These go back to the original ones when you close the app.</li>
+<li>On Linux, choose the paper and orientation and press "Next". A window for the printer and copies opens. If that window is not available, the page is opened as a PDF.</li>
+</ul>
+<h2 id="s7">Default keys</h2>
 <p>Change them with "Other &gt; Keys". <code>Num</code> means the numeric keypad with NumLock on.</p>
 <h3>File</h3>
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
@@ -136,6 +146,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Copy</td><td>F8</td></tr>
 <tr><td>Delete</td><td>Delete</td></tr>
 <tr><td>Delete permanently (skip the trash)</td><td>Shift+Delete</td></tr>
+<tr><td>Print</td><td>Ctrl+P</td></tr>
 <tr><td>Add Bookmark</td><td>B</td></tr>
 <tr><td>Show Bookmarks</td><td>Shift+B</td></tr>
 <tr><td>Exit</td><td>Esc</td></tr>
@@ -252,7 +263,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Display options</td><td>Y</td></tr>
 <tr><td>Set as wallpaper</td><td>W</td></tr>
 </tbody></table>
-<h2 id="s7">Default mouse actions</h2>
+<h2 id="s8">Default mouse actions</h2>
 <p>Change them with "Other &gt; Mouse".</p>
 <h3>Clicks and wheel</h3>
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
@@ -285,7 +296,7 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Zoom</td><td>Ctrl + wheel / pinch on a touchpad</td></tr>
 </tbody></table>
 <p>On a touch screen, swipe left or right to change files, use two fingers to zoom and scroll, and press and hold for the menu.</p>
-<h2 id="s8">Launch options</h2>
+<h2 id="s9">Launch options</h2>
 <p>You can add these when starting the app from a shortcut or a command, together with the path of a file.</p>
 <table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>/slide</code></td><td>Starts the slideshow at once</td></tr>
@@ -296,10 +307,10 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 </tbody></table>
 <p>Example: <code>sabinekoview /slide "C:\Photos"</code></p>
 <p>With <code>/user=name</code>, the settings and bookmarks are saved in <code>user/name/</code> in the folder of the program. Use it to keep different settings for different purposes.</p>
-<h2 id="s9">Where the settings are saved</h2>
+<h2 id="s10">Where the settings are saved</h2>
 <p>The settings are saved in <code>sabinekoview.toml</code> in the folder of the program, and the bookmarks in <code>sabinekoview-bookmarks.toml</code>. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.</p>
 <p>The one exception is the file association, which is registered with the OS. After moving the program, register it again with "Other &gt; File associations". Before you stop using the app, press "Unregister" there.</p>
-<h2 id="s10">If something goes wrong</h2>
+<h2 id="s11">If something goes wrong</h2>
 <p><strong>The settings are not saved</strong></p>
 <p>The settings cannot be saved if the folder of the program is not writable. Keep the program in a folder you can write to, not in <code>Program Files</code> for example.</p>
 <p><strong>You want the original settings back</strong></p>

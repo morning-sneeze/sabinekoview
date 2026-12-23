@@ -24,6 +24,8 @@ pub enum Action {
     DeleteForever,
     /// もう1つ起動して、クリップボードの画像を開く。
     PasteImage,
+    /// 印刷の画面を出す。
+    ShowPrint,
     /// もう1つ起動する。
     NewWindow(NewWindow),
     /// 登録したアプリ（0 から）で開く。
@@ -480,6 +482,13 @@ pub static COMMANDS: &[Command] = {
             "menu-paste-image",
             A::PasteImage,
             &[],
+        ),
+        c(
+            Group::File,
+            "print",
+            "menu-print",
+            A::ShowPrint,
+            &["Ctrl+P"],
         ),
         c(
             Group::File,

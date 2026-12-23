@@ -38,6 +38,25 @@ pub fn read(path: &Path) -> Vec<Row> {
     exif.map(|e| rows(&e)).unwrap_or_default()
 }
 
+/// 解像度（DPI）。
+pub fn dpi(path: &Path) -> Option<(f32, f32)> {
+    let exif = std::panic::catch_unwind(|| read_exif(path))
+        .ok()
+        .flatten()?;
+    let field = |tag| exif.get_field(tag, In::PRIMARY);
+    let scale = match field(Tag::ResolutionUnit).and_then(|f| f.value.get_uint(0)) {
+        None | Some(2) => 1.0,
+        Some(3) => 2.54,
+        Some(_) => return None,
+    };
+    let number = |tag| match &field(tag)?.value {
+        Value::Rational(v) => v.first().map(|r| r.to_f32() * scale),
+        _ => None,
+    };
+    let (x, y) = (number(Tag::XResolution)?, number(Tag::YResolution)?);
+    (x > 0.0 && y > 0.0).then_some((x, y))
+}
+
 fn read_exif(path: &Path) -> Option<Exif> {
     let mut file = source::open(path).ok()?;
     let mut reader = Reader::new();

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::app_info;
 use crate::apps::App;
 use crate::file_list::{ListRules, SortKey};
+use crate::print::PrintSettings;
 use crate::resample::Method;
 use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
@@ -351,6 +352,7 @@ pub struct Settings {
     pub input: InputSettings,
     pub manga: MangaSettings,
     pub slide: SlideSettings,
+    pub print: PrintSettings,
     pub files: FileSettings,
     pub thumbnails: ThumbSettings,
     /// 「他のアプリで開く」のアプリ。空なら初期状態。
@@ -557,6 +559,7 @@ impl Default for Settings {
             input: InputSettings::default(),
             manga: MangaSettings::default(),
             slide: SlideSettings::default(),
+            print: PrintSettings::default(),
             files: FileSettings::default(),
             thumbnails: ThumbSettings::default(),
             apps: Vec::new(),

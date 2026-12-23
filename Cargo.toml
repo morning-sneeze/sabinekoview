@@ -78,15 +78,19 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
@@ -105,5 +109,7 @@ winit = { version = "0.30", default-features = false }
 x11rb = { version = "0.13", features = ["randr"] }
 # 壁紙と印刷を、デスクトップの窓口（xdg-desktop-portal）に頼む（純Rust。MIT）。
 zbus = { version = "6.8", default-features = false, features = ["default-rt", "proxy"] }
+# 印刷する PDF を作る（純Rust。MIT OR Apache-2.0）。
+pdf-writer = { version = "0.16", default-features = false }
 # zbus の信号（返事）を待つために使う、型だけの小さなクレート（zbus も使っている）。
 futures-core = { version = "0.3", default-features = false }

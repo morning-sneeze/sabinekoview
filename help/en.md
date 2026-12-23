@@ -73,6 +73,16 @@ The "File" menu can rename, move, copy and delete the current file.
 
 The wallpaper image is kept in the same folder as the settings file. "Delete the wallpaper file" removes it, but if that file is in use, your wallpaper may disappear.
 
+## Printing
+
+"File > Print" prints the current image, with a preview. One image is printed on each sheet.
+
+- For the **image size**, you can fill the area inside the margins, follow the DPI of the image, or set the size yourself. An image without a DPI value is treated as 72.
+- For the **position**, drag the image in the preview.
+- Anything outside the margins is not printed.
+- On Windows, "Choose printer and paper" changes the printer, the paper and the orientation. These go back to the original ones when you close the app.
+- On Linux, choose the paper and orientation and press "Next". A window for the printer and copies opens. If that window is not available, the page is opened as a PDF.
+
 ## Default keys
 
 Change them with "Other > Keys". `Num` means the numeric keypad with NumLock on.
