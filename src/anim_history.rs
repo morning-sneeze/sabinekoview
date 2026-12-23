@@ -86,6 +86,11 @@ impl History {
         self.pos = self.frames.len() - 1;
     }
 
+    /// 今出しているフレーム（覚えていれば）。
+    pub fn current(&self) -> Option<&ShownFrame> {
+        self.frames.get(self.pos)
+    }
+
     /// 前のフレーム（覚えていれば）。
     pub fn back(&mut self) -> Option<&ShownFrame> {
         if self.frames.is_empty() || self.pos == 0 {

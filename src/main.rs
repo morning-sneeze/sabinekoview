@@ -32,6 +32,7 @@ mod integrity;
 mod jump;
 mod jxl;
 mod keymap;
+mod launch;
 mod loader;
 mod manga;
 mod mouse;
@@ -72,8 +73,20 @@ fn main() -> eframe::Result {
     let warm_up = gpu::uses_default_backend().then(gpu::warm_up);
 
     // 設定は実行ファイルと同じフォルダ（ポータブル運用）。
-    let settings_path = settings::settings_path();
+    // `/user=名前` があれば、その名前のフォルダーの中。
+    let launch = launch::Options::from_args();
+    launch::remember_user(&launch);
+    let settings_path = settings::settings_path(|exe_dir| launch.settings_dir(exe_dir));
     let mut warnings = Vec::new();
+    if let Some(name) = &launch.bad_user {
+        warnings.push(format!("user-name:{name}"));
+    }
+    if launch.user.is_some()
+        && let Some(dir) = settings_path.as_deref().and_then(|p| p.parent())
+    {
+        // 作れなければ、書き込めないフォルダーとして後で知らせる。
+        let _ = std::fs::create_dir_all(dir);
+    }
     let settings = match &settings_path {
         Some(path) => {
             let (s, err) = Settings::load_from(&settings::load_path(path));
@@ -85,25 +98,18 @@ fn main() -> eframe::Result {
         None => Settings::default(),
     };
 
-    // 最初の引数をファイル（またはフォルダー）として開く。/ で始まるほかのオプションは段階6で扱う。
-    let has_option = |name: &str| std::env::args_os().skip(1).any(|a| a == name);
-    let from_clipboard = has_option(source::OPTION_CLIPBOARD);
-    let given_path = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .find(|p| !p.to_string_lossy().starts_with('/') || p.exists() || source::is_on_disk(p))
-        // 隣や親のフォルダーをたどれるよう、完全なパスにする。
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
-        .filter(|_| !from_clipboard);
     let handover = single_instance::Handover {
-        path: given_path.clone(),
+        path: launch.path.clone(),
         foreground: view_order::foreground_window(),
+        slide: launch.slide,
     };
 
     // 多重起動を許可しないときは、動いているウィンドウに渡して終わる。
     let mut inbox = None;
     if !settings.allow_multiple
-        && !has_option(source::OPTION_NEW_WINDOW)
+        && !launch.new_window
+        // クリップボードの画像は、いつも新しいウィンドウで開く。
+        && !launch.clipboard
         && let Some(dir) = settings_path.as_deref().and_then(|p| p.parent())
     {
         match single_instance::start(dir, &handover) {
@@ -113,15 +119,15 @@ fn main() -> eframe::Result {
     }
 
     // 指定が無ければ、前回終わったときのファイルを開く（設定したときだけ）。
-    let initial_path = if from_clipboard {
+    let initial_path = if launch.clipboard {
         let locale = sys_locale::get_locale();
         let language = i18n::Language::resolve(settings.language, locale.as_deref());
         let name = i18n::I18n::new(language).tr("clipboard-image");
         Some(source::clipboard_path(&name))
     } else {
-        given_path.or_else(|| {
+        launch.path.or_else(|| {
             let last = settings.last_file.as_deref();
-            last.filter(|_| settings.open_last_file)
+            last.filter(|_| settings.open_last_file && !launch.blank)
                 .and_then(history::existing)
         })
     };

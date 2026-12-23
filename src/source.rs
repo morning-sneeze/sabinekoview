@@ -1,7 +1,6 @@
 //! ファイルの中身を読む口。ディスクに無いもの（クリップボードの画像と、書庫の中のファイル）も、
 //! ここから読む。
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -111,6 +110,17 @@ pub fn folder(path: &Path) -> &Path {
     file.unwrap_or(path).parent().unwrap_or(Path::new(""))
 }
 
+/// 画像をクリップボードに入れる。
+pub fn copy_image(image: &image::RgbaImage) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    let data = arboard::ImageData {
+        width: image.width() as usize,
+        height: image.height() as usize,
+        bytes: image.as_raw().into(),
+    };
+    clipboard.set_image(data).map_err(|e| e.to_string())
+}
+
 fn clipboard() -> &'static Result<Vec<u8>, String> {
     CLIPBOARD.get_or_init(|| {
         let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
@@ -137,17 +147,6 @@ fn encode(width: usize, height: usize, mut rgba: Vec<u8>) -> Result<Vec<u8>, Str
         )
         .map_err(|e| e.to_string())?;
     Ok(png)
-}
-
-/// 起動時の指定：クリップボードの画像を開く、多重起動しない設定でも別に起動する（MassiGra と同じ）。
-pub const OPTION_CLIPBOARD: &str = "/getclip";
-pub const OPTION_NEW_WINDOW: &str = "/newwnd";
-
-/// もう1つ起動して、クリップボードの画像を開く。
-pub fn open_clipboard_window() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let args = [OPTION_NEW_WINDOW, OPTION_CLIPBOARD].map(OsStr::new);
-    crate::os_open::spawn(&exe, &args, None)
 }
 
 #[cfg(test)]
