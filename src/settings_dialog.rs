@@ -623,6 +623,18 @@ impl SettingsDialog {
         });
         ui.add_space(8.0);
         let e = &mut self.draft.edit;
+        ui.strong(t("settings-cut"));
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut e.cut_transparent, true, t("settings-cut-transparent"));
+            ui.radio_value(&mut e.cut_transparent, false, t("settings-cut-fill"));
+            ui.color_edit_button_srgb(&mut e.cut_color);
+        });
+        ui.add_space(8.0);
+        ui.strong(t("menu-edit-paste"));
+        with_hint(ui, &t("settings-paste-new-note"), |ui| {
+            ui.checkbox(&mut e.paste_as_new, t("settings-paste-new"));
+        });
+        ui.add_space(8.0);
         with_hint(ui, &t("settings-undo-note"), |ui| {
             ui.strong(t("menu-edit-undo"));
             row(ui, &t("settings-undo-steps"), |ui| {

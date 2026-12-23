@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use image::RgbaImage;
 use image::imageops;
+use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::color;
@@ -17,6 +17,7 @@ use crate::decode;
 use crate::print;
 use crate::save::Profile;
 use crate::save::metadata::Metadata;
+use crate::select::Area;
 use crate::source;
 
 /// 元に戻す・やり直しの設定（シート No.124）。
@@ -27,6 +28,11 @@ pub struct EditSettings {
     pub undo_steps: u32,
     /// 戻るために使うメモリの上限（MB）。
     pub undo_memory: u32,
+    /// 切り取ったところを透明にする。しないなら、`cut_color` で塗る（シート No.125）。
+    pub cut_transparent: bool,
+    pub cut_color: [u8; 3],
+    /// 範囲を選んでいないときの「貼り付け」は、新しい画像にする（シート No.126）。
+    pub paste_as_new: bool,
 }
 
 impl Default for EditSettings {
@@ -34,11 +40,24 @@ impl Default for EditSettings {
         Self {
             undo_steps: 20,
             undo_memory: 1024,
+            cut_transparent: true,
+            cut_color: [255; 3],
+            paste_as_new: true,
         }
     }
 }
 
 impl EditSettings {
+    /// 切り取ったところを塗る色。
+    pub fn cut_fill(&self) -> [u8; 4] {
+        let [r, g, b] = self.cut_color;
+        if self.cut_transparent {
+            [0; 4]
+        } else {
+            [r, g, b, 255]
+        }
+    }
+
     fn bytes(&self) -> u64 {
         u64::from(self.undo_memory) << 20
     }
@@ -69,6 +88,19 @@ impl Quick {
 #[derive(Debug, Clone)]
 pub enum Op {
     Quick(Quick),
+    /// 範囲の外を捨てる。
+    Crop(Area),
+    /// 範囲を1色（sRGB）にする。
+    Fill(Area, [u8; 4]),
+    /// 範囲の左上に合わせて、画像（sRGB）を重ねる。はみ出す分は捨てる。
+    Paste(Area, Arc<RgbaImage>),
+}
+
+impl Op {
+    /// 画素の位置が変わる（それまでの選択範囲は使えない）。
+    pub fn moves_pixels(&self) -> bool {
+        matches!(self, Op::Quick(_) | Op::Crop(_))
+    }
 }
 
 /// 編集のどこかの段階。
@@ -100,8 +132,14 @@ impl State {
     }
 
     /// 加工した次の段階。
-    pub fn apply(&self, op: &Op) -> Self {
+    pub fn apply(&self, op: &Op, doc: &Document) -> Self {
         let mut next = Self::new(self.image.clone(), self.dpi);
+        // sRGB の画素を、ファイルの色に直す。
+        let own_colors = |image: &mut RgbaImage| {
+            if let Some(profile) = &doc.profile {
+                color::rgba_from_srgb(image, &profile.color);
+            }
+        };
         match op {
             Op::Quick(quick) => {
                 let img = &*self.image;
@@ -116,6 +154,32 @@ impl State {
                 }
                 next.content = self.content;
             }
+            Op::Crop(a) => {
+                let part = imageops::crop_imm(&*self.image, a.x, a.y, a.width, a.height);
+                next.image = Arc::new(part.to_image());
+            }
+            Op::Fill(a, color) => {
+                let mut color = RgbaImage::from_pixel(1, 1, Rgba(*color));
+                own_colors(&mut color);
+                let color = *color.get_pixel(0, 0);
+                let mut image = (*self.image).clone();
+                for row in image.rows_mut().skip(a.y as usize).take(a.height as usize) {
+                    let part = row.skip(a.x as usize).take(a.width as usize);
+                    part.for_each(|p| *p = color);
+                }
+                next.image = Arc::new(image);
+            }
+            Op::Paste(a, pasted) => {
+                let (width, height) = (pasted.width().min(a.width), pasted.height().min(a.height));
+                let mut part = imageops::crop_imm(&**pasted, 0, 0, width, height).to_image();
+                own_colors(&mut part);
+                let mut image = (*self.image).clone();
+                for (x, y, p) in part.enumerate_pixels() {
+                    let under = image.get_pixel_mut(a.x + x, a.y + y);
+                    under.0 = over(p.0, under.0);
+                }
+                next.image = Arc::new(image);
+            }
         }
         next
     }
@@ -123,6 +187,22 @@ impl State {
     fn bytes(&self) -> u64 {
         self.image.as_raw().len() as u64
     }
+}
+
+/// 画素 `top` を `under` に重ねる。
+fn over(top: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+    let (a, b) = (u32::from(top[3]), u32::from(under[3]));
+    if a == 255 || b == 0 {
+        return top;
+    }
+    // 不透明度の 255 倍で計算する。
+    let rest = b * (255 - a);
+    let alpha = a * 255 + rest;
+    let mix = |i: usize| {
+        let sum = u32::from(top[i]) * a * 255 + u32::from(under[i]) * rest;
+        ((sum + alpha / 2) / alpha) as u8
+    };
+    [mix(0), mix(1), mix(2), ((alpha + 127) / 255) as u8]
 }
 
 /// 編集している画像の、段階によらないもの。
@@ -281,7 +361,6 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
 
     fn image(width: u32, height: u32) -> Arc<RgbaImage> {
         Arc::new(RgbaImage::from_fn(width, height, |x, y| {
@@ -290,7 +369,7 @@ mod tests {
     }
 
     fn turned(state: &State, quick: Quick) -> State {
-        state.apply(&Op::Quick(quick))
+        state.apply(&Op::Quick(quick), &Document::default())
     }
 
     #[test]
@@ -306,6 +385,38 @@ mod tests {
         assert_eq!(flipped.image.get_pixel(0, 0).0, [0, 1, 0, 255]);
         let flipped = turned(&first, Quick::FlipHorizontal);
         assert_eq!(flipped.image.get_pixel(0, 0).0, [2, 0, 0, 255]);
+    }
+
+    #[test]
+    fn cropping_filling_and_pasting() {
+        let first = State::new(image(6, 5), Some((72.0, 72.0)));
+        let area = |x, y, width, height| Area {
+            x,
+            y,
+            width,
+            height,
+        };
+        let doc = Document::default();
+        let cropped = first.apply(&Op::Crop(area(2, 1, 3, 4)), &doc);
+        assert_eq!(cropped.image.dimensions(), (3, 4));
+        assert_eq!(cropped.image.get_pixel(0, 0).0, [2, 1, 0, 255]);
+        assert_eq!(cropped.dpi, first.dpi);
+        let filled = first.apply(&Op::Fill(area(4, 3, 2, 2), [9; 4]), &doc);
+        let count = filled.image.pixels().filter(|p| p.0 == [9; 4]).count();
+        assert_eq!((count, filled.image.get_pixel(5, 4).0), (4, [9; 4]));
+        // 範囲より大きい画像は、入る分だけ。
+        let big = Arc::new(RgbaImage::from_pixel(50, 50, Rgba([200, 0, 0, 255])));
+        let pasted = first.apply(&Op::Paste(area(1, 1, 2, 3), big), &doc);
+        let count = pasted.image.pixels().filter(|p| p[0] == 200).count();
+        assert_eq!((count, pasted.image.dimensions()), (6, (6, 5)));
+    }
+
+    #[test]
+    fn transparent_pixels_are_blended() {
+        assert_eq!(over([1, 2, 3, 0], [9, 9, 9, 255]), [9, 9, 9, 255]);
+        assert_eq!(over([1, 2, 3, 0], [0; 4]), [1, 2, 3, 0]);
+        assert_eq!(over([200, 0, 0, 128], [0, 0, 100, 255]), [100, 0, 50, 255]);
+        assert_eq!(over([200, 0, 0, 128], [0, 0, 100, 128]), [134, 0, 33, 192]);
     }
 
     #[test]
@@ -343,6 +454,7 @@ mod tests {
         let limits = |undo_steps, undo_memory| EditSettings {
             undo_steps,
             undo_memory,
+            ..Default::default()
         };
         assert_eq!(push(limits(3, 1024), 5), 3);
         assert_eq!(push(limits(20, 2), 5), 2, "1枚で 1 MB");

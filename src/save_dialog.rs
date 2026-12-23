@@ -291,7 +291,8 @@ impl Unsaved {
     }
 }
 
-fn button(ui: &mut egui::Ui, text: &str, key: &str) -> bool {
+/// ダイアログの下に並べるボタン。`key` は、同じことをする決まったキー。
+pub fn button(ui: &mut egui::Ui, text: &str, key: &str) -> bool {
     let button = egui::Button::new(text).min_size(BUTTON_SIZE);
     ui.add(button.shortcut_text(key)).clicked()
 }

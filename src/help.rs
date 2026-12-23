@@ -27,6 +27,8 @@ pub enum Topic {
     Apps,
     Print,
     Save,
+    Select,
+    New,
     SettingsView,
     SettingsBackground,
     SettingsFileName,
@@ -54,6 +56,8 @@ impl Topic {
             Topic::Apps => "apps",
             Topic::Print => "print",
             Topic::Save => "save",
+            Topic::Select => "select",
+            Topic::New => "new",
             Topic::SettingsView => "settings-view",
             Topic::SettingsBackground => "settings-background",
             Topic::SettingsFileName => "settings-filename",
@@ -409,7 +413,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 21] = [
+    const TOPICS: [Topic; 23] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -418,6 +422,8 @@ mod tests {
         Topic::Apps,
         Topic::Print,
         Topic::Save,
+        Topic::Select,
+        Topic::New,
         Topic::SettingsView,
         Topic::SettingsBackground,
         Topic::SettingsFileName,

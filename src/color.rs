@@ -222,6 +222,18 @@ pub fn rgba_to_srgb(img: &mut RgbaImage, src: &ColorProfile) -> bool {
     true
 }
 
+/// sRGB の RGBA の画像を、別のプロファイルの値に直す。直せないプロファイルなら、何もしない。
+pub fn rgba_from_srgb(img: &mut RgbaImage, dst: &ColorProfile) {
+    let srgb = ColorProfile::new_srgb();
+    let Ok(t) = srgb.create_transform_8bit(Layout::Rgba, dst, Layout::Rgba, options()) else {
+        return;
+    };
+    let from = img.as_raw().clone();
+    if t.transform(&from, img).is_err() {
+        img.copy_from_slice(&from);
+    }
+}
+
 /// CMYK（インクの量。0 = インクなし）を sRGB の RGBA に直す。
 /// プロファイルがあれば moxcms で、無ければ単純な式で変換する。
 pub fn cmyk_to_rgba(
@@ -434,6 +446,19 @@ mod tests {
         let px = img.get_pixel(0, 0);
         // P3 の色は sRGB で表すと赤がより強くなる。
         assert!(px[0] > 200, "{px:?}");
+    }
+
+    #[test]
+    fn srgb_goes_into_another_profile_and_back() {
+        let p3 = ColorProfile::new_display_p3();
+        let first = RgbaImage::from_pixel(1, 1, Rgba([200, 100, 50, 80]));
+        let mut img = first.clone();
+        rgba_from_srgb(&mut img, &p3);
+        assert_ne!(img, first);
+        assert_eq!(img.get_pixel(0, 0)[3], 80);
+        assert!(rgba_to_srgb(&mut img, &p3));
+        let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) <= 2;
+        assert!(img.iter().zip(first.iter()).all(near), "{img:?}");
     }
 
     #[test]

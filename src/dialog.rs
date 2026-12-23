@@ -6,6 +6,9 @@ use egui::{Rect, Role, WidgetInfo, vec2};
 use crate::help::Topic;
 use crate::i18n::I18n;
 
+/// 画像の横に出すダイアログの、端からの間（論理ピクセル）。
+const BESIDE_MARGIN: f32 = 16.0;
+
 /// ダイアログを出す。× で閉じたら false。`help` があれば「？」を付け、押されたら `take_help` で渡す。
 pub fn show(
     ctx: &Context,
@@ -14,11 +17,35 @@ pub fn show(
     help: Option<Topic>,
     add: impl FnOnce(&mut Ui),
 ) -> bool {
+    show_at(ctx, i18n, title, help, None, add)
+}
+
+/// 画像を見ながら使うダイアログを、`area` の右上に出す。題名をつかんで動かせる。
+pub fn show_beside(
+    ctx: &Context,
+    i18n: &I18n,
+    title: String,
+    help: Topic,
+    area: Rect,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    show_at(ctx, i18n, title, Some(help), Some(area), add)
+}
+
+fn show_at(
+    ctx: &Context,
+    i18n: &I18n,
+    title: String,
+    help: Option<Topic>,
+    beside: Option<Rect>,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
     let style = ctx.global_style();
     let frame = crate::app::dialog_frame(ctx);
     // egui が × のために空ける大きさ。
     let heading = ctx.fonts_mut(|f| f.row_height(&TextStyle::Heading.resolve(&style)));
     let button = heading.max(style.spacing.icon_width);
+    let title_id = title.clone();
     let mut atoms = egui::Atoms::new(title);
     if help.is_some() {
         // 題名が「？」に重ならないよう、その分の場所を空ける。
@@ -26,14 +53,21 @@ pub fn show(
         atoms.push_right(Atom::custom(IdSalt::new("help-button"), space));
     }
     let mut open = true;
-    let shown = egui::Window::new(atoms)
+    let id = beside.map(|_| egui::Id::unique(("beside", &title_id)));
+    let window = egui::Window::new(atoms)
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .auto_sized()
-        .frame(frame)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, add);
+        .frame(frame);
+    let window = match (beside, id) {
+        (Some(area), Some(id)) => window
+            .id(id)
+            .pivot(Align2::RIGHT_TOP)
+            .default_pos(area.right_top() + vec2(-BESIDE_MARGIN, BESIDE_MARGIN)),
+        _ => window.anchor(Align2::CENTER_CENTER, Vec2::ZERO),
+    };
+    let shown = window.show(ctx, add);
     if let (Some(topic), Some(shown)) = (help, shown) {
         let window = shown.response;
         let edge = frame.stroke.width + f32::from(frame.inner_margin.right);

@@ -145,6 +145,25 @@ You can turn and flip the current image and save it. The original file does not 
 - While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.
 - An animation becomes a still image of the current frame when you change it.
 
+### Select an area {#select}
+
+Turn on "Edit > Selection mode" and drag over the image to select an area. Drag inside the area to move it, and drag its edges or corners to resize it. Press outside the area to clear it. Choose "Selection mode" again to go back to normal.
+
+- "Cut" copies the selected area to the clipboard and makes it transparent (or fills it with a color).
+- "Copy" copies the selected area to the clipboard, or the whole image when nothing is selected.
+- "Paste" puts the image on the clipboard at the top left of the selected area. Anything outside the area is dropped. When nothing is selected, it becomes a new image.
+- "Crop to selection" keeps only the selected area.
+- With a "Selection unit", the position and size of the area are multiples of that unit. "Custom" lets you set the units of the start point and the size separately.
+
+| Item | Description |
+| --- | --- |
+| {=select-horizontal} / {=select-vertical} | Positions of the edges. The top left pixel of the image is 0. |
+| {=select-size} | Size of the area. The top left corner stays in place. |
+
+### Make a new image {#new}
+
+"Edit > New image" makes a blank image with the size and background you choose. "Paste as new image" opens the image on the clipboard. Neither becomes a file until you save it.
+
 ### Saving {#save}
 
 "File > Save" replaces the original file with the current image. "File > Save as" lets you choose the format and quality and saves another file.
@@ -260,6 +279,8 @@ Choose "Other > Settings". Changes are used when you press "OK" or "Apply".
 | {=settings-save-dialog} | Lets you choose the quality and so on each time you overwrite. |
 | {=settings-save-keep-folder} | "Save as" starts from the folder used last time. Useful when you collect images in one folder. |
 | {=settings-unsaved-confirm} | If this is off, unsaved changes are discarded without asking. |
+| {=settings-cut} | Whether "Cut" leaves the area transparent or filled with a color. |
+| {=settings-paste-new} | When off, "Paste" without a selection puts the image at the top left of the current image. |
 | {=settings-undo-steps} / {=settings-undo-memory} | When either limit is reached, the oldest steps are dropped. |
 
 ### {=settings-tab-manga} {#settings-manga}

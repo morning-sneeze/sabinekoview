@@ -5,6 +5,7 @@ use crate::file_list::SortKey;
 use crate::folder_nav::FolderMove;
 use crate::input_dialog::InputTab;
 use crate::resample::Method;
+use crate::select::Unit;
 use crate::settings::{LanguageSetting, Settings, ThumbSize};
 use crate::view::{DisplayMode, FitOption, RotateOption};
 use crate::wallpaper::Placement;
@@ -33,6 +34,22 @@ pub enum Action {
     Redo,
     /// ダイアログを出さずに行う加工。
     Edit(Quick),
+    /// 選択モードにする・やめる。
+    ToggleSelect,
+    /// 選択範囲を数値で決める画面を出す。
+    ShowSelect,
+    SetSelectUnit(Unit),
+    /// 選択範囲（コピーは、無ければ全体）とクリップボード。
+    Cut,
+    CopyImage,
+    Paste,
+    /// 選択範囲の外を捨てる。
+    Crop,
+    /// 新しい画像を作る画面を出す。
+    ShowNew,
+    /// クリップボードの画像を、このウィンドウで開く。
+    PasteNew,
+    CloseImage,
     /// 印刷の画面を出す。
     ShowPrint,
     /// もう1つ起動する。
@@ -295,6 +312,7 @@ pub enum Menu {
     NewWindow,
     OpenWith,
     Edit,
+    SelectUnit,
     /// 「画像」。
     Image,
     CopyName,
@@ -339,6 +357,7 @@ impl Menu {
             Menu::NewWindow => "menu-new-window",
             Menu::OpenWith => "menu-open-with",
             Menu::Edit => "menu-edit",
+            Menu::SelectUnit => "menu-edit-select-unit",
             Menu::Image => "menu-image",
             Menu::CopyName => "menu-copy-name",
             Menu::View => "menu-view",
@@ -773,6 +792,57 @@ pub static COMMANDS: &[Command] = {
             "menu-edit-redo",
             A::Redo,
             &["Ctrl+Y", "Ctrl+Shift+Z"],
+        ),
+        c(
+            Group::Edit,
+            "select_mode",
+            "menu-edit-select",
+            A::ToggleSelect,
+            &["Ctrl+Space"],
+        ),
+        c(
+            Group::Edit,
+            "select_dialog",
+            "menu-edit-select-dialog",
+            A::ShowSelect,
+            &[],
+        ),
+        c(
+            Group::Edit,
+            "cut_image",
+            "menu-edit-cut",
+            A::Cut,
+            &["Ctrl+X"],
+        ),
+        c(
+            Group::Edit,
+            "copy_image",
+            "menu-edit-copy",
+            A::CopyImage,
+            &["Ctrl+C"],
+        ),
+        c(
+            Group::Edit,
+            "paste",
+            "menu-edit-paste",
+            A::Paste,
+            &["Ctrl+V"],
+        ),
+        c(Group::Edit, "crop", "menu-edit-crop", A::Crop, &[]),
+        c(Group::Edit, "new_image", "menu-edit-new", A::ShowNew, &[]),
+        c(
+            Group::Edit,
+            "paste_new",
+            "menu-edit-paste-new",
+            A::PasteNew,
+            &[],
+        ),
+        c(
+            Group::Edit,
+            "close_image",
+            "menu-edit-close",
+            A::CloseImage,
+            &["D"],
         ),
         c(
             Group::Edit,

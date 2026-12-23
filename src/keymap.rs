@@ -279,7 +279,9 @@ mod tests {
                 .count(),
             1
         );
-        for k in ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+Insert", "Shift+Insert"] {
+        // 切り取りとは取り違えない。
+        assert_eq!(map.action(key("Ctrl+X")), Some(Action::Cut));
+        for k in ["Ctrl+Insert", "Shift+Insert"] {
             assert_eq!(map.action(key(k)), None, "{k}");
         }
     }

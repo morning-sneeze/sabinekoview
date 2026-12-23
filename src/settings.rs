@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::app_info;
 use crate::apps::App;
 use crate::edit::EditSettings;
+use crate::edit_dialogs::NewImage;
 use crate::file_list::{ListRules, SortKey};
 use crate::print::PrintSettings;
 use crate::resample::Method;
 use crate::save::SaveSettings;
+use crate::select::SelectSettings;
 use crate::slide::SlideSettings;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 
@@ -358,6 +360,8 @@ pub struct Settings {
     pub files: FileSettings,
     pub save: SaveSettings,
     pub edit: EditSettings,
+    pub select: SelectSettings,
+    pub new_image: NewImage,
     pub thumbnails: ThumbSettings,
     /// 「他のアプリで開く」のアプリ。空なら初期状態。
     pub apps: Vec<App>,
@@ -567,6 +571,8 @@ impl Default for Settings {
             files: FileSettings::default(),
             save: SaveSettings::default(),
             edit: EditSettings::default(),
+            select: SelectSettings::default(),
+            new_image: NewImage::default(),
             thumbnails: ThumbSettings::default(),
             apps: Vec::new(),
             hover_scroll: false,

@@ -70,6 +70,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#apps">他のアプリの設定</a></li>
 <li class="sub"><a href="#bookmarks">しおり</a></li>
 <li><a href="#edit">画像を編集する</a></li>
+<li class="sub"><a href="#select">範囲を選ぶ</a></li>
+<li class="sub"><a href="#new">新しい画像を作る</a></li>
 <li class="sub"><a href="#save">保存する</a></li>
 <li><a href="#wallpaper">壁紙にする</a></li>
 <li><a href="#print">印刷する</a></li>
@@ -207,6 +209,21 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li>変更があるときは、ウィンドウの題名に〈変更あり〉と出ます。保存しないで別の画像に移ろうとすると、保存するかを確認します。ただし、90° の回転と反転だけのときは、確認しません。</li>
 <li>アニメーションを変えると、表示中のフレームだけの、動かない画像になります。</li>
 </ul>
+<h3 id="select">範囲を選ぶ</h3>
+<p>「編集 &gt; 選択モード」にすると、画像の上をドラッグして範囲を選べます。範囲の中をドラッグすると範囲が動き、端やかどをドラッグすると大きさが変わります。範囲の外を押すと、選択をやめます。もう一度「選択モード」を選ぶと、元の操作に戻ります。</p>
+<ul>
+<li>「切り取り」は、選んだ範囲をクリップボードに入れて、元のところを透明にします（色で塗ることもできます）。</li>
+<li>「コピー」は、選んだ範囲をクリップボードに入れます。範囲を選んでいなければ、画像全体を入れます。</li>
+<li>「貼り付け」は、クリップボードの画像を、選んだ範囲の左上に合わせて重ねます。範囲からはみ出す分は捨てます。範囲を選んでいなければ、新しい画像にします。</li>
+<li>「選択範囲を切り出す」は、選んだ範囲だけを残します。</li>
+<li>「選択範囲の単位」を決めると、範囲の位置と大きさが、その倍数になります。「カスタム」では、始点とサイズの単位を別々に決められます。</li>
+</ul>
+<table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
+<tr><td>左端 – 右端 / 上端 – 下端</td><td>範囲の端の位置です。画像の左上の画素が 0 です。</td></tr>
+<tr><td>幅 × 高さ</td><td>範囲の大きさです。左上の位置は変わりません。</td></tr>
+</tbody></table>
+<h3 id="new">新しい画像を作る</h3>
+<p>「編集 &gt; 新規作成」で、大きさと背景を決めて、何も描かれていない画像を作ります。「新規画像に貼り付け」では、クリップボードの画像をそのまま開きます。どちらも、保存するまでファイルにはなりません。</p>
 <h3 id="save">保存する</h3>
 <p>「ファイル &gt; 上書き保存」は、元のファイルを今の画像に置き換えます。「ファイル &gt; 名前を付けて保存」は、形式と画質などを選んで、別のファイルに保存します。</p>
 <p>書庫の中の画像、アニメーション、見開き、JPEG XL と SVG には上書きできないので、「上書き保存」を選んでも、別のファイルに保存します。</p>
@@ -295,6 +312,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>保存の設定の画面を毎回出す</td><td>上書きするたびに、画質などを選びます。</td></tr>
 <tr><td>前に保存したフォルダーから始める</td><td>「名前を付けて保存」で、前に保存したフォルダーから始めます。画像を1つのフォルダーに集めるときに便利です。</td></tr>
 <tr><td>保存するかを確認する</td><td>外すと、保存していない変更を、確認せずに捨てます。</td></tr>
+<tr><td>切り取ったところ</td><td>「切り取り」で切り取ったところを、透明にするか、色で塗るかを選びます。</td></tr>
+<tr><td>範囲を選んでいないときは、新しい画像にする</td><td>外すと、範囲を選ばずに「貼り付け」をしたとき、今の画像の左上に合わせて重ねます。</td></tr>
 <tr><td>戻れる回数 / 使うメモリの上限</td><td>どちらかの上限を超えたら、古いものから順に戻れなくなります。</td></tr>
 </tbody></table>
 <h3 id="settings-manga">漫画モード</h3>
@@ -371,6 +390,11 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <table><thead><tr><th>機能</th><th>操作</th></tr></thead><tbody>
 <tr><td>元に戻す</td><td>Ctrl+Z</td></tr>
 <tr><td>やり直し</td><td>Ctrl+Y / Ctrl+Shift+Z</td></tr>
+<tr><td>選択モード</td><td>Ctrl+Space</td></tr>
+<tr><td>切り取り</td><td>Ctrl+X</td></tr>
+<tr><td>コピー</td><td>Ctrl+C</td></tr>
+<tr><td>貼り付け</td><td>Ctrl+V</td></tr>
+<tr><td>画像を閉じる</td><td>D</td></tr>
 <tr><td>ファイル名</td><td>Ctrl+N</td></tr>
 <tr><td>フルパス</td><td>Ctrl+Shift+N</td></tr>
 <tr><td>フォルダー名</td><td>Alt+N</td></tr>

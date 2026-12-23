@@ -1,0 +1,490 @@
+//! 加工する範囲の選択（シート No.52・No.53）。画像の画素で考え、画面の座標は使わない。
+
+use egui::{CursorIcon, Pos2, Rect, Vec2, pos2, vec2};
+use serde::{Deserialize, Serialize};
+
+/// 端やかどをつかめる幅（論理ピクセル）。
+const GRAB: f32 = 6.0;
+
+/// 画像の中の範囲（画素）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Area {
+    pub fn full(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    /// 右端と下端の、範囲に入る最後の画素。
+    pub fn last(&self) -> (u32, u32) {
+        (self.x + self.width - 1, self.y + self.height - 1)
+    }
+
+    /// 大きさ `size` の画像の中に収まっているか。
+    pub fn fits(&self, size: (u32, u32)) -> bool {
+        let inside = |start: u32, len: u32, max: u32| len > 0 && start <= max && len <= max - start;
+        inside(self.x, self.width, size.0) && inside(self.y, self.height, size.1)
+    }
+
+    /// 画面の `rect` に出している、大きさ `size` の画像の中での場所。
+    pub fn on_screen(&self, rect: Rect, size: (u32, u32)) -> Rect {
+        let scale = rect.size() / vec2(size.0 as f32, size.1 as f32);
+        let min = rect.min + vec2(self.x as f32, self.y as f32) * scale;
+        Rect::from_min_size(min, vec2(self.width as f32, self.height as f32) * scale)
+    }
+}
+
+/// 選択範囲の単位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unit {
+    Free,
+    /// この大きさの正方形のます目ごと。
+    Square(u32),
+    /// 設定した大きさごと。
+    Custom,
+}
+
+impl Unit {
+    pub const ALL: [Unit; 7] = [
+        Unit::Free,
+        Unit::Square(2),
+        Unit::Square(4),
+        Unit::Square(8),
+        Unit::Square(16),
+        Unit::Square(32),
+        Unit::Custom,
+    ];
+}
+
+/// 「カスタム」の単位（横と縦）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomUnit {
+    pub start: [u32; 2],
+    pub size: [u32; 2],
+}
+
+impl Default for CustomUnit {
+    fn default() -> Self {
+        Self {
+            start: [8, 8],
+            size: [8, 8],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectSettings {
+    pub unit: Unit,
+    pub custom: CustomUnit,
+}
+
+impl Default for SelectSettings {
+    fn default() -> Self {
+        Self {
+            unit: Unit::Free,
+            custom: CustomUnit::default(),
+        }
+    }
+}
+
+impl SelectSettings {
+    /// 始点と大きさの単位。
+    fn steps(&self) -> CustomUnit {
+        let all = |n: u32| CustomUnit {
+            start: [n; 2],
+            size: [n; 2],
+        };
+        match self.unit {
+            Unit::Free => all(1),
+            Unit::Square(n) => all(n.max(1)),
+            Unit::Custom => CustomUnit {
+                start: self.custom.start.map(|n| n.max(1)),
+                size: self.custom.size.map(|n| n.max(1)),
+            },
+        }
+    }
+
+    /// 画面に出す、単位の大きさ。自由に選べるなら None。
+    pub fn label(&self) -> Option<String> {
+        let steps = self.steps();
+        let size = |[w, h]: [u32; 2]| format!("{w} × {h}");
+        match self.unit {
+            Unit::Free => None,
+            Unit::Custom if steps.start != steps.size => {
+                Some(format!("{} / {}", size(steps.start), size(steps.size)))
+            }
+            _ => Some(size(steps.size)),
+        }
+    }
+}
+
+/// 画素 `anchor` から `to` までを含む、単位に合わせた範囲（始まりと長さ）。
+fn span(anchor: u32, to: u32, start_step: u32, size_step: u32, max: u32) -> (u32, u32) {
+    let start = anchor.min(to) / start_step * start_step;
+    let needed = anchor.max(to) + 1 - start;
+    let room = max - start;
+    let size = needed.div_ceil(size_step) * size_step;
+    let size = if size > room {
+        room / size_step * size_step
+    } else {
+        size
+    };
+    // 1ますも入らない所では、画像の端までにする。
+    (start, if size == 0 { room } else { size })
+}
+
+/// 横か縦の、どちらの端をつかんでいるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    None,
+    Min,
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    /// 新しく選ぶ。
+    New,
+    /// 範囲を動かす。
+    Move,
+    /// 端かかどを動かす。
+    Resize(Edge, Edge),
+}
+
+struct Drag {
+    grip: Grip,
+    /// 押したところ（画像の画素。小数）。
+    from: Vec2,
+    /// 押したときの範囲。
+    area: Option<Area>,
+    /// 動かし始めた。
+    moved: bool,
+}
+
+/// 選択モードの状態。
+#[derive(Default)]
+pub struct Selection {
+    pub on: bool,
+    area: Option<Area>,
+    drag: Option<Drag>,
+}
+
+impl Selection {
+    pub fn area(&self) -> Option<Area> {
+        self.area
+    }
+
+    pub fn set(&mut self, area: Option<Area>) {
+        self.area = area;
+        self.drag = None;
+    }
+
+    /// 選択モードを終える。
+    pub fn leave(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn grip_at(&self, at: Pos2, rect: Rect, size: (u32, u32)) -> Grip {
+        let Some(area) = self.area else {
+            return Grip::New;
+        };
+        let r = area.on_screen(rect, size);
+        if !r.expand(GRAB).contains(at) {
+            return Grip::New;
+        }
+        // 小さい範囲でも動かせるよう、内側でつかむ幅は狭くする。
+        let edge = |v: f32, min: f32, max: f32| {
+            let inner = GRAB.min((max - min) / 4.0);
+            if v < min + inner {
+                Edge::Min
+            } else if v > max - inner {
+                Edge::Max
+            } else {
+                Edge::None
+            }
+        };
+        match (edge(at.x, r.min.x, r.max.x), edge(at.y, r.min.y, r.max.y)) {
+            (Edge::None, Edge::None) => Grip::Move,
+            (x, y) => Grip::Resize(x, y),
+        }
+    }
+
+    /// `at` にあるときのカーソルの形。
+    pub fn cursor(&self, at: Pos2, rect: Rect, size: (u32, u32)) -> CursorIcon {
+        let grip = match &self.drag {
+            Some(drag) => drag.grip,
+            None => self.grip_at(at, rect, size),
+        };
+        match grip {
+            Grip::New | Grip::Resize(Edge::None, Edge::None) => CursorIcon::Crosshair,
+            Grip::Move => CursorIcon::Move,
+            Grip::Resize(_, Edge::None) => CursorIcon::ResizeHorizontal,
+            Grip::Resize(Edge::None, _) => CursorIcon::ResizeVertical,
+            Grip::Resize(Edge::Min, Edge::Min) | Grip::Resize(Edge::Max, Edge::Max) => {
+                CursorIcon::ResizeNwSe
+            }
+            Grip::Resize(..) => CursorIcon::ResizeNeSw,
+        }
+    }
+
+    /// ボタンを押した。`rect` は、大きさ `size` の画像を出している所。
+    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32)) {
+        self.drag = Some(Drag {
+            grip: self.grip_at(at, rect, size),
+            from: to_image(at, rect, size),
+            area: self.area,
+            moved: false,
+        });
+    }
+
+    /// 押したまま `at` に動かした。`slack` は、動かしたとみなさない幅（論理ピクセル）。
+    pub fn moved(
+        &mut self,
+        at: Pos2,
+        rect: Rect,
+        size: (u32, u32),
+        slack: f32,
+        settings: &SelectSettings,
+    ) {
+        let Some(drag) = &mut self.drag else { return };
+        let to = to_image(at, rect, size);
+        if !drag.moved {
+            let scale = rect.width() / size.0 as f32;
+            if (to - drag.from).length() * scale <= slack {
+                return;
+            }
+            drag.moved = true;
+        }
+        let steps = settings.steps();
+        let pixel = |v: f32, max: u32| (v.floor().max(0.0) as u32).min(max - 1);
+        let delta = |from: f32, to: f32| to.floor() as i64 - from.floor() as i64;
+        let along = |axis: usize| {
+            let (from, to, max) = match axis {
+                0 => (drag.from.x, to.x, size.0),
+                _ => (drag.from.y, to.y, size.1),
+            };
+            let old = drag.area.map(|a| match axis {
+                0 => (a.x, a.width),
+                _ => (a.y, a.height),
+            });
+            let (start_step, size_step) = (steps.start[axis], steps.size[axis]);
+            let resize = |edge: Edge, (start, len): (u32, u32)| {
+                let end = start + len - 1;
+                let shifted = |v: u32| {
+                    let v = i64::from(v) + delta(from, to);
+                    v.clamp(0, i64::from(max) - 1) as u32
+                };
+                match edge {
+                    Edge::None => (start, len),
+                    Edge::Min => span(end, shifted(start), start_step, size_step, max),
+                    Edge::Max => span(start, shifted(end), start_step, size_step, max),
+                }
+            };
+            match (drag.grip, old) {
+                (Grip::Move, Some((start, len))) => {
+                    let limit = i64::from(max - len);
+                    let start = (i64::from(start) + delta(from, to)).clamp(0, limit) as u32;
+                    (start / start_step * start_step, len)
+                }
+                (Grip::Resize(x, y), Some(old)) => resize(if axis == 0 { x } else { y }, old),
+                _ => span(pixel(from, max), pixel(to, max), start_step, size_step, max),
+            }
+        };
+        let ((x, width), (y, height)) = (along(0), along(1));
+        self.area = Some(Area {
+            x,
+            y,
+            width,
+            height,
+        });
+    }
+
+    /// ボタンを離した。範囲の外を、動かさずに押しただけなら、選択をやめる。
+    pub fn release(&mut self) {
+        if let Some(drag) = self.drag.take()
+            && !drag.moved
+            && drag.grip == Grip::New
+        {
+            self.area = None;
+        }
+    }
+}
+
+/// 画面の場所を、画像の画素に直す（画像の外にもなる）。
+pub fn to_image(at: Pos2, rect: Rect, size: (u32, u32)) -> Vec2 {
+    (at - rect.min) * vec2(size.0 as f32, size.1 as f32) / rect.size()
+}
+
+/// 画面の場所にある画素。画像の外なら None。
+pub fn pixel_at(at: Pos2, rect: Rect, size: (u32, u32)) -> Option<(u32, u32)> {
+    let p = to_image(at, rect, size);
+    let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < size.0 as f32 && p.y < size.1 as f32;
+    inside.then_some((p.x as u32, p.y as u32))
+}
+
+/// カーソルが表示領域の外に出たときの、画像をずらす速さ（1秒あたりの論理ピクセル）。
+pub fn auto_scroll(at: Pos2, area: Rect) -> Vec2 {
+    let over = at - at.clamp(area.min, area.max);
+    -over * 12.0
+}
+
+/// 範囲を囲む点線を描く。
+pub fn draw(painter: &egui::Painter, area: Rect) {
+    let ppp = painter.ctx().pixels_per_point();
+    let snap = |v: f32| ((v * ppp).round() + 0.5) / ppp;
+    let r = Rect::from_min_max(
+        pos2(snap(area.min.x) - 1.0 / ppp, snap(area.min.y) - 1.0 / ppp),
+        pos2(snap(area.max.x), snap(area.max.y)),
+    );
+    // 見えない所まで点線を作らないよう、表示領域に近い所だけにする。
+    let near = painter.clip_rect().expand(16.0);
+    if !near.intersects(r) {
+        return;
+    }
+    let width = 1.0 / ppp;
+    let lines = [
+        [r.left_top(), r.right_top()],
+        [r.left_bottom(), r.right_bottom()],
+        [r.left_top(), r.left_bottom()],
+        [r.right_top(), r.right_bottom()],
+    ];
+    for [from, to] in lines {
+        let horizontal = from.y == to.y;
+        let visible = if horizontal {
+            near.y_range().contains(from.y)
+        } else {
+            near.x_range().contains(from.x)
+        };
+        if !visible {
+            continue;
+        }
+        // 点線の始まりは範囲の角にそろえたまま、見える所まで飛ばす。
+        let skip = |from: f32, min: f32| ((min - from).max(0.0) / 8.0).floor() * 8.0;
+        let (from, to) = if horizontal {
+            (
+                pos2(from.x + skip(from.x, near.min.x), from.y),
+                pos2(to.x.min(near.max.x), to.y),
+            )
+        } else {
+            (
+                pos2(from.x, from.y + skip(from.y, near.min.y)),
+                pos2(to.x, to.y.min(near.max.y)),
+            )
+        };
+        painter.line_segment([from, to], (width, egui::Color32::WHITE));
+        let dashes = egui::Shape::dashed_line(&[from, to], (width, egui::Color32::BLACK), 4.0, 4.0);
+        painter.extend(dashes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: (u32, u32) = (100, 60);
+
+    /// 2倍で出しているときの画面の場所。
+    fn at(x: f32, y: f32) -> Pos2 {
+        pos2(10.0 + x * 2.0, 20.0 + y * 2.0)
+    }
+
+    fn rect() -> Rect {
+        Rect::from_min_max(at(0.0, 0.0), at(100.0, 60.0))
+    }
+
+    fn drag(s: &mut Selection, unit: Unit, from: Pos2, to: Pos2) -> Option<[u32; 4]> {
+        let settings = SelectSettings {
+            unit,
+            ..Default::default()
+        };
+        s.press(from, rect(), SIZE);
+        s.moved(to, rect(), SIZE, 3.0, &settings);
+        s.release();
+        s.area().map(|a| [a.x, a.y, a.width, a.height])
+    }
+
+    #[test]
+    fn selecting_moving_and_resizing() {
+        let mut s = Selection::default();
+        let free = Unit::Free;
+        // 逆向きに動かしても、両方の画素が入る。
+        assert_eq!(
+            drag(&mut s, free, at(40.5, 30.5), at(20.5, 10.5)),
+            Some([20, 10, 21, 21])
+        );
+        // 動かすと、画像の端で止まる。
+        assert_eq!(
+            drag(&mut s, free, at(30.5, 20.5), at(35.5, 90.5)),
+            Some([25, 39, 21, 21])
+        );
+        // 右の端だけを動かす。
+        assert_eq!(
+            drag(&mut s, free, at(45.9, 50.0), at(55.9, 10.0)),
+            Some([25, 39, 31, 21])
+        );
+        // 左上のかどを、右下の端を越えて動かす。
+        assert_eq!(
+            drag(&mut s, free, at(25.1, 39.1), at(65.1, 49.1)),
+            Some([55, 49, 11, 11])
+        );
+        // 画像の外まで動かす。
+        assert_eq!(
+            drag(&mut s, free, at(5.0, 5.0), at(-50.0, 500.0)),
+            Some([0, 5, 6, 55])
+        );
+        // 範囲の外を押しただけなら、選択をやめる。中なら残す。
+        assert!(drag(&mut s, free, at(2.0, 30.0), at(2.0, 30.0)).is_some());
+        assert_eq!(drag(&mut s, free, at(80.0, 10.0), at(80.5, 10.0)), None);
+    }
+
+    #[test]
+    fn units_are_kept() {
+        let mut s = Selection::default();
+        let unit = Unit::Square(16);
+        assert_eq!(
+            drag(&mut s, unit, at(20.0, 20.0), at(33.0, 21.0)),
+            Some([16, 16, 32, 16])
+        );
+        assert_eq!(
+            drag(&mut s, unit, at(30.0, 24.0), at(39.0, 24.0)),
+            Some([16, 16, 32, 16]),
+            "次のますまで届いていない"
+        );
+        assert_eq!(
+            drag(&mut s, unit, at(30.0, 24.0), at(47.0, 24.0)),
+            Some([32, 16, 32, 16])
+        );
+        // 端の半端なところ：入る分だけ。1ますも入らなければ、端まで。
+        assert_eq!(span(50, 99, 16, 16, 100), (48, 48));
+        assert_eq!(span(98, 99, 16, 16, 100), (96, 4));
+        assert_eq!(span(3, 4, 1, 8, 100), (3, 8));
+    }
+
+    #[test]
+    fn areas_inside_the_image() {
+        let area = Area::full(100, 60);
+        assert!(area.fits(SIZE) && !area.fits((99, 60)));
+        assert_eq!(area.last(), (99, 59));
+        assert!(!Area { x: 101, ..area }.fits(SIZE));
+        assert_eq!(area.on_screen(rect(), SIZE), rect());
+        assert_eq!(pixel_at(at(99.9, 0.1), rect(), SIZE), Some((99, 0)));
+        assert_eq!(pixel_at(at(100.1, 0.1), rect(), SIZE), None);
+    }
+}

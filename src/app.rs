@@ -45,6 +45,7 @@ use crate::raise;
 use crate::resample::{Method, Params, Region};
 use crate::scaler::{self, Job, ScaleKey, Scaled, Scaler, Source};
 use crate::scrollbar;
+use crate::select::Unit;
 use crate::settings::{
     self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
 };
@@ -62,6 +63,7 @@ mod edit;
 mod files;
 mod info;
 mod output;
+mod select;
 pub use output::ShownImage;
 mod thumbs;
 
@@ -502,6 +504,7 @@ pub struct SabiApp {
     opening: Option<Opening>,
     files: files::Files,
     editing: edit::Editing,
+    selecting: select::Selecting,
     thumbs: thumbs::ThumbView,
     info: info::InfoPanel,
     output: output::Output,
@@ -668,6 +671,7 @@ impl SabiApp {
             opening: None,
             files: files::Files::default(),
             editing: edit::Editing::default(),
+            selecting: select::Selecting::default(),
             thumbs: thumbs::ThumbView::default(),
             info: info::InfoPanel::default(),
             output: output::Output::default(),
@@ -891,7 +895,7 @@ impl SabiApp {
         self.forget_explorer();
         self.thumbs.close_grid();
         self.opening = None;
-        if source::is_clipboard(path) {
+        if source::is_unsaved(path) {
             self.set_list(FileList::single(path));
             self.request_current(ctx);
             return;
@@ -926,6 +930,7 @@ impl SabiApp {
             archive::close_all();
         }
         self.list = list;
+        source::keep_unsaved(self.list.current());
         self.visit = history::Visit::default();
     }
 
@@ -1124,7 +1129,7 @@ impl SabiApp {
     /// 今の一覧で最後に出した画像を、履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
     /// パスワード付きや壊れているなどで、何も出せていなければ入れない。
     fn remember_shown(&mut self) {
-        let shown = self.visit.shown().filter(|p| !source::is_clipboard(p));
+        let shown = self.visit.shown().filter(|p| !source::is_unsaved(p));
         if let Some(path) = shown.filter(|p| self.list.contains(p)) {
             let archive = self.list.is_archive().then_some(self.list.dir.as_path());
             history::remember(&mut self.history, path, archive);
@@ -1219,6 +1224,7 @@ impl SabiApp {
         self.scaled = None;
         self.error = None;
         self.follow_shown();
+        self.leave_selection();
     }
 
     fn show_toast(&mut self, ctx: &egui::Context, text: String) {
@@ -1596,7 +1602,7 @@ impl SabiApp {
     /// 表示中のファイルの名前。見開きなら、2つを読む順に並べる。
     fn shown_name(&self, path: &Path, full: bool) -> String {
         let name = |p: &Path| self.list.label(p);
-        let mut text = if full {
+        let mut text = if full && !source::is_unsaved(path) {
             path.display().to_string()
         } else {
             name(path)
@@ -1771,7 +1777,7 @@ impl SabiApp {
         self.pending_path = None;
         match result {
             Ok(img) => self.show_image(ctx, img),
-            Err(_) if source::is_clipboard(&path) => {
+            Err(_) if source::is_unsaved(&path) => {
                 self.clear_image();
                 self.error = Some(self.i18n.tr("clipboard-empty"));
             }
@@ -1838,6 +1844,8 @@ impl SabiApp {
 
     fn show_image(&mut self, ctx: &egui::Context, mut img: LoadedImage) {
         let prescaled = img.prescaled.take();
+        let before = self.image.as_ref();
+        let before = before.map(|i| (i.path.clone(), (i.width, i.height)));
         if self.image.as_ref().is_some_and(|old| old.path != img.path) {
             self.leave_animation();
         }
@@ -1893,6 +1901,7 @@ impl SabiApp {
             self.cache.insert(old.path.clone(), old);
         }
         self.follow_shown();
+        self.follow_selection(before);
         self.error = None;
         self.wheel_accum = 0.0;
         // 拡大縮小エンジンの結果は前の画像（または回す前の画像）のものなので捨てる。
@@ -2553,6 +2562,16 @@ impl SabiApp {
             Action::Edit(_) | Action::Undo | Action::Redo | Action::Save | Action::SaveAs => {
                 self.apply_edit_action(ctx, action);
             }
+            Action::ToggleSelect
+            | Action::ShowSelect
+            | Action::SetSelectUnit(_)
+            | Action::Crop
+            | Action::Cut
+            | Action::CopyImage
+            | Action::Paste
+            | Action::PasteNew
+            | Action::ShowNew
+            | Action::CloseImage => self.apply_select_action(ctx, action),
             Action::ShowPrint => self.show_print(ctx),
             Action::NewWindow(what) => self.new_window(ctx, what),
             Action::SetWallpaper(placement) => self.set_wallpaper(ctx, placement),
@@ -2822,7 +2841,10 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.close_edit_dialog() || self.close_file_dialog() {
+                if self.selecting.close_dialog()
+                    || self.close_edit_dialog()
+                    || self.close_file_dialog()
+                {
                 } else if self.end_dialog.is_some() {
                     self.end_dialog = None;
                 } else if let Some(dialog) = &mut self.bookmarks_dialog {
@@ -2966,6 +2988,7 @@ impl SabiApp {
             },
             Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
             // フォルダーを探すのに時間がかかっているときは、それをやめるだけにする。
+            Action::Exit if self.selecting.selection.on => self.leave_selection(),
             Action::Exit if self.folder_search.is_some() => self.folder_search = None,
             Action::Exit if self.opening.is_some() => self.opening = None,
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -2977,6 +3000,7 @@ impl SabiApp {
         self.zoom_dialog.is_some()
             || self.files.is_dialog_open()
             || self.editing.is_dialog_open()
+            || self.selecting.is_dialog_open()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.bookmarks_dialog.is_some()
@@ -2991,7 +3015,9 @@ impl SabiApp {
     /// ウィンドウに重ねられているファイルを、開けそうか。
     /// ファイル操作などのダイアログが出ているときは、ここでは開かないので、何も無いのと同じにする。
     fn drop_state(&self, ctx: &egui::Context) -> drop_zone::State {
-        let busy = self.files.is_dialog_open() || self.editing.is_dialog_open();
+        let busy = self.files.is_dialog_open()
+            || self.editing.is_dialog_open()
+            || self.selecting.is_dialog_open();
         let hovered = drop_zone::hovered(ctx).filter(|_| !busy);
         drop_zone::State::of(hovered.as_deref(), |p| {
             is_image_path(p) || archive::is_archive_path(p) || p.is_dir()
@@ -3288,7 +3314,57 @@ impl SabiApp {
                     }
                 }
                 ui.separator();
+                let select = Action::ToggleSelect;
+                let on = self.selecting.selection.on;
+                let usable = self.can_edit() && !self.fullscreen;
+                ui.add_enabled_ui(usable, |ui| {
+                    if check(ui, on, "menu-edit-select", select).clicked() {
+                        actions.push(select);
+                    }
+                });
+                let area = self.selected().is_some() && self.can_edit();
+                let item = |ui: &mut egui::Ui, actions: &mut Vec<Action>, key, action, usable| {
+                    if ui.add_enabled(usable, button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                };
+                let dialog = Action::ShowSelect;
+                item(ui, actions, "menu-edit-select-dialog", dialog, usable);
+                self.submenu(ui, Menu::SelectUnit, actions);
+                ui.separator();
+                let shown = self.can_edit();
+                let new = self.can_open_new();
+                for (key, action, usable) in [
+                    ("menu-edit-cut", Action::Cut, area),
+                    ("menu-edit-copy", Action::CopyImage, shown),
+                    ("menu-edit-paste", Action::Paste, new),
+                    ("menu-edit-crop", Action::Crop, area),
+                ] {
+                    item(ui, actions, key, action, usable);
+                }
+                ui.separator();
+                let any = self.list.current().is_some() || self.image.is_some();
+                for (key, action, usable) in [
+                    ("menu-edit-new", Action::ShowNew, new),
+                    ("menu-edit-paste-new", Action::PasteNew, new),
+                    ("menu-edit-close", Action::CloseImage, any),
+                ] {
+                    item(ui, actions, key, action, usable);
+                }
+                ui.separator();
                 self.submenu(ui, Menu::CopyName, actions);
+            }
+            Menu::SelectUnit => {
+                for unit in Unit::ALL {
+                    let text = match unit {
+                        Unit::Free => t("select-unit-free"),
+                        Unit::Square(n) => format!("{n} × {n}"),
+                        Unit::Custom => t("select-unit-custom"),
+                    };
+                    if ui.radio(s.select.unit == unit, text).clicked() {
+                        actions.push(Action::SetSelectUnit(unit));
+                    }
+                }
             }
             Menu::Image => {
                 for quick in [
@@ -3944,6 +4020,10 @@ impl SabiApp {
                     ui.label(self.i18n.tr_args("status-zoom", &[("percent", &percent)]));
                     ui.separator();
                 }
+                if self.selecting.selection.on {
+                    self.select_status(ui);
+                    return;
+                }
                 // ディスク上とメモリ上（表示用の RGBA）の大きさ、更新日時（シート No.184）。
                 let memory = img.width as u64 * img.height as u64 * 4;
                 ui.label(self.i18n.tr_args(
@@ -4009,6 +4089,9 @@ impl SabiApp {
                     }
                     let room = self.room();
                     if let Some(swipe) = self.touch.event(id, phase, pos, now, room) {
+                        if self.selecting.selection.on {
+                            continue; // 指での選択を、ファイルの移動にしない。
+                        }
                         // 続けて届く「左ボタンを離した」を、クリックにしない。
                         self.mouse.cancel();
                         actions.push(match swipe {
@@ -4018,6 +4101,7 @@ impl SabiApp {
                     }
                     if self.touch.is_multi() {
                         self.mouse.cancel();
+                        self.selecting.selection.release();
                     }
                 }
                 Event::WindowFocused(true) => self.focused_at = now,
@@ -4037,6 +4121,12 @@ impl SabiApp {
                         && now - self.focused_at < ACTIVATING_CLICK_SECONDS;
                     // メニューの外を押したときは、メニューを閉じるだけにする。
                     let closing = menu_open && button != Secondary;
+                    if self.selecting.selection.on && button == Primary {
+                        if !activating && !closing {
+                            self.select_press(ctx, pos);
+                        }
+                        continue;
+                    }
                     self.mouse.press(button, pos, activating || closing);
                 }
                 Event::PointerButton {
@@ -4111,8 +4201,11 @@ impl SabiApp {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));
         }
 
+        self.select_input(ui, response);
+
         // ホバースクロール：ボタンを押さずにカーソルを動かしたとき。
         if self.settings.hover_scroll
+            && !self.selecting.selection.on
             && hovered != Vec2::ZERO
             && response.hovered()
             && !menu_open
@@ -4258,6 +4351,8 @@ impl SabiApp {
                 Color32::WHITE,
             );
         }
+
+        self.draw_selection(&painter, rect);
 
         // スクロールバー（全画面のときは出さない）。動かした分だけ画像を逆へずらす。
         if self.settings.show_scroll_bars && !self.fullscreen {
@@ -4956,7 +5051,8 @@ impl eframe::App for SabiApp {
         }
         self.sync_allow_multiple();
         self.remember_shown();
-        let last = self.list.current().filter(|p| !source::is_clipboard(p));
+        source::release_clipboard();
+        let last = self.list.current().filter(|p| !source::is_unsaved(p));
         let last = last.map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);
         if let Some(saver) = &mut self.saver
