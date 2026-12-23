@@ -3,7 +3,7 @@
 use egui::{Context, DragValue, Sense, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{WARN_COLOR, focus_number, human_size};
+use crate::app::{focus_number, human_size};
 use crate::dialog;
 use crate::edit::{Canvas, Op, Resize};
 use crate::edit_dialogs::{MAX_PIXELS, MAX_SIDE, Outcome, buttons, finish};
@@ -258,7 +258,7 @@ impl ResizeDialog {
             }
             ui.weak(data_size(self.size));
             if !is_usable(self.size) {
-                ui.colored_label(WARN_COLOR, t("new-too-large"));
+                crate::theme::warn_label(ui, t("new-too-large"));
             }
         });
         row(ui, &t("resize-ratio"), |ui| {
@@ -457,7 +457,7 @@ impl CanvasDialog {
             ui.add_space(SPACING);
             self.draft.background.choose(ui, i18n);
             if !is_usable(self.size) {
-                ui.colored_label(WARN_COLOR, t("new-too-large"));
+                crate::theme::warn_label(ui, t("new-too-large"));
             }
             outcome = buttons(ui, i18n, "button-ok", is_usable(self.size));
         });

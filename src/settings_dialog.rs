@@ -15,6 +15,7 @@ use crate::i18n::I18n;
 use crate::manga::Heights;
 use crate::resample::Method;
 use crate::settings::{Corner, EndAction, Settings, ZoomStepMode};
+use crate::theme;
 use crate::view;
 
 /// 画面の中の、項目のまとまり。
@@ -694,7 +695,12 @@ impl SettingsDialog {
         // 選んだ合わせ方で使うものだけを出す。
         match m.heights {
             Heights::Fill => row(ui, &t("settings-manga-fill-color"), |ui| {
-                ui.color_edit_button_srgb(&mut m.fill_color);
+                let mut same = m.fill_color.is_none();
+                let canvas = theme::palette().canvas;
+                let mut color = m.fill_color.unwrap_or([canvas.r(), canvas.g(), canvas.b()]);
+                ui.checkbox(&mut same, t("settings-manga-fill-same"));
+                ui.add_enabled_ui(!same, |ui| ui.color_edit_button_srgb(&mut color));
+                m.fill_color = (!same).then_some(color);
             }),
             Heights::Smaller => row(ui, &t("settings-manga-shrink"), |ui| {
                 method_box(ui, "manga-shrink", &mut m.shrink);
@@ -840,7 +846,11 @@ pub fn tabbed<T: Copy + PartialEq>(
                 let button = egui::Button::selectable(*tab == *current, label)
                     .shortcut_text("")
                     .min_size(vec2(side, TAB_HEIGHT));
-                if ui.add(button).clicked() {
+                let response = ui.add(button);
+                if *tab == *current {
+                    theme::mark_selected(ui.painter(), response.rect);
+                }
+                if response.clicked() {
                     *current = *tab;
                 }
             }

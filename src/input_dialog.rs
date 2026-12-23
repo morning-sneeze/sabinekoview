@@ -169,7 +169,7 @@ impl InputDialog {
         }
         ui.horizontal(|ui| {
             if self.capturing {
-                ui.colored_label(crate::app::WARN_COLOR, t("input-key-press"));
+                ui.colored_label(crate::theme::palette().warn, t("input-key-press"));
                 if ui.button(t("button-cancel")).clicked() {
                     self.capturing = false;
                 }

@@ -68,6 +68,7 @@ mod slide;
 mod sound;
 mod source;
 mod svg;
+mod theme;
 mod thumbs;
 mod toolbar;
 mod touch;
@@ -114,6 +115,8 @@ fn main() -> eframe::Result {
         }
         None => Settings::default(),
     };
+
+    let theme = theme::Follower::start(settings.theme);
 
     let handover = single_instance::Handover {
         path: launch.path.clone(),
@@ -162,6 +165,7 @@ fn main() -> eframe::Result {
     let settings_dir = settings_path.as_deref().and_then(|p| p.parent());
     let startup = app::Startup::begin(
         &settings,
+        theme,
         settings_dir,
         initial_path.as_deref(),
         first_paint,

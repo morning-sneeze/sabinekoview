@@ -74,10 +74,17 @@ pub fn button(ui: &mut Ui, icon: Icon, large: bool, on: bool, enabled: bool) -> 
         if on || response.hovered() && enabled {
             painter.rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
         }
-        let color = if enabled {
+        if on {
+            // 色だけに頼らないよう、下線も付ける。
+            let line = rect
+                .with_min_y(rect.bottom() - 2.0)
+                .shrink2(vec2(side / 4.0, 0.0));
+            painter.rect_filled(line, 1.0, crate::theme::palette().accent);
+        }
+        let color = if enabled || on {
             visuals.fg_stroke.color
         } else {
-            ui.visuals().weak_text_color()
+            ui.visuals().disable(ui.visuals().text_color())
         };
         let inner = Rect::from_center_size(rect.center(), Vec2::splat(icon_size(large)));
         paint(ui, icon, inner, color);

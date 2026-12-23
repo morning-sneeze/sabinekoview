@@ -47,6 +47,7 @@ MassiGra 0.45 の操作の仕様を受け継ぐ画像ビューアーです。Rus
 - 漫画モード：今の画像と次の画像をつなげて、見開きで表示する（右から左・左から右、最初の1枚と横長の画像は1枚で）
 - キーとマウスの割り当てを自由に変えられる（「その他 > キー設定」「マウス設定」）
 - 右クリックメニュー
+- 配色は「OSの設定に合わせる」「ライト」「ダーク」「SabiNeko」から選べる（「その他 > 配色」）
 - 表示言語は日本語と英語（OSの設定に従うか、メニューで選ぶ）
 - 関連付け：「その他 > 関連付け」で、チェックを付けた形式を OS に登録し、外すと解除する（管理者権限は不要）。実行ファイルを移したら、同じ画面で直す
   - Windows：既定のアプリにするのは Windows の設定で行う
@@ -139,7 +140,7 @@ CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開�
 
 - 純Rust：C/C++ のライブラリは同梱もビルドもしない。`scripts/check-no-c.sh` と `cargo deny` で毎回確かめる
 - ライセンスは MIT。依存も緩いライセンスのものだけを使う（`deny.toml`）
-- GUI は winit + wgpu + egui（eframe 経由）。ダークテーマはどのOSでも同じ
+- GUI は winit + wgpu + egui（eframe 経由）。配色はどのOSでも同じ。色は `src/theme.rs` にまとめてあり、文字と印の見やすさ（WCAG 2.2 の AA）をテストで確かめる
 - アプリ名は `src/app_info.rs` の1か所にまとめてある
 - 画面の文字は `locales/*.ftl`（Fluent）に置き、コードには直接書かない
 - ヘルプの文章は `help/ja.md` と `help/en.md` にある。直したら（キーの既定を変えたときも）`UPDATE_HELP=1 cargo test pages_are_up_to_date` で `docs/` の HTML を作り直す。`docs/` は GitHub Pages でそのまま公開でき、実行ファイルにも入る

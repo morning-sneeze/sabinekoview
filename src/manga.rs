@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use egui::Color32;
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-use crate::app;
 use crate::decode;
 use crate::file_list::FileList;
 use crate::resample::{self, Method, Params, Region};
@@ -51,7 +51,7 @@ pub struct MangaSettings {
     /// つなげる前に、1枚ずつ回転オプションの処理をする（外すと、つなげたあと）。
     pub rotate_first: bool,
     pub heights: Heights,
-    pub fill_color: [u8; 3],
+    pub fill_color: Option<[u8; 3]>,
     pub shrink: Method,
     pub enlarge: Method,
     /// 右から左のとき、ツールバーの前・次 / ジャンプのつまみの向きを逆にする。
@@ -68,12 +68,7 @@ impl Default for MangaSettings {
             single_first: true,
             rotate_first: true,
             heights: Heights::Fill,
-            // 画像の周りと同じ色。
-            fill_color: [
-                app::BACKGROUND.r(),
-                app::BACKGROUND.g(),
-                app::BACKGROUND.b(),
-            ],
+            fill_color: None,
             shrink: Method::Lanczos3,
             enlarge: Method::Lanczos3,
             reverse_toolbar: true,
@@ -88,8 +83,13 @@ impl MangaSettings {
         self.on && self.right_to_left
     }
 
-    /// つなげ方。漫画モードでなければ None。
-    pub fn join(&self, rotate: RotateOption) -> Option<Join> {
+    /// 前の版の設定では、画像のまわりと同じ色も、その色の値で入っている。
+    pub fn drop_old_fill_color(&mut self) {
+        self.fill_color = self.fill_color.filter(|c| *c != [24; 3]);
+    }
+
+    /// つなげ方。漫画モードでなければ None。`canvas` は、画像のまわりの色。
+    pub fn join(&self, rotate: RotateOption, canvas: Color32) -> Option<Join> {
         self.on.then_some(Join {
             right_to_left: self.right_to_left,
             single_landscape: self.single_landscape,
@@ -97,7 +97,9 @@ impl MangaSettings {
             rotate_first: self.rotate_first,
             rotate,
             heights: self.heights,
-            fill_color: self.fill_color,
+            fill_color: self
+                .fill_color
+                .unwrap_or([canvas.r(), canvas.g(), canvas.b()]),
             shrink: self.shrink,
             enlarge: self.enlarge,
         })
@@ -410,7 +412,7 @@ mod tests {
             single_first: false,
             ..Default::default()
         };
-        s.join(RotateOption::None).unwrap()
+        s.join(RotateOption::None, Color32::BLACK).unwrap()
     }
 
     fn page(width: u32, height: u32) -> PageInfo {
@@ -452,6 +454,21 @@ mod tests {
             at = next;
             out.push(at);
         }
+    }
+
+    #[test]
+    fn fill_color_follows_the_surroundings() {
+        let fill = |saved: &str| {
+            let mut s: MangaSettings = toml::from_str(saved).unwrap();
+            s.on = true;
+            s.drop_old_fill_color();
+            let join = s.join(RotateOption::None, Color32::from_gray(200));
+            join.unwrap().fill_color
+        };
+        assert_eq!(fill(""), [200; 3]);
+        // 前の版の既定の色。
+        assert_eq!(fill("fill_color = [24, 24, 24]"), [200; 3]);
+        assert_eq!(fill("fill_color = [1, 2, 3]"), [1, 2, 3]);
     }
 
     #[test]

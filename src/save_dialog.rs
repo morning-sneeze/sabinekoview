@@ -4,13 +4,13 @@ use std::path::PathBuf;
 
 use egui::{Vec2, vec2};
 
-use crate::app::WARN_COLOR;
 use crate::dialog;
 use crate::file_dialogs::{name_of, take_enter};
 use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::save::{Failure, Format, PngFilter, SaveSettings, Transparency};
 use crate::settings_dialog::{row, steady, with_hint};
+use crate::theme;
 
 const WIDTH: f32 = 450.0;
 /// 形式ごとの設定の高さ。形式を替えても、画面の大きさを変えない。
@@ -71,7 +71,7 @@ impl SaveDialog {
             });
             ui.checkbox(&mut d.keep_time, t("save-keep-time"));
             for note in &self.notes {
-                ui.colored_label(WARN_COLOR, t(note));
+                theme::warn_label(ui, t(note));
             }
             ui.add_space(SPACING);
             ui.horizontal(|ui| {
@@ -211,7 +211,7 @@ impl ConfirmSave {
             ui.label(i18n.tr_args(text, &[("name", &name)]));
             ui.weak(&self.detail);
             for note in &self.notes {
-                ui.colored_label(WARN_COLOR, t(note));
+                theme::warn_label(ui, t(note));
             }
             if !self.picked {
                 ui.add_space(SPACING / 2.0);

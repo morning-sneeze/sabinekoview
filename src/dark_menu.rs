@@ -1,4 +1,4 @@
-//! タイトルバーの右クリックなどで OS が出すメニューも、Windows がダークモードなら暗くする。
+//! タイトルバーの右クリックなどで OS が出すメニューも、Windows がダークモードで、暗い配色なら暗くする。
 //!
 //! 公式の口がないので、uxtheme.dll の名前のない関数（番号で呼ぶ）を使う。winit も同じ組の関数を
 //! 使っている。見つからなければ何もしないので、そのときはメニューが明るいまま出るだけになる。
@@ -18,9 +18,11 @@ const SET_PREFERRED_APP_MODE: usize = 135;
 const FLUSH_MENU_THEMES: usize = 136;
 /// 暗くするのを許す。強制（2）にすると、ライトモードの Windows でファイルを選ぶ画面などに影響しうる。
 const ALLOW_DARK: i32 = 1;
+/// 何もしていないときの値。メニューは明るくなる。
+const DEFAULT: i32 = 0;
 
-/// メニューを暗くするのを許す。できたら true。
-pub fn allow() -> bool {
+/// メニューを、`dark` なら OS に合わせて暗く、そうでなければ明るくする。できたら true。
+pub fn set(dark: bool) -> bool {
     let mut version = OSVERSIONINFOW {
         dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
         ..Default::default()
@@ -42,7 +44,7 @@ pub fn allow() -> bool {
         };
         let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
         let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
-        set(ALLOW_DARK);
+        set(if dark { ALLOW_DARK } else { DEFAULT });
         flush();
     }
     true
@@ -107,10 +109,13 @@ mod tests {
     #[ignore = "画面を出し、Windows がダークモードのときだけ通る"]
     fn os_menu_becomes_dark() {
         let before = menu_brightness();
-        assert!(allow());
+        assert!(set(true));
         let after = menu_brightness();
         println!("brightness: {before} -> {after}");
         assert!(before > 200, "もともと暗い: {before}");
         assert!(after < 80, "明るいまま: {after}");
+        assert!(set(false));
+        let light = menu_brightness();
+        assert!(light > 200, "暗いまま: {light}");
     }
 }

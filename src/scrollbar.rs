@@ -104,13 +104,20 @@ fn bar(
     let thumb_resp = ui.interact(thumb_rect, ui.scope_id().with((id, "thumb")), Sense::drag());
     let active = thumb_resp.dragged() || thumb_resp.hovered() || track_resp.hovered();
     let painter = ui.painter();
-    painter.rect_filled(track, THICKNESS / 2.0, Color32::from_black_alpha(90));
-    let gray = if active { 200 } else { 150 };
-    painter.rect_filled(
-        thumb_rect.shrink(2.0),
-        THICKNESS / 2.0,
-        Color32::from_white_alpha(gray),
-    );
+    // 画像の上にも出るので、溝とつまみの明暗を反対にする。
+    let alpha = if active { 200 } else { 150 };
+    let (groove, handle) = match crate::theme::palette().dark {
+        true => (
+            Color32::from_black_alpha(90),
+            Color32::from_white_alpha(alpha),
+        ),
+        false => (
+            Color32::from_white_alpha(150),
+            Color32::from_black_alpha(alpha),
+        ),
+    };
+    painter.rect_filled(track, THICKNESS / 2.0, groove);
+    painter.rect_filled(thumb_rect.shrink(2.0), THICKNESS / 2.0, handle);
     let mut moved = 0.0;
     if thumb_resp.dragged() {
         moved = offset_for_drag(len, content, view, along(thumb_resp.drag_delta()));

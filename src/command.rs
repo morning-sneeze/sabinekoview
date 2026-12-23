@@ -8,6 +8,7 @@ use crate::input_dialog::InputTab;
 use crate::resample::Method;
 use crate::select::Unit;
 use crate::settings::{LanguageSetting, Settings, ThumbSize};
+use crate::theme::ThemeSetting;
 use crate::view::{DisplayMode, FitOption, RotateOption};
 use crate::wallpaper::Placement;
 
@@ -180,6 +181,7 @@ pub enum Action {
     /// 一時停止して、次のフレーム・前のフレームを出す。
     AnimNextFrame,
     AnimPrevFrame,
+    SetTheme(ThemeSetting),
     SetLanguage(LanguageSetting),
     ShowAbout,
     /// ヘルプをブラウザーで開く。
@@ -350,6 +352,7 @@ pub enum Menu {
     ToolbarOption,
     Window,
     Sort,
+    Theme,
     Language,
 }
 
@@ -394,6 +397,7 @@ impl Menu {
             Menu::ToolbarOption => "menu-view-toolbar-options",
             Menu::Window => "menu-window",
             Menu::Sort => "menu-sort",
+            Menu::Theme => "menu-other-theme",
             Menu::Language => "menu-other-language",
         }
     }
@@ -1857,6 +1861,13 @@ pub static COMMANDS: &[Command] = {
             "menu-wallpaper",
             A::Popup(Menu::Wallpaper),
             &["W"],
+        ),
+        c(
+            Group::Popup,
+            "popup_theme",
+            "menu-other-theme",
+            A::Popup(Menu::Theme),
+            &[],
         ),
         c(
             Group::Popup,

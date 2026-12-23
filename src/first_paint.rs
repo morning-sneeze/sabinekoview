@@ -19,6 +19,7 @@ use crate::loader::{self, Picture};
 use crate::resample::Params;
 use crate::scaler::ScaleKey;
 use crate::settings::Settings;
+use crate::theme::{self, Palette};
 use crate::view::ViewState;
 
 /// GPU のテクスチャの上限（eframe が頼む値と同じ）。
@@ -100,15 +101,19 @@ fn layout(settings: &Settings, client: Client, image: (u32, u32)) -> Option<Layo
 }
 
 /// ウィンドウの中身を1枚の絵（0x00RRGGBB）にする。`image` は `layout.params.region` の範囲の画素。
-fn compose(client: Client, content: Option<(&Layout, &RgbaImage)>, area: Rect) -> Vec<u32> {
+fn compose(
+    client: Client,
+    content: Option<(&Layout, &RgbaImage)>,
+    area: Rect,
+    palette: &Palette,
+) -> Vec<u32> {
     let (w, h) = (client.width as usize, client.height as usize);
     let px = |v: f32| (v * client.ppp).round() as i64;
-    let bar = egui::Visuals::dark().panel_fill;
     let color = |c: Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
-    let mut out = vec![color(bar); w * h];
+    let mut out = vec![color(palette.panel); w * h];
     let top = px(area.min.y).clamp(0, h as i64) as usize;
     let bottom = px(area.max.y).clamp(top as i64, h as i64) as usize;
-    out[top * w..bottom * w].fill(color(app::BACKGROUND));
+    out[top * w..bottom * w].fill(color(palette.canvas));
     let Some((layout, image)) = content else {
         return out;
     };
@@ -170,7 +175,12 @@ fn run(
     let layout = layout(settings, client, original)?;
     // 描くのは印を確かめるのと同じロックの中で行い、本番の画面の上には決して描かない。
     let paint = |image: &RgbaImage| {
-        let pixels = compose(client, Some((&layout, image)), layout.area);
+        let pixels = compose(
+            client,
+            Some((&layout, image)),
+            layout.area,
+            theme::palette(),
+        );
         let state = state.lock().unwrap_or_else(PoisonError::into_inner);
         if !state.finished {
             target.paint(client, &pixels);
@@ -249,7 +259,7 @@ use windows_impl::Target;
 #[cfg(all(windows, target_env = "msvc"))]
 pub use windows_impl::set_window_icon;
 #[cfg(windows)]
-pub use windows_impl::{hide_window, remove_cover};
+pub use windows_impl::{hide_window, paint_title_bar, remove_cover};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -260,8 +270,8 @@ mod windows_impl {
     use std::cell::Cell;
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
-        DwmSetWindowAttribute,
+        DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GdiFlush, GetDC, GetMonitorInfoW,
@@ -446,8 +456,9 @@ mod windows_impl {
             let mut rect = RECT::default();
             // SAFETY: hwnd は今のスレッドのウィンドウで、受け取り先はこの関数の中の変数。
             let client = unsafe {
-                // タイトルバーも最初からダークにする。
-                set_flag(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, true);
+                // タイトルバーも最初から、配色に合わせる。
+                set_flag(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, theme::palette().dark);
+                paint_title_bar(hwnd.0 as isize);
                 // ただの SW_SHOW は、起動した側（エクスプローラーなど）の指定で「元の大きさで表示」に
                 // 読み替えられ、最大化が解けることがある。最初の1回は指定が無視されることもあるので、
                 // 最大化されていなければもう一度頼む。
@@ -474,23 +485,36 @@ mod windows_impl {
         /// 画像を読み終えるまでは、背景だけを見せる。
         fn begin(&self, target: Target, client: Client, window: &WindowSender) {
             if let Some(l) = layout(&self.settings, client, (1, 1)) {
-                target.paint(client, &compose(client, None, l.area));
+                target.paint(client, &compose(client, None, l.area, theme::palette()));
             }
             let _ = window.send((target, client));
         }
     }
 
     fn set_flag(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) {
-        let value = BOOL::from(on);
-        // SAFETY: 渡すのは、この呼び出しの間有効な BOOL とその大きさ。
+        set_attribute(hwnd, attribute, BOOL::from(on).0 as u32);
+    }
+
+    /// BOOL と COLORREF は、どちらも 32 ビット。古い Windows に無い属性は、失敗するだけ。
+    fn set_attribute(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: u32) {
+        // SAFETY: 渡すのは、この呼び出しの間有効な値とその大きさ。
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 attribute,
                 (&raw const value).cast(),
-                size_of::<BOOL>() as u32,
+                size_of::<u32>() as u32,
             );
         }
+    }
+
+    /// タイトルバーを、今の配色の帯と文字の色にする（Windows 11 から）。
+    pub fn paint_title_bar(window: isize) {
+        let palette = theme::palette();
+        let color = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
+        let hwnd = HWND(window as *mut _);
+        set_attribute(hwnd, DWMWA_CAPTION_COLOR, color(palette.panel));
+        set_attribute(hwnd, DWMWA_TEXT_COLOR, color(palette.text));
     }
 
     thread_local! {
@@ -609,6 +633,7 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Theme;
     use image::Rgba;
 
     const fn gray(v: u8) -> u32 {
@@ -660,16 +685,17 @@ mod tests {
         let l = layout(&settings(), CLIENT, (100, 100)).unwrap();
         let mut image = RgbaImage::from_pixel(100, 100, Rgba([10, 20, 30, 255]));
         image.put_pixel(0, 0, Rgba([255, 255, 255, 0]));
-        let out = compose(CLIENT, Some((&l, &image)), l.area);
+        let palette = Theme::Dark.palette();
+        let out = compose(CLIENT, Some((&l, &image)), l.area, palette);
         let at = |x: usize, y: usize| out[y * 1000 + x];
-        let bar = egui::Visuals::dark().panel_fill.r();
+        let bar = palette.panel.r();
         assert_eq!(at(500, 5), gray(bar));
         assert_eq!(at(500, 690), gray(bar));
-        assert_eq!(at(5, 345), gray(app::BACKGROUND.r()));
+        assert_eq!(at(5, 345), gray(palette.canvas.r()));
         assert_eq!(at(500, 345), 0x000a141e);
         // 透明な画素は市松模様になる。
         assert_eq!(at(450, 295), gray(0x66));
-        assert_eq!(at(449, 295), gray(app::BACKGROUND.r()));
+        assert_eq!(at(449, 295), gray(palette.canvas.r()));
     }
 
     #[test]
@@ -677,11 +703,12 @@ mod tests {
         let mut l = layout(&settings(), CLIENT, (100, 100)).unwrap();
         l.rect = l.rect.translate(vec2(-500.0, -350.0));
         let image = RgbaImage::from_fn(100, 100, |x, y| Rgba([x as u8, y as u8, 0, 255]));
-        let out = compose(CLIENT, Some((&l, &image)), l.area);
+        let palette = Theme::Dark.palette();
+        let out = compose(CLIENT, Some((&l, &image)), l.area, palette);
         // 画像の (50, y) が左端に来る。上のバー（20）には重ならない。
         let y = 25 - l.rect.min.y as i64;
         assert_eq!(out[25 * 1000], u32::from_be_bytes([0, 50, y as u8, 0]));
-        assert_eq!(out[5 * 1000], gray(egui::Visuals::dark().panel_fill.r()));
-        assert_eq!(out[25 * 1000 + 50], gray(app::BACKGROUND.r()));
+        assert_eq!(out[5 * 1000], gray(palette.panel.r()));
+        assert_eq!(out[25 * 1000 + 50], gray(palette.canvas.r()));
     }
 }

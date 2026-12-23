@@ -73,6 +73,39 @@ pub fn has(interface: &str) -> bool {
     version.is_ok()
 }
 
+/// デスクトップが暗い見た目を望んでいるか。決まっていないか、尋ねられなければ None。
+pub fn prefers_dark() -> Option<bool> {
+    let answer = zbus::block_on(async {
+        let reply = connect()
+            .await?
+            .call_method(
+                Some(DESTINATION),
+                PATH,
+                Some("org.freedesktop.portal.Settings"),
+                // 新しい ReadOne は、Linux Mint 21 の窓口に無い。
+                "Read",
+                &("org.freedesktop.appearance", "color-scheme"),
+            )
+            .await?;
+        reply.body().deserialize::<OwnedVariant>()
+    });
+    color_scheme(&answer.ok()?.into())
+}
+
+/// 1 は暗い、2 は明るい、0 は決まっていない。Read の答えは、入れ物が二重になっている。
+fn color_scheme(value: &Variant<'_>) -> Option<bool> {
+    let inner = value.downcast_ref::<Variant<'_>>();
+    let number = match &inner {
+        Ok(inner) => inner.downcast_ref::<u32>(),
+        Err(_) => value.downcast_ref::<u32>(),
+    };
+    match number.ok()? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
 /// 窓口につないだもの。続けて頼むとき（印刷の準備と印刷）は、同じものを使う。
 pub struct Portal(Connection);
 
