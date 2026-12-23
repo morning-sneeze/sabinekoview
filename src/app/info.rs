@@ -94,7 +94,7 @@ impl SabiApp {
         };
         let (w, h) = img.original_size();
         let pixels = f64::from(w) * f64::from(h) / 1_000_000.0;
-        let on_disk = !source::is_clipboard(&img.path);
+        let on_disk = !source::is_unsaved(&img.path);
         ui.strong(t("info-image"));
         row(ui, &t("info-name"), &self.shown_name(&img.path, false));
         let (key, dir) = match self.list.is_archive() && img.path.starts_with(&self.list.dir) {

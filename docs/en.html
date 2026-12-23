@@ -70,6 +70,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li class="sub"><a href="#apps">App settings</a></li>
 <li class="sub"><a href="#bookmarks">Bookmarks</a></li>
 <li><a href="#edit">Editing images</a></li>
+<li class="sub"><a href="#select">Select an area</a></li>
+<li class="sub"><a href="#new">Make a new image</a></li>
 <li class="sub"><a href="#save">Saving</a></li>
 <li><a href="#wallpaper">Setting the wallpaper</a></li>
 <li><a href="#print">Printing</a></li>
@@ -207,6 +209,21 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <li>While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped.</li>
 <li>An animation becomes a still image of the current frame when you change it.</li>
 </ul>
+<h3 id="select">Select an area</h3>
+<p>Turn on "Edit &gt; Selection mode" and drag over the image to select an area. Drag inside the area to move it, and drag its edges or corners to resize it. Press outside the area to clear it. Choose "Selection mode" again to go back to normal.</p>
+<ul>
+<li>"Cut" copies the selected area to the clipboard and makes it transparent (or fills it with a color).</li>
+<li>"Copy" copies the selected area to the clipboard, or the whole image when nothing is selected.</li>
+<li>"Paste" puts the image on the clipboard at the top left of the selected area. Anything outside the area is dropped. When nothing is selected, it becomes a new image.</li>
+<li>"Crop to selection" keeps only the selected area.</li>
+<li>With a "Selection unit", the position and size of the area are multiples of that unit. "Custom" lets you set the units of the start point and the size separately.</li>
+</ul>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Left – right / Top – bottom</td><td>Positions of the edges. The top left pixel of the image is 0.</td></tr>
+<tr><td>Width × height</td><td>Size of the area. The top left corner stays in place.</td></tr>
+</tbody></table>
+<h3 id="new">Make a new image</h3>
+<p>"Edit &gt; New image" makes a blank image with the size and background you choose. "Paste as new image" opens the image on the clipboard. Neither becomes a file until you save it.</p>
 <h3 id="save">Saving</h3>
 <p>"File &gt; Save" replaces the original file with the current image. "File &gt; Save as" lets you choose the format and quality and saves another file.</p>
 <p>Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.</p>
@@ -295,6 +312,8 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <tr><td>Always show the save options</td><td>Lets you choose the quality and so on each time you overwrite.</td></tr>
 <tr><td>Start from the last folder</td><td>"Save as" starts from the folder used last time. Useful when you collect images in one folder.</td></tr>
 <tr><td>Ask whether to save</td><td>If this is off, unsaved changes are discarded without asking.</td></tr>
+<tr><td>Area that was cut out</td><td>Whether "Cut" leaves the area transparent or filled with a color.</td></tr>
+<tr><td>Make a new image when nothing is selected</td><td>When off, "Paste" without a selection puts the image at the top left of the current image.</td></tr>
 <tr><td>Number of steps / Memory limit</td><td>When either limit is reached, the oldest steps are dropped.</td></tr>
 </tbody></table>
 <h3 id="settings-manga">Manga mode</h3>
@@ -371,6 +390,11 @@ code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-si
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
 <tr><td>Undo</td><td>Ctrl+Z</td></tr>
 <tr><td>Redo</td><td>Ctrl+Y / Ctrl+Shift+Z</td></tr>
+<tr><td>Selection mode</td><td>Ctrl+Space</td></tr>
+<tr><td>Cut</td><td>Ctrl+X</td></tr>
+<tr><td>Copy</td><td>Ctrl+C</td></tr>
+<tr><td>Paste</td><td>Ctrl+V</td></tr>
+<tr><td>Close image</td><td>D</td></tr>
 <tr><td>File name</td><td>Ctrl+N</td></tr>
 <tr><td>Full path</td><td>Ctrl+Shift+N</td></tr>
 <tr><td>Folder name</td><td>Alt+N</td></tr>

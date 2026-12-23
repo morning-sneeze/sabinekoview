@@ -49,6 +49,7 @@ struct Working {
     /// 始めたときに表示していた画像。別の画像に替わっていたら、結果は捨てる。
     base: (PathBuf, u64),
     rx: Receiver<Result<Made, String>>,
+    moves_pixels: bool,
 }
 
 struct Made {
@@ -101,6 +102,11 @@ impl Editing {
         self.edit.is_some()
     }
 
+    /// 画像から離れる用意ができているか（保存する場所を選んでいる間などは、できない）。
+    pub fn can_leave(&self) -> bool {
+        self.choosing.is_none() && self.saving.is_none()
+    }
+
     fn is_working(&self) -> bool {
         self.working.is_some() || !self.queue.is_empty()
     }
@@ -148,7 +154,7 @@ fn leaves(action: Action, sliding: bool) -> bool {
     match action {
         Next | Prev | LeftFile | RightFile | OneBack | OneForward | First | Last | SkipNext
         | SkipPrev | RandomFile | Folder(_) | GoTo(_) | OpenHistory(_) | OpenBookmark(_)
-        | Reload => true,
+        | Reload | CloseImage => true,
         ShowSlide | ToggleSlide => !sliding,
         _ => changes_file(action),
     }
@@ -211,9 +217,15 @@ impl SabiApp {
         })
     }
 
+    /// 待っているものより先に行う（`run_queue` を呼ぶと始まる）。
+    pub(super) fn step_first(&mut self, step: Step) {
+        self.folder_search = None;
+        self.editing.queue.push_front(step);
+    }
+
     /// 待っている加工を、1つ始める。
-    fn run_queue(&mut self, ctx: &egui::Context) {
-        while self.editing.working.is_none() {
+    pub(super) fn run_queue(&mut self, ctx: &egui::Context) {
+        while self.editing.working.is_none() && !self.selecting.is_changing() {
             let Some(step) = self.editing.queue.pop_front() else {
                 return;
             };
@@ -232,6 +244,7 @@ impl SabiApp {
             if target.is_none() && op.is_none() {
                 continue; // 戻るものが無い。
             }
+            let moves_pixels = op.as_ref().is_some_and(Op::moves_pixels);
             let doc = edit.map(|e| e.doc.clone());
             let opener = match target {
                 Some(_) => None,
@@ -256,7 +269,7 @@ impl SabiApp {
                     };
                     let is_new = op.is_some();
                     let state = match &op {
-                        Some(op) => state.apply(op),
+                        Some(op) => state.apply(op, &doc),
                         None => state,
                     };
                     let shown = doc.shown(&state.image);
@@ -272,7 +285,11 @@ impl SabiApp {
                 let _ = tx.send(loader::catch_panic(make));
                 repaint.request_repaint();
             });
-            self.editing.working = Some(Working { base, rx });
+            self.editing.working = Some(Working {
+                base,
+                rx,
+                moves_pixels,
+            });
         }
     }
 
@@ -295,7 +312,9 @@ impl SabiApp {
     pub(super) fn follow_edit(&mut self, ctx: &egui::Context) {
         self.poll_working(ctx);
         self.poll_saving(ctx);
+        self.follow_clip(ctx);
         if !self.editing.is_working()
+            && !self.selecting.is_changing()
             && self.editing.saving.is_none()
             && self.editing.choosing.is_none()
             && let Some(pending) = self.editing.after_work.take()
@@ -309,7 +328,7 @@ impl SabiApp {
     }
 
     /// 表示中の画像が、`base` のときのままか。
-    fn still_shows(&self, base: &(PathBuf, u64)) -> bool {
+    pub(super) fn still_shows(&self, base: &(PathBuf, u64)) -> bool {
         let img = self.image.as_ref();
         img.is_some_and(|i| i.path == base.0 && i.version == base.1)
     }
@@ -323,8 +342,10 @@ impl SabiApp {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("stopped".to_owned()),
         };
-        let working = self.editing.working.take();
-        if !working.is_some_and(|w| self.still_shows(&w.base)) || self.pending_path.is_some() {
+        let Some(working) = self.editing.working.take() else {
+            return;
+        };
+        if !self.still_shows(&working.base) || self.pending_path.is_some() {
             self.editing.queue.clear();
             return;
         }
@@ -342,6 +363,9 @@ impl SabiApp {
                     }
                 }
                 self.show_image(ctx, made.image);
+                if working.moves_pixels {
+                    self.selecting.selection.set(None);
+                }
             }
             Err(reason) => {
                 self.editing.queue.clear();
@@ -362,8 +386,13 @@ impl SabiApp {
 
     /// 画像から離れてよければ false。離れる前に尋ねるときや、加工の途中なら、`pending` を覚えて true。
     pub(super) fn guard(&mut self, ctx: &egui::Context, pending: Pending) -> bool {
+        let changing = self.selecting.is_changing();
         let editing = &mut self.editing;
-        if editing.is_working() || editing.saving.is_some() || editing.choosing.is_some() {
+        if changing
+            || editing.is_working()
+            || editing.saving.is_some()
+            || editing.choosing.is_some()
+        {
             editing.after_work = Some(pending);
             return true;
         }
@@ -494,6 +523,9 @@ impl SabiApp {
     fn ask_overwrite(&mut self, job: SaveJob, can_skip: bool) {
         let mut notes = self.save_notes();
         let modified = source::metadata(&job.path).ok().and_then(|m| m.modified);
+        if !job.format.has_alpha() && self.image.as_ref().is_some_and(|img| img.has_alpha) {
+            notes.push("save-note-alpha");
+        }
         let known = self.editing.edit.as_ref().and_then(|e| e.doc.modified);
         if can_skip && known.is_some() && modified != known {
             notes.push("save-note-changed");
@@ -532,7 +564,12 @@ impl SabiApp {
     /// 保存する場所を、OS の画面で選ぶ。
     fn choose_place(&mut self, format: Format, settings: SaveSettings) {
         let Some(img) = &self.image else { return };
-        let stem = img.path.file_stem().unwrap_or_default().to_string_lossy();
+        // ファイルになっていない画像の名前には、拡張子が無い。
+        let stem = match source::is_unsaved(&img.path) {
+            true => img.path.file_name(),
+            false => img.path.file_stem(),
+        };
+        let stem = stem.unwrap_or_default().to_string_lossy();
         let name = format!("{stem}.{}", format.extensions()[0]);
         let last = settings.folder.clone().filter(|_| settings.keep_folder);
         let own = || Some(source::folder(&img.path).to_path_buf());
@@ -647,7 +684,7 @@ impl SabiApp {
         let overwritten = shown.as_ref() == Some(path);
         // 同じフォルダーに保存したときと、名前の無い画像は、保存したファイルの表示に替える。
         // 別のフォルダーなら、今の場所のまま続けられるよう、表示は替えない。
-        let unnamed = source::is_clipboard(&saving.base.0);
+        let unnamed = source::is_unsaved(&saving.base.0);
         let beside = !self.list.is_archive() && path.parent() == Some(self.list.dir.as_path());
         let switches = !overwritten && (unnamed || beside);
         let meta = source::metadata(path).ok();

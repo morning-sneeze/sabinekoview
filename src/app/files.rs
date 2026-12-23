@@ -80,7 +80,7 @@ impl SabiApp {
             .list
             .current()
             .filter(|_| !self.thumbs.is_grid_open())?;
-        (!self.list.is_current_gone() && !source::is_clipboard(path)).then_some(path)
+        (!self.list.is_current_gone() && !source::is_unsaved(path)).then_some(path)
     }
 
     /// 「他のアプリで開く」の、`i` 番目のアプリ。
@@ -462,6 +462,7 @@ impl SabiApp {
         }
         self.follow_picker(ctx, frame);
         self.edit_windows(ctx);
+        self.select_windows(ctx);
         self.apps_window(ctx);
         if let Some(mut confirm) = self.files.confirm.take() {
             match confirm.show(ctx, &self.i18n) {

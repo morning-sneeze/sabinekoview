@@ -16,6 +16,7 @@ mod decode;
 mod dialog;
 mod drop_zone;
 mod edit;
+mod edit_dialogs;
 mod exif_info;
 mod file_dialogs;
 mod file_list;
@@ -51,6 +52,7 @@ mod save;
 mod save_dialog;
 mod scaler;
 mod scrollbar;
+mod select;
 mod settings;
 mod settings_dialog;
 #[cfg(windows)]
