@@ -77,7 +77,7 @@ impl SabiApp {
     }
 
     /// 表示中の画像を描いている所。
-    fn image_rect(&self, ctx: &egui::Context) -> Option<Rect> {
+    pub(super) fn image_rect(&self, ctx: &egui::Context) -> Option<Rect> {
         let (mut view, fit) = (self.view, self.fit());
         let rect = view.image_rect(self.image_size()?, self.image_area, &fit);
         Some(snap_rect(rect, ctx.pixels_per_point()))
@@ -275,6 +275,7 @@ impl SabiApp {
             let down = i.pointer.button_down(PointerButton::Primary);
             (i.pointer.latest_pos(), down, i.stable_dt.min(0.1))
         });
+        let at = at.map(|at| at + self.pointer_shift);
         let selection = &mut self.selecting.selection;
         if selection.is_dragging()
             && let Some(at) = at
@@ -292,14 +293,15 @@ impl SabiApp {
             selection.release();
         }
         if let Some(at) = at.filter(|_| response.hovered() || selection.is_dragging()) {
-            ctx.set_cursor_icon(selection.cursor(at, rect, size));
+            ctx.set_cursor_icon(selection.cursor(at, rect, size, self.image_area));
         }
     }
 
     /// 選択モードで、左ボタンを押した。`keep` なら、動かさずに離しても、今の範囲を残す。
     pub(super) fn select_press(&mut self, ctx: &egui::Context, at: egui::Pos2, keep: bool) {
         if let (Some(rect), Some(size)) = (self.image_rect(ctx), self.pixel_size()) {
-            self.selecting.selection.press(at, rect, size, keep);
+            let clip = self.image_area;
+            self.selecting.selection.press(at, rect, size, clip, keep);
         }
     }
 
@@ -326,6 +328,8 @@ impl SabiApp {
         }
         let ctx = ui.ctx();
         let at = ctx.input(|i| i.pointer.latest_pos());
+        let before = at.is_some_and(|at| self.is_on_before(at));
+        let at = at.map(|at| at + self.pane_shift(at));
         let at = at.filter(|at| self.image_area.contains(*at));
         if let (Some(at), Some(rect), Some(size)) = (at, self.image_rect(ctx), self.pixel_size())
             && let Some((x, y)) = select::pixel_at(at, rect, size)
@@ -335,7 +339,7 @@ impl SabiApp {
                 "status-cursor",
                 &[("x", &x.to_string()), ("y", &y.to_string())],
             ));
-            if let Some([r, g, b, a]) = self.shown_pixel(x, y) {
+            if let Some([r, g, b, a]) = self.shown_pixel(x, y, before) {
                 let text = match a {
                     255 => format!("{r}, {g}, {b}"),
                     a => format!("{r}, {g}, {b}, {a}"),
@@ -349,7 +353,10 @@ impl SabiApp {
     }
 
     /// 表示している色。元の画素をまだ読んでいなければ None。
-    fn shown_pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+    fn shown_pixel(&self, x: u32, y: u32, before: bool) -> Option<[u8; 4]> {
+        if let Some(pixel) = self.adjusting.pixel(x, y, before) {
+            return Some(pixel);
+        }
         let img = self.image.as_ref()?;
         if img.shown_frame > 0 {
             let frame = self.anim_history.current()?;

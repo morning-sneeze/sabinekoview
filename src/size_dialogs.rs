@@ -11,7 +11,7 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::print::DEFAULT_DPI;
 use crate::resample::Method;
-use crate::settings_dialog::{method_box, row, with_hint};
+use crate::settings_dialog::{method_box, row, steady, with_hint};
 
 const WIDTH: f32 = 430.0;
 const SPACING: f32 = 8.0;
@@ -164,7 +164,8 @@ fn length_focused(ui: &mut Ui, value: &mut u32, per: f64, focus: &mut bool) -> b
         .range(1.0 / per..=f64::from(MAX_SIDE) / per)
         .speed(1.0 / per)
         .max_decimals(decimals);
-    let response = ui.add(drag);
+    let widest = format!("{:.decimals$}", f64::from(MAX_SIDE) / per);
+    let response = steady(ui, &widest, drag);
     if std::mem::take(focus) {
         focus_number(ui.ctx(), &response);
     }
@@ -317,7 +318,7 @@ impl ResizeDialog {
             let edit = |ui: &mut Ui, dpi: &mut f32| {
                 let mut shown = f64::from(*dpi) / per;
                 let drag = DragValue::new(&mut shown).range(1.0..=10_000.0);
-                let changed = ui.add(drag.max_decimals(2)).changed();
+                let changed = steady(ui, "10000.00", drag.max_decimals(2)).changed();
                 if changed {
                     *dpi = (shown * per) as f32;
                 }
@@ -362,7 +363,8 @@ impl ResizeDialog {
                 let edit = |ui: &mut Ui, pixels: u32, dpi: f32| {
                     let mut shown = f64::from(pixels) / per(dpi);
                     let drag = DragValue::new(&mut shown).range(0.01..=100_000.0);
-                    let changed = ui.add(drag.speed(0.05).max_decimals(2)).changed();
+                    let changed =
+                        steady(ui, "10000.00", drag.speed(0.05).max_decimals(2)).changed();
                     let new = f64::from(pixels) / (shown * one);
                     changed.then_some(new.clamp(1.0, 10_000.0) as f32)
                 };
@@ -532,7 +534,7 @@ impl RotateDialog {
                 row(ui, &t("rotate-angle"), |ui| {
                     let drag = DragValue::new(&mut self.degrees);
                     let drag = drag.range(-360.0..=360.0).speed(0.1).max_decimals(3);
-                    let response = ui.add(drag.suffix("°"));
+                    let response = steady(ui, "-360.000°", drag.suffix("°"));
                     if std::mem::take(&mut self.opened) {
                         focus_number(ctx, &response);
                     }

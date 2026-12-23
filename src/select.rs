@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 
 /// 端やかどをつかめる幅（論理ピクセル）。
 const GRAB: f32 = 6.0;
+/// 大きさを変えるためのハンドルの大きさと、その外側でもつかめる幅（論理ピクセル）。画像の倍率では変わらない。
+const HANDLE: f32 = 9.0;
+const HANDLE_GRAB: f32 = 4.0;
+/// 辺の長さがこれより短ければ、重ならないよう、真ん中のハンドルを出さない。
+const HANDLE_ROOM: f32 = HANDLE * 4.0;
 
 /// 画像の中の範囲（画素）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +181,25 @@ struct Drag {
     keep: bool,
 }
 
+impl Drag {
+    /// 反対の端を越えて動かしていれば、つかんでいる端も逆にしたもの（カーソルの形のため）。
+    fn grip_now(&self, now: Option<Area>) -> Grip {
+        let (Grip::Resize(x, y), Some(old), Some(now)) = (self.grip, self.area, now) else {
+            return self.grip;
+        };
+        let turned = |edge: Edge, old: (u32, u32), now: (u32, u32)| match edge {
+            Edge::Min if now.1 > old.1 => Edge::Max,
+            Edge::Max if now.0 < old.0 => Edge::Min,
+            edge => edge,
+        };
+        let (last, now_last) = (old.last(), now.last());
+        Grip::Resize(
+            turned(x, (old.x, last.0), (now.x, now_last.0)),
+            turned(y, (old.y, last.1), (now.y, now_last.1)),
+        )
+    }
+}
+
 /// 選択モードの状態。
 #[derive(Default)]
 pub struct Selection {
@@ -203,13 +227,24 @@ impl Selection {
         self.drag.is_some()
     }
 
-    fn grip_at(&self, at: Pos2, rect: Rect, size: (u32, u32)) -> Grip {
+    /// `clip` は、画像を出す所（ハンドルが隠れないように寄せるため）。
+    fn grip_at(&self, at: Pos2, rect: Rect, size: (u32, u32), clip: Rect) -> Grip {
         let Some(area) = self.area else {
             return Grip::New;
         };
         let r = area.on_screen(rect, size);
+        let handles = handles(r, clip);
+        let handle = |grab: f32| {
+            let mut near = handles.iter().filter(|h| h.rect.expand(grab).contains(at));
+            near.next().map(|h| Grip::Resize(h.x, h.y))
+        };
+        // とても小さい範囲では、ハンドルより、中をつかんで動かすほうを先にする。
+        let roomy = r.width() >= HANDLE_ROOM && r.height() >= HANDLE_ROOM;
+        if let Some(grip) = handle(0.0).filter(|_| roomy) {
+            return grip;
+        }
         if !r.expand(GRAB).contains(at) {
-            return Grip::New;
+            return handle(HANDLE_GRAB).unwrap_or(Grip::New);
         }
         // 小さい範囲でも動かせるよう、内側でつかむ幅は狭くする。
         let edge = |v: f32, min: f32, max: f32| {
@@ -224,15 +259,15 @@ impl Selection {
         };
         match (edge(at.x, r.min.x, r.max.x), edge(at.y, r.min.y, r.max.y)) {
             (Edge::None, Edge::None) => Grip::Move,
-            (x, y) => Grip::Resize(x, y),
+            (x, y) => handle(HANDLE_GRAB).unwrap_or(Grip::Resize(x, y)),
         }
     }
 
     /// `at` にあるときのカーソルの形。
-    pub fn cursor(&self, at: Pos2, rect: Rect, size: (u32, u32)) -> CursorIcon {
+    pub fn cursor(&self, at: Pos2, rect: Rect, size: (u32, u32), clip: Rect) -> CursorIcon {
         let grip = match &self.drag {
-            Some(drag) => drag.grip,
-            None => self.grip_at(at, rect, size),
+            Some(drag) => drag.grip_now(self.area),
+            None => self.grip_at(at, rect, size, clip),
         };
         match grip {
             Grip::New | Grip::Resize(Edge::None, Edge::None) => CursorIcon::Crosshair,
@@ -248,9 +283,9 @@ impl Selection {
 
     /// ボタンを押した。`rect` は、大きさ `size` の画像を出している所。
     /// `keep` なら、動かさずに離しても、今の範囲を残す（メニューを閉じるために押したとき）。
-    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32), keep: bool) {
+    pub fn press(&mut self, at: Pos2, rect: Rect, size: (u32, u32), clip: Rect, keep: bool) {
         self.drag = Some(Drag {
-            grip: self.grip_at(at, rect, size),
+            grip: self.grip_at(at, rect, size, clip),
             from: to_image(at, rect, size),
             area: self.area,
             moved: false,
@@ -350,6 +385,52 @@ pub fn auto_scroll(at: Pos2, area: Rect) -> Vec2 {
     -over * 12.0
 }
 
+/// 範囲の大きさを変えるためのハンドル。
+struct Handle {
+    rect: Rect,
+    x: Edge,
+    y: Edge,
+}
+
+/// 四隅と、各辺の真ん中のハンドル（つかむときに先に調べる順）。範囲の端が表示領域の端にあるときは、
+/// 隠れないように内側へ寄せる。
+fn handles(area: Rect, clip: Rect) -> Vec<Handle> {
+    let place = |edge: Edge, min: f32, max: f32, clip_min: f32, clip_max: f32| {
+        // 小さい範囲を隠さないよう、内側にかかる幅を狭くする。
+        let inner = (HANDLE / 2.0).min((max - min) / 4.0);
+        let on_screen = |v: f32| (clip_min - 0.5..=clip_max + 0.5).contains(&v);
+        let start = match edge {
+            Edge::Min if on_screen(min) => (min + inner - HANDLE).max(clip_min),
+            Edge::Min => min + inner - HANDLE,
+            Edge::Max if on_screen(max) => (max - inner).min(clip_max - HANDLE),
+            Edge::Max => max - inner,
+            Edge::None => (min + max - HANDLE) / 2.0,
+        };
+        (start, start + HANDLE)
+    };
+    use Edge::{Max, Min, None};
+    let corners = [(Min, Min), (Max, Min), (Min, Max), (Max, Max)];
+    let mut places = corners.to_vec();
+    if area.width() >= HANDLE_ROOM {
+        places.extend([(None, Min), (None, Max)]);
+    }
+    if area.height() >= HANDLE_ROOM {
+        places.extend([(Min, None), (Max, None)]);
+    }
+    places
+        .into_iter()
+        .map(|(x, y)| {
+            let (x0, x1) = place(x, area.min.x, area.max.x, clip.min.x, clip.max.x);
+            let (y0, y1) = place(y, area.min.y, area.max.y, clip.min.y, clip.max.y);
+            Handle {
+                rect: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)),
+                x,
+                y,
+            }
+        })
+        .collect()
+}
+
 /// 範囲を囲む破線の太さと、白と黒それぞれの長さ（論理ピクセル）。画像の倍率では変わらない。
 const FRAME_WIDTH: f32 = 2.0;
 const FRAME_DASH: f32 = 6.0;
@@ -366,6 +447,15 @@ pub fn draw(painter: &egui::Painter, area: Rect) {
         };
         // ふちをぼかさないよう、画面の画素にそろえた四角をそのまま塗る。
         mesh.add_colored_rect(rect, color);
+    }
+    // どんな色の上でも見えるよう、白い四角を黒でふちどる。
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let border = ppp.round().max(1.0) / ppp;
+    for h in handles(area, painter.clip_rect()) {
+        let min = pos2(snap(h.rect.min.x), snap(h.rect.min.y));
+        let rect = Rect::from_min_size(min, Vec2::splat(snap(HANDLE)));
+        mesh.add_colored_rect(rect, egui::Color32::BLACK);
+        mesh.add_colored_rect(rect.shrink(border), egui::Color32::WHITE);
     }
     painter.add(mesh);
 }
@@ -436,7 +526,7 @@ mod tests {
             unit,
             ..Default::default()
         };
-        s.press(from, rect(), SIZE, false);
+        s.press(from, rect(), SIZE, rect(), false);
         s.moved(to, rect(), SIZE, 3.0, &settings);
         s.release();
         s.area().map(|a| [a.x, a.y, a.width, a.height])
@@ -474,6 +564,84 @@ mod tests {
         // 範囲の外を押しただけなら、選択をやめる。中なら残す。
         assert!(drag(&mut s, free, at(2.0, 30.0), at(2.0, 30.0)).is_some());
         assert_eq!(drag(&mut s, free, at(80.0, 10.0), at(80.5, 10.0)), None);
+    }
+
+    #[test]
+    fn handles_change_the_size() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0));
+        let mut s = Selection::default();
+        let area = Area {
+            x: 20,
+            y: 10,
+            width: 40,
+            height: 30,
+        };
+        s.set(Some(area));
+        let r = area.on_screen(rect(), SIZE);
+        let all = handles(r, clip);
+        assert_eq!(all.len(), 8);
+        for h in &all {
+            // 真ん中でも、見た目より少し外側でも、同じ所をつかめる。
+            let out = h.rect.center() - r.center();
+            let out = h.rect.center() + vec2(out.x.signum(), out.y.signum()) * 7.0;
+            let out = pos2(
+                if h.x == Edge::None {
+                    h.rect.center().x
+                } else {
+                    out.x
+                },
+                if h.y == Edge::None {
+                    h.rect.center().y
+                } else {
+                    out.y
+                },
+            );
+            for at in [h.rect.center(), out] {
+                assert_eq!(s.grip_at(at, rect(), SIZE, clip), Grip::Resize(h.x, h.y));
+            }
+        }
+        assert_eq!(s.grip_at(r.center(), rect(), SIZE, clip), Grip::Move);
+        // ハンドルの間の、辺のどこでもつかめる。
+        let edge = pos2(r.min.x + 20.0, r.min.y);
+        let top = Grip::Resize(Edge::None, Edge::Min);
+        assert_eq!(s.grip_at(edge, rect(), SIZE, clip), top);
+        // 左上のかどを、右の端だけを越えて動かすと、カーソルの向きが変わる。
+        let from = r.min;
+        assert_eq!(s.cursor(from, rect(), SIZE, clip), CursorIcon::ResizeNwSe);
+        s.press(from, rect(), SIZE, clip, false);
+        let to = at(80.5, 12.5);
+        s.moved(to, rect(), SIZE, 3.0, &SelectSettings::default());
+        assert_eq!(s.cursor(to, rect(), SIZE, clip), CursorIcon::ResizeNeSw);
+    }
+
+    #[test]
+    fn handles_leave_room_and_stay_visible() {
+        let mut s = Selection::default();
+        for (width, height) in [(1, 1), (4, 3), (8, 40)] {
+            let area = Area {
+                x: 30,
+                y: 10,
+                width,
+                height,
+            };
+            s.set(Some(area));
+            let r = area.on_screen(rect(), SIZE);
+            // 小さい範囲でも、中をつかんで動かせ、かどもつかめる。
+            assert_eq!(s.grip_at(r.center(), rect(), SIZE, rect()), Grip::Move);
+            let corner = Grip::Resize(Edge::Max, Edge::Max);
+            let at = r.max + Vec2::splat(5.0);
+            assert_eq!(s.grip_at(at, rect(), SIZE, rect()), corner);
+            let shown = handles(r, rect());
+            for (i, a) in shown.iter().enumerate() {
+                for b in &shown[i + 1..] {
+                    assert!(!a.rect.shrink(0.01).intersects(b.rect), "{width}×{height}");
+                }
+            }
+        }
+        // 表示領域いっぱいの範囲でも、8か所とも見える。
+        let shown = handles(rect(), rect());
+        assert_eq!(shown.len(), 8);
+        assert!(shown.iter().all(|h| rect().contains_rect(h.rect)));
     }
 
     #[test]
@@ -549,10 +717,10 @@ mod tests {
         let mut s = Selection::default();
         drag(&mut s, Unit::Free, at(10.5, 10.5), at(20.5, 20.5));
         // メニューを閉じるために外を押しただけなら、範囲は残る。
-        s.press(at(80.0, 50.0), rect(), SIZE, true);
+        s.press(at(80.0, 50.0), rect(), SIZE, rect(), true);
         s.release();
         assert!(s.area().is_some());
-        s.press(at(80.0, 50.0), rect(), SIZE, false);
+        s.press(at(80.0, 50.0), rect(), SIZE, rect(), false);
         s.release();
         assert!(s.area().is_none());
     }

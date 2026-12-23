@@ -271,6 +271,19 @@ impl Region {
             height,
         }
     }
+
+    /// 四方に `by` 画素広げた範囲。大きさ `size` の画像の中に収める。
+    pub fn expanded(self, by: u32, size: (u32, u32)) -> Self {
+        let (x, y) = (self.x.saturating_sub(by), self.y.saturating_sub(by));
+        let right = (self.x + self.width).saturating_add(by).min(size.0);
+        let bottom = (self.y + self.height).saturating_add(by).min(size.1);
+        Self {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        }
+    }
 }
 
 /// 拡大縮小の条件。
@@ -287,6 +300,11 @@ pub struct Params {
 
 /// 画像を拡大縮小する。`params.region` の範囲だけを返す。
 pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
+    resize_on(max_threads(), src, params)
+}
+
+/// `threads` 個のスレッドで行う `resize`。
+pub fn resize_on(threads: usize, src: &RgbaImage, params: &Params) -> RgbaImage {
     let (sw, sh) = (src.width() as usize, src.height() as usize);
     let (dw, dh) = (params.dst_width as usize, params.dst_height as usize);
     let r = params.region;
@@ -302,7 +320,6 @@ pub fn resize(src: &RgbaImage, params: &Params) -> RgbaImage {
     let my = params.method.effective(dh as f64 / sh as f64);
     let cols = contributions(sw, dw, r.x as usize, rw, mx);
     let rows = contributions(sh, dh, r.y as usize, rh, my);
-    let threads = max_threads();
 
     let linear = params.linear_light;
     let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
@@ -329,25 +346,134 @@ fn resize_parallel(
     threads: usize,
     out: &mut [u8],
 ) {
+    if threads == 1 {
+        resize_rows_best(source, source_width, cols, rows, linear, out);
+        return;
+    }
     let chunk = rows.len().div_ceil(threads).max(1);
-    #[cfg(target_arch = "x86_64")]
-    let avx2 = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
     std::thread::scope(|s| {
         for (out, rows) in out
             .chunks_mut(chunk * cols.len() * 4)
             .zip(rows.chunks(chunk))
         {
-            s.spawn(move || {
-                #[cfg(target_arch = "x86_64")]
-                if avx2 {
-                    // SAFETY: 使う命令があることを、上で確かめた。
-                    unsafe { resize_rows_avx2(source, source_width, cols, rows, linear, out) };
-                    return;
+            s.spawn(move || resize_rows_best(source, source_width, cols, rows, linear, out));
+        }
+    });
+}
+
+/// `resize_rows` を、この CPU で使えるいちばん速い命令で行う。
+fn resize_rows_best(
+    source: &Source,
+    source_width: usize,
+    cols: &[Contribution],
+    rows: &[Contribution],
+    linear: bool,
+    out: &mut [u8],
+) {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        // SAFETY: 使う命令があることを、上で確かめた。
+        unsafe { resize_rows_avx2(source, source_width, cols, rows, linear, out) };
+        return;
+    }
+    resize_rows::<false>(source, source_width, cols, rows, linear, out);
+}
+
+/// `resize_parts` で、1度に用意する元の行の数の目安。
+const PART_SOURCE_ROWS: f64 = 384.0;
+
+/// 元の画素を、要る所だけ `part` に作らせながら拡大縮小する。元の画像の全体を持たずに済む。
+/// 結果は、全体を作ってから `resize` したものと同じ。`size` は元の画像の大きさ、`opaque` は透明な画素が
+/// 1つも無いか。`part` は、空の Vec に、その範囲の画素を入れるもの。
+/// 別々のスレッドから呼ぶ。
+pub fn resize_parts(
+    size: (u32, u32),
+    params: &Params,
+    opaque: bool,
+    part: impl Fn(Region, &mut Vec<u8>) + Sync,
+) -> RgbaImage {
+    let (sw, sh) = (size.0 as usize, size.1 as usize);
+    let (dw, dh) = (params.dst_width as usize, params.dst_height as usize);
+    let r = params.region;
+    let (rw, rh) = (r.width as usize, r.height as usize);
+    if [sw, sh, dw, dh, rw, rh].contains(&0) {
+        return RgbaImage::new(r.width, r.height);
+    }
+    let same = (sw, sh) == (dw, dh);
+    let scale = (dw as f64 / sw as f64, dh as f64 / sh as f64);
+    let methods = (
+        params.method.effective(scale.0),
+        params.method.effective(scale.1),
+    );
+    let contributions = |src, dst, start: u32, len: usize, method| match same {
+        // 等倍なら、そのまま写す。
+        true => (start as usize..start as usize + len)
+            .map(|start| Contribution {
+                start,
+                weights: vec![1.0],
+            })
+            .collect(),
+        false => contributions(src, dst, start as usize, len, method),
+    };
+    let mut cols = contributions(sw, dw, r.x, rw, methods.0);
+    let rows = contributions(sh, dh, r.y, rh, methods.1);
+    let left = cols.iter().map(|c| c.start).min().unwrap_or(0);
+    let right = cols.iter().map(|c| c.start + c.weights.len()).max();
+    let width = right.unwrap_or(0) - left;
+    for c in &mut cols {
+        c.start -= left;
+    }
+    let linear = params.linear_light;
+    let plain: [f32; 256] = std::array::from_fn(|i| i as f32 / 255.0);
+    let threads = max_threads();
+    // 小さく分けるほど、境目で二重に作る行が増える。
+    let count = ((PART_SOURCE_ROWS * scale.1) as usize)
+        .min(rh.div_ceil(threads * 2))
+        .max(1);
+
+    let mut out = vec![0u8; rw * rh * 4];
+    let queue = std::sync::Mutex::new(rows.chunks(count).zip(out.chunks_mut(count * rw * 4)));
+    let next = || queue.lock().expect("resize threads").next();
+    let run = |rows: &[Contribution], raw: &mut Vec<u8>, out: &mut [u8]| {
+        let top = rows.iter().map(|c| c.start).min().unwrap_or(0);
+        let bottom = rows.iter().map(|c| c.start + c.weights.len()).max();
+        raw.clear();
+        let region = Region {
+            x: left as u32,
+            y: top as u32,
+            width: width as u32,
+            height: (bottom.unwrap_or(top) - top) as u32,
+        };
+        part(region, raw);
+        if same {
+            out.copy_from_slice(raw);
+            return;
+        }
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|c| Contribution {
+                start: c.start - top,
+                weights: c.weights.clone(),
+            })
+            .collect();
+        let source = match (linear, opaque) {
+            (true, _) => Source::Premultiplied(raw, srgb_to_linear_table()),
+            (false, true) => Source::Plain(raw),
+            (false, false) => Source::Premultiplied(raw, &plain),
+        };
+        resize_rows_best(&source, width, &cols, &rows, linear, out);
+    };
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut raw = Vec::new();
+                while let Some((rows, out)) = next() {
+                    run(rows, &mut raw, out);
                 }
-                resize_rows::<false>(source, source_width, cols, rows, linear, out);
             });
         }
     });
+    RgbaImage::from_raw(r.width, r.height, out).expect("size matches")
 }
 
 /// 元の画像を上から帯に分けて受け取りながら、拡大縮小する。元の画像の全体を持たずに済む。
@@ -471,6 +597,9 @@ fn is_opaque(raw: &[u8], threads: usize) -> bool {
             pixels.fold(u32::MAX, |a, p| a & u32::from_ne_bytes(*p)) & alpha == alpha
         })
     };
+    if threads == 1 {
+        return check(raw);
+    }
     // はじめのほうに透明な画素があれば、スレッドを作るまでもない。
     let (head, rest) = raw.split_at(raw.len().min(1 << 20));
     if !check(head) {

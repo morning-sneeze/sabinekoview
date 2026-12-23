@@ -1,5 +1,6 @@
 //! Windows の印刷：プリンターと用紙は OS の「プリンターの設定」で選び、GDI で印刷する。
 
+use crate::settings_dialog::steady;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use windows::Win32::Foundation::{ERROR_CANCELLED, GetLastError, GlobalFree, HGLOBAL, HWND};
@@ -158,7 +159,9 @@ impl Choice {
             ui.label(i18n.tr_args("print-error", &[("reason", e)]));
         }
         labeled(ui, &i18n.tr("print-copies"), |ui| {
-            ui.add(
+            steady(
+                ui,
+                "999",
                 egui::DragValue::new(&mut self.copies)
                     .range(1..=999)
                     .speed(0.05),

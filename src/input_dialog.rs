@@ -9,7 +9,7 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, row, tabbed, with_hint};
+use crate::settings_dialog::{Outcome, buttons, row, steady, tabbed, with_hint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputTab {
@@ -246,7 +246,9 @@ impl InputDialog {
         };
         ui.strong(t("input-wheel"));
         row(ui, &t("input-wheel-scroll"), |ui| {
-            ui.add(
+            steady(
+                ui,
+                "2000.0 px",
                 egui::DragValue::new(&mut d.wheel_scroll)
                     .range(1.0..=2000.0)
                     .suffix(" px"),
@@ -254,16 +256,16 @@ impl InputDialog {
         });
         with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
             row(ui, &t("input-wheel-sensitivity"), |ui| {
-                ui.add(percent(&mut d.wheel_sensitivity));
+                steady(ui, "1000 %", percent(&mut d.wheel_sensitivity));
             });
         });
         ui.add_space(8.0);
         ui.strong(t("input-drag"));
         row(ui, &t("input-drag-scroll"), |ui| {
-            ui.add(percent(&mut d.drag_scroll));
+            steady(ui, "1000 %", percent(&mut d.drag_scroll));
         });
         row(ui, &t("input-drag-zoom"), |ui| {
-            ui.add(percent(&mut d.drag_zoom));
+            steady(ui, "1000 %", percent(&mut d.drag_zoom));
         });
         row(ui, &t("input-drag-zoom-direction"), |ui| {
             for (dir, label) in ZoomDrag::ALL {
@@ -275,7 +277,9 @@ impl InputDialog {
         });
         with_hint(ui, &t("input-drag-slack-note"), |ui| {
             row(ui, &t("input-drag-slack"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "100.0 px",
                     egui::DragValue::new(&mut d.drag_slack)
                         .range(0.0..=100.0)
                         .speed(0.1)
@@ -287,7 +291,9 @@ impl InputDialog {
         ui.strong(t("menu-view-hover-scroll"));
         with_hint(ui, &t("input-hover-margin-note"), |ui| {
             row(ui, &t("input-hover-margin"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "50 %",
                     egui::DragValue::new(&mut d.hover_margin)
                         .range(0..=50)
                         .speed(0.2)
@@ -297,7 +303,9 @@ impl InputDialog {
         });
         with_hint(ui, &t("input-hover-min-note"), |ui| {
             row(ui, &t("input-hover-min"), |ui| {
-                ui.add(
+                steady(
+                    ui,
+                    "10.0",
                     egui::DragValue::new(&mut d.hover_min)
                         .range(0.0..=10.0)
                         .speed(0.02)

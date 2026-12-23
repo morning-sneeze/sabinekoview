@@ -12,6 +12,7 @@ use egui::{
 };
 
 use crate::adjust::Preset;
+use crate::adjust_dialogs::Compare;
 use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
@@ -50,7 +51,7 @@ use crate::select::Unit;
 use crate::settings::{
     self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
 };
-use crate::settings_dialog::SettingsDialog;
+use crate::settings_dialog::{SettingsDialog, steady};
 use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
@@ -61,6 +62,7 @@ use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
 
 mod adjust;
+mod compare;
 mod edit;
 pub mod files;
 mod info;
@@ -553,7 +555,14 @@ pub struct SabiApp {
     settings_dialog: Option<SettingsDialog>,
     title: String,
     wheel_accum: f32,
+    /// 画像を出しているところ。変更前と変更後を並べている間は、変更後の右半分。
     image_area: Rect,
+    /// 画像を出せるところの全体。
+    view_area: Rect,
+    /// 2枚並べているとき、左の画像までの幅。
+    pane: Option<f32>,
+    /// 左の画像の上で操作しているとき、右の画像の同じ所として扱うためのずれ。
+    pointer_shift: Vec2,
     /// 画像の上に一時的に出す知らせと、消す時刻（egui の時計で秒）。
     toast: Option<(String, f64)>,
     /// 今の知らせは、表示中の画像についてのもの（ほかの画像に替わったら消す）。
@@ -710,6 +719,9 @@ impl SabiApp {
             title: String::new(),
             wheel_accum: 0.0,
             image_area: Rect::NOTHING,
+            view_area: Rect::NOTHING,
+            pane: None,
+            pointer_shift: Vec2::ZERO,
             toast: None,
             toast_of_image: false,
             initial_path: None,
@@ -2106,6 +2118,10 @@ impl SabiApp {
         if self.is_waiting() || self.rescale_requested.is_some() || self.cache.is_empty() {
             return;
         }
+        // 2枚並べている間だけの表示領域に合わせて、先読みした画像を作り直さない。
+        if self.pane.is_some() {
+            return;
+        }
         let prescale = self.prescale_fn(ctx);
         // 縮小が今の表示に合っていれば、大きい元の画素は手放す（前に表示した画像など）。
         if !self.keeps_sources() {
@@ -2163,13 +2179,14 @@ impl SabiApp {
         }
     }
 
-    /// 拡大縮小エンジンの結果を描く。まだ無ければ依頼して false を返す（その間は GPU で縮めた段を描く）。
+    /// 拡大縮小エンジンの結果を、`rect` から `by` ずらした所に描く。まだ無ければ依頼して false を返す（その間は GPU で縮めた段を描く）。
     fn draw_scaled(
         &mut self,
         ctx: &egui::Context,
         painter: &egui::Painter,
         rect: Rect,
         area: Rect,
+        by: Vec2,
     ) -> bool {
         let Some(img) = &self.image else { return false };
         // アニメーションの再生中は、GPU で縮めた段を描く（フレームごとに作り直すと間に合わない）。
@@ -2177,45 +2194,24 @@ impl SabiApp {
             return false;
         }
         let rules = self.scale_rules(ctx);
-        let ppp = rules.ppp;
         let manual = self.view.manual_zoom.is_some();
         let Some(plan) = rules.plan((img.width, img.height), rect, area, manual) else {
             return true; // 見えていない。
         };
         let params = plan.params;
-        let [vx0, vy0, vx1, vy1] = plan.visible;
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         // 等倍なら、そのまま描く。
         if (params.dst_width, params.dst_height) == (img.width, img.height) && img.base_level == 0 {
-            painter.image(img.frames[0].textures[0].id(), rect, uv, Color32::WHITE);
+            let id = img.frames[0].textures[0].id();
+            painter.image(id, rect.translate(by), WHOLE, Color32::WHITE);
             return true;
         }
 
         // 今の結果が使えるか（同じ大きさ・方式で、見えている範囲を覆っている）。
-        if let Some(sc) = &self.scaled {
-            let p = &sc.key.params;
-            let r = p.region;
-            if sc.key.path == img.path
-                && sc.key.version == img.version
-                && p.dst_width == params.dst_width
-                && p.dst_height == params.dst_height
-                && p.method == params.method
-                && p.linear_light == params.linear_light
-                && r.x <= vx0
-                && r.y <= vy0
-                && r.x + r.width >= vx1
-                && r.y + r.height >= vy1
-            {
-                let min = rect.min + vec2(r.x as f32, r.y as f32) / ppp;
-                let size = vec2(r.width as f32, r.height as f32) / ppp;
-                painter.image(
-                    sc.texture.id(),
-                    Rect::from_min_size(min, size),
-                    uv,
-                    Color32::WHITE,
-                );
-                return true;
-            }
+        if let Some(scaled) = &self.scaled
+            && fits(scaled, img, &plan)
+        {
+            draw_region(painter, scaled, rect.translate(by), rules.ppp);
+            return true;
         }
 
         if self.fast_zoom {
@@ -2330,6 +2326,11 @@ impl SabiApp {
                     }
                 }
             }
+        }
+        if self.adjusting.still().is_some() {
+            // 調整の画面で、フレームを止めて見ている。
+            self.anim_resync = true;
+            return;
         }
         if self.anim_paused {
             // 一時停止中は、頼まれたときだけ1枚進める。
@@ -2474,6 +2475,7 @@ impl SabiApp {
     fn fit_window_to_image(&mut self, ctx: &egui::Context) {
         if !std::mem::take(&mut self.want_window_fit)
             || self.fullscreen
+            || self.pane.is_some()
             || !self.settings.display_mode.resizes_window()
         {
             return;
@@ -4028,7 +4030,7 @@ impl SabiApp {
     /// 全画面のときと「自動で出し入れ」のとき：カーソルを上・下の端に寄せたら、
     /// ツールバーとステータスバーを画像に重ねて出す。Ctrl か Shift を押している間は出さない。
     fn auto_bars(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let area = self.image_area;
+        let area = self.view_area;
         let (pointer, held) = ctx.input(|i| {
             (
                 i.pointer.hover_pos(),
@@ -4181,10 +4183,23 @@ impl SabiApp {
         let mut outputs = Vec::new();
         let mut hovered = Vec2::ZERO;
         let gestures = self.settings.input.gestures;
-        for e in events {
+        for mut e in events {
+            // 2枚並べているとき、左の画像の上の操作は、右の画像の同じ所として扱う。
+            if let Event::PointerButton { pos, .. } | Event::PointerMoved(pos) = &mut e {
+                if !self.mouse.is_pressed() && !self.selecting.selection.is_dragging() {
+                    let shift = self.pane_shift(*pos);
+                    if shift != self.pointer_shift {
+                        self.pointer_shift = shift;
+                        self.hover_at = None;
+                    }
+                }
+                *pos += self.pointer_shift;
+            }
             match e {
                 Event::Touch { id, phase, pos, .. } if gestures => {
-                    if phase == egui::TouchPhase::Start && (menu_open || !area.contains(pos)) {
+                    if phase == egui::TouchPhase::Start
+                        && (menu_open || !self.view_area.contains(pos) || self.is_on_divider(pos))
+                    {
                         continue;
                     }
                     let room = self.room();
@@ -4342,6 +4357,7 @@ impl SabiApp {
         // Ctrl+ホイール（とタッチパッドのピンチ、2本指）で拡大縮小。
         let (zoom, pointer) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
         let pointer = two_fingers.map(|m| m.center_pos).or(pointer);
+        let pointer = pointer.map(|p| p + self.pane_shift(p));
         let is_touch = ctx.multi_touch().is_some();
         if (on_image && !is_touch || two_fingers.is_some()) && zoom != 1.0 {
             self.zoom_by(zoom, pointer.unwrap_or(area.center()));
@@ -4377,11 +4393,21 @@ impl SabiApp {
     }
 
     fn image_view(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let area = ui.max_rect();
+        let whole = ui.max_rect();
+        self.view_area = whole;
+        let compare = self.adjusting.compare();
+        let (area, pane) = match (compare, self.image.is_some()) {
+            (Compare::Side, true) => {
+                let (area, pane) = compare::right_pane(whole, ui.ctx().pixels_per_point());
+                (area, Some(pane))
+            }
+            _ => (whole, None),
+        };
         self.image_area = area;
-        let response = ui.allocate_rect(area, Sense::click_and_drag());
-        let painter = ui.painter_at(area);
-        painter.rect_filled(area, 0.0, BACKGROUND);
+        self.pane = pane;
+        let response = ui.allocate_rect(whole, Sense::click_and_drag());
+        let painter = ui.painter_at(whole);
+        painter.rect_filled(whole, 0.0, BACKGROUND);
 
         self.mouse_input(ui, &response, actions);
 
@@ -4419,13 +4445,28 @@ impl SabiApp {
 
         let rect = self.view.image_rect(size, area, &fit);
         let rect = snap_rect(rect, ui.ctx().pixels_per_point());
-        let scale = self.view.scale(size, area.size(), &fit) * ui.ctx().pixels_per_point();
 
+        self.draw_compared(ui, rect);
+        self.compare_marks(ui, rect);
+
+        // スクロールバー（全画面のときは出さない）。動かした分だけ画像を逆へずらす。
+        if self.settings.show_scroll_bars && !self.fullscreen {
+            let moved = scrollbar::show(ui, area, rect);
+            if moved != Vec2::ZERO {
+                self.view.pan -= moved;
+            }
+        }
+
+        self.draw_filename(&painter, whole);
+        self.draw_toast(ui, &painter, whole);
+    }
+
+    fn draw_checker(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
         // 透明部分の背景：市松模様か、一色（シート No.22・No.34）。
         let st = &self.settings;
         let colors = (st.checker_color1, st.checker_color2);
         if colors != self.checker_colors {
-            self.checker = make_checker(ui.ctx(), colors.0, colors.1);
+            self.checker = make_checker(ctx, colors.0, colors.1);
             self.checker_colors = colors;
         }
         if self.settings.checker_tile {
@@ -4441,33 +4482,6 @@ impl SabiApp {
             let [r, g, b] = self.settings.checker_color1;
             painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
         }
-
-        let drawn = self.draw_scaled(ui.ctx(), &painter, rect, area);
-        if let (false, Some(img)) = (drawn, &self.image) {
-            let frame = &img.frames[0];
-            let level =
-                view::pick_level(scale, img.base_level, img.base_level + frame.textures.len());
-            let tex = &frame.textures[level - img.base_level];
-            painter.image(
-                tex.id(),
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-
-        self.draw_selection(&painter, rect);
-
-        // スクロールバー（全画面のときは出さない）。動かした分だけ画像を逆へずらす。
-        if self.settings.show_scroll_bars && !self.fullscreen {
-            let moved = scrollbar::show(ui, area, rect);
-            if moved != Vec2::ZERO {
-                self.view.pan -= moved;
-            }
-        }
-
-        self.draw_filename(&painter, area);
-        self.draw_toast(ui, &painter, area);
     }
 
     /// 画像の上の一時的な知らせ。入力は受けないので操作の邪魔をしない。
@@ -4712,7 +4726,9 @@ impl SabiApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(self.i18n.tr("zoom-dialog-label"));
-                    let r = ui.add(
+                    let r = steady(
+                        ui,
+                        &format!("{:.0}.00 %", view::MAX_ZOOM * 100.0),
                         egui::DragValue::new(&mut percent)
                             .range(view::MIN_ZOOM * 100.0..=view::MAX_ZOOM * 100.0)
                             .speed(1.0)
@@ -5234,6 +5250,49 @@ fn make_checker(ctx: &egui::Context, a: [u8; 3], b: [u8; 3]) -> TextureHandle {
 }
 
 /// 画面の画素にそろえて、ぼやけを防ぐ。
+/// テクスチャの全体。
+const WHOLE: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+
+/// 拡大縮小した結果が使えるか（同じ大きさ・方式で、見えている範囲を覆っている）。
+fn fits(scaled: &Scaled, img: &LoadedImage, plan: &ScalePlan) -> bool {
+    scaled.key.path == img.path
+        && scaled.key.version == img.version
+        && same_view(&scaled.key.params, plan)
+}
+
+/// 同じ大きさ・方式で、見えている範囲を覆っているか。
+fn same_view(p: &Params, plan: &ScalePlan) -> bool {
+    let want = &plan.params;
+    let r = p.region;
+    let [vx0, vy0, vx1, vy1] = plan.visible;
+    p.dst_width == want.dst_width
+        && p.dst_height == want.dst_height
+        && p.method == want.method
+        && p.linear_light == want.linear_light
+        && r.x <= vx0
+        && r.y <= vy0
+        && r.x + r.width >= vx1
+        && r.y + r.height >= vy1
+}
+
+/// 拡大縮小した結果を描く。`rect` は、画像全体の場所。
+fn draw_region(painter: &egui::Painter, scaled: &Scaled, rect: Rect, ppp: f32) {
+    let r = scaled.key.params.region;
+    let min = rect.min + vec2(r.x as f32, r.y as f32) / ppp;
+    let size = vec2(r.width as f32, r.height as f32) / ppp;
+    let at = Rect::from_min_size(min, size);
+    painter.image(scaled.texture.id(), at, WHOLE, Color32::WHITE);
+}
+
+/// 用意してある縮めた段のうち、合うものを GPU で伸び縮みさせて描く。
+fn draw_level(painter: &egui::Painter, img: &LoadedImage, rect: Rect, ppp: f32) {
+    let frame = &img.frames[0];
+    let scale = rect.width() * ppp / img.width as f32;
+    let level = view::pick_level(scale, img.base_level, img.base_level + frame.textures.len());
+    let texture = &frame.textures[level - img.base_level];
+    painter.image(texture.id(), rect, WHOLE, Color32::WHITE);
+}
+
 pub fn snap_rect(r: Rect, ppp: f32) -> Rect {
     let s = |v: f32| (v * ppp).round() / ppp;
     Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))

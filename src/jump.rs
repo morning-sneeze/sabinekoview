@@ -1,5 +1,6 @@
 //! 「ジャンプ」のダイアログ：順番を指定してファイルに移る。縮小した見本を出す（シート No.81）。
 
+use crate::settings_dialog::steady;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -135,7 +136,9 @@ impl JumpDialog {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label(t("jump-number"));
-                        let r = ui.add(
+                        let r = steady(
+                            ui,
+                            &total.to_string(),
                             egui::DragValue::new(&mut self.number)
                                 .range(1..=total)
                                 .speed(0.1),

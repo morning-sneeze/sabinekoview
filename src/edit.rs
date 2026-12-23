@@ -13,7 +13,7 @@ use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::adjust::{self, Adjust};
-use crate::color;
+use crate::color::{self, ToSrgb};
 use crate::decode;
 use crate::filter;
 use crate::print;
@@ -303,8 +303,19 @@ impl Document {
             return image.clone();
         };
         let mut shown = (**image).clone();
-        color::rgba_to_srgb(&mut shown, &profile.color);
+        if let Some(color) = ToSrgb::new(&profile.color) {
+            let stride = shown.width() as usize * 4;
+            // 何行かずつまとめて、変換を写す手間を減らす。
+            filter::for_rows(&mut shown, stride * 16, |_, rows| {
+                color.clone().apply(rows);
+            });
+        }
         Arc::new(shown)
+    }
+
+    /// 表示するための色に直す変換。直さなくてよければ None。
+    pub fn to_srgb(&self) -> Option<ToSrgb> {
+        ToSrgb::new(&self.profile.as_ref()?.color)
     }
 }
 

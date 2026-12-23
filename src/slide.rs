@@ -1,5 +1,6 @@
 //! 自動スライド：決まった時間ごとに、次のファイルに進む（シート No.82）。
 
+use crate::settings_dialog::steady;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,9 @@ pub fn show_dialog(ctx: &egui::Context, i18n: &I18n, draft: &mut SlideSettings) 
         });
         ui.horizontal(|ui| {
             ui.label(t("slide-seconds"));
-            ui.add(
+            steady(
+                ui,
+                &format!("86400.0{}", t("slide-seconds-unit")),
                 egui::DragValue::new(&mut draft.seconds)
                     .range(0.1..=86400.0)
                     .speed(0.1)
