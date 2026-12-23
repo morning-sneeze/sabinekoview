@@ -3678,10 +3678,8 @@ impl SabiApp {
                 let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
-            None => match self.list.dir.file_name() {
-                Some(dir) => format!("{} - {}", dir.to_string_lossy(), app_info::APP_NAME),
-                None => app_info::APP_NAME.to_owned(),
-            },
+            // フォルダー名は出さない（アプリの名前のように見えるため）。画面の中の知らせに出る。
+            None => app_info::APP_NAME.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
