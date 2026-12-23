@@ -257,10 +257,10 @@ settings-list-hidden = 隠しファイル
 settings-list-system = システムファイル
 settings-list-protected = 保護されたオペレーティング システム ファイル
 
-menu-file-history = 最近開いたフォルダー
+menu-file-history = 最近開いたファイル
 history-empty = （まだありません）
 history-clear = 履歴を消す
-history-gone = フォルダーが見つかりません：{ $dir }
+history-gone = ファイルが見つかりません：{ $file }
 # フォルダー移動の名前。変えるときは、ここだけを直す。
 -prev-folder = 前の画像フォルダー
 -next-folder = 次の画像フォルダー
@@ -305,8 +305,8 @@ settings-prev-sibling-first = { -prev-sibling }
 settings-parent-first = 親フォルダー
 settings-history = 起動と履歴
 settings-open-last-file = 起動時に、前回終わったときのファイルを開く
-settings-save-history = 最近開いたフォルダーを保存する
-settings-history-folder-moves = フォルダー移動の機能で移ったフォルダーも履歴に入れる
+settings-save-history = 最近開いたファイルを保存する
+settings-history-folder-moves = フォルダー移動の機能で移るときも、見ていたファイルを履歴に入れる
 
 menu-sort-explorer = エクスプローラー準拠
 menu-sort-explorer-note = このフォルダーを開いているエクスプローラーのウィンドウと、同じ順に並べます。

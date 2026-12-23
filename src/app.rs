@@ -95,7 +95,7 @@ const DRAG_ZOOM_RATE: f32 = 0.005;
 const ACTIVATING_CLICK_SECONDS: f64 = 0.15;
 
 /// 履歴のメニューに出すフォルダーの場所の、長さの上限（文字数）。
-const HISTORY_LABEL_CHARS: usize = 60;
+const HISTORY_LABEL_CHARS: usize = 40;
 /// 一覧の端に着いた音を、続けて鳴らさない間隔（秒）。
 const END_SOUND_INTERVAL_SECONDS: f64 = 0.5;
 
@@ -763,11 +763,15 @@ impl SabiApp {
         }
         match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
-                self.remember_folder();
+                self.remember_current();
                 if let Some(slide) = &mut self.slide {
                     slide.root = list.dir.clone();
                 }
                 self.list = list;
+                // フォルダーを開いたときの先頭のファイルは、選んだものではないので入れない。
+                if path.is_file() {
+                    self.remember_current();
+                }
                 self.end_dialog = None;
                 self.folder_search = None;
                 self.request_current(ctx);
@@ -901,11 +905,16 @@ impl SabiApp {
         }
     }
 
-    /// 今のフォルダーを履歴に入れる（ほかへ移る前と、終わるとき）。
-    fn remember_folder(&mut self) {
+    /// 今のファイルを履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
+    fn remember_current(&mut self) {
         if let Some(path) = self.list.current().filter(|p| !source::is_clipboard(p)) {
             history::remember(&mut self.history, path);
         }
+        self.sync_history();
+    }
+
+    /// 履歴を、保存する設定に写す。
+    fn sync_history(&mut self) {
         self.settings.history = if self.settings.save_history {
             self.history.clone()
         } else {
@@ -952,7 +961,7 @@ impl SabiApp {
             return;
         };
         if self.settings.history_folder_moves {
-            self.remember_folder();
+            self.remember_current();
         }
         self.forget_explorer();
         self.list = list;
@@ -992,15 +1001,18 @@ impl SabiApp {
         let Some(file) = self.history.get(i).cloned() else {
             return;
         };
-        match history::existing(&file) {
-            Some(path) => self.open_path(ctx, &path),
-            None => {
-                self.history.remove(i);
-                let dir = file.parent().unwrap_or(&file).display().to_string();
-                let text = self.i18n.tr_args("history-gone", &[("dir", &dir)]);
-                self.show_toast(ctx, text);
-            }
+        if file.is_file() {
+            self.open_path(ctx, &file);
+            return;
         }
+        // フォルダーごと見えないときは、外したドライブなどかもしれないので、履歴に残す。
+        if file.parent().is_some_and(Path::is_dir) {
+            self.history.remove(i);
+            self.sync_history();
+        }
+        let name = file.display().to_string();
+        let text = self.i18n.tr_args("history-gone", &[("file", &name)]);
+        self.show_toast(ctx, text);
     }
 
     fn jump_window(&mut self, ctx: &egui::Context) {
@@ -2792,10 +2804,11 @@ impl SabiApp {
                 }
                 for (i, file) in self.history.iter().enumerate() {
                     let dir = file.parent().unwrap_or(file);
-                    if ui
-                        .button(history::shorten(dir, HISTORY_LABEL_CHARS))
-                        .clicked()
-                    {
+                    let name = history::short_name(file, HISTORY_LABEL_CHARS);
+                    let dir = history::shorten(dir, HISTORY_LABEL_CHARS);
+                    let button = egui::Button::new(name).shortcut_text(dir);
+                    let response = ui.add(button).on_hover_text(file.display().to_string());
+                    if response.clicked() {
                         actions.push(Action::OpenHistory(i));
                     }
                 }
@@ -4265,7 +4278,7 @@ impl eframe::App for SabiApp {
             self.settings.window_fullscreen = false;
         }
         self.sync_allow_multiple();
-        self.remember_folder();
+        self.remember_current();
         let last = self.list.current().filter(|p| !source::is_clipboard(p));
         let last = last.map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);

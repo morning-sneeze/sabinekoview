@@ -336,9 +336,9 @@ pub struct Settings {
     pub parent_first: bool,
     /// 「ジャンプ」のダイアログで、見本を出す。
     pub jump_preview: bool,
-    /// 前・次のフォルダーなどで移ったフォルダーも、履歴に入れる。
+    /// 前・次のフォルダーなどで移るときも、それまで見ていたファイルを履歴に入れる。
     pub history_folder_moves: bool,
-    /// 最近開いたフォルダーを、次の起動でも使えるよう保存する。
+    /// 最近開いたファイルを、次の起動でも使えるよう保存する。
     pub save_history: bool,
     /// 起動時に、前回終わったときのファイルを開く。
     pub open_last_file: bool,
@@ -361,7 +361,7 @@ pub struct Settings {
     pub activate_on_drop: bool,
     /// 前回終わったときのファイル（`open_last_file` のときだけ保存する）。
     pub last_file: Option<PathBuf>,
-    /// 最近開いたフォルダーの、最後に開いていたファイル（`save_history` のときだけ保存する）。
+    /// 最近開いたファイル（`save_history` のときだけ保存する）。
     pub history: Vec<PathBuf>,
 }
 

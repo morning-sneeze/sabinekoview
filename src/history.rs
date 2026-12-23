@@ -1,16 +1,43 @@
-//! 最近開いたフォルダーの履歴（シート No.44）。フォルダーごとに、最後に開いていたファイルを覚える。
+//! 最近開いたファイルの履歴（シート No.44）。直接開いたファイルと、ほかの場所へ移る前や終わるときに
+//! 見ていたファイルを覚える。送っただけの画像は入れない。
 
 use std::path::{Path, PathBuf};
 
-/// 覚えるフォルダーの数。
-const MAX_FOLDERS: usize = 20;
+/// 覚えるファイルの数。
+const MAX_FILES: usize = 20;
 
-/// `file` のフォルダーを、履歴の先頭に入れる（もうあれば、先頭に移してファイルを入れ替える）。
+/// `file` を、履歴の先頭に入れる（もうあれば、先頭に移す）。
 pub fn remember(history: &mut Vec<PathBuf>, file: &Path) {
-    let Some(dir) = file.parent() else { return };
-    history.retain(|p| p.parent() != Some(dir));
+    history.retain(|p| p != file);
     history.insert(0, file.to_path_buf());
-    history.truncate(MAX_FOLDERS);
+    history.truncate(MAX_FILES);
+}
+
+/// このアプリで名前を変えたファイルを、履歴でも直す。
+pub fn rename(history: &mut [PathBuf], old: &Path, new: &Path) {
+    for p in history.iter_mut().filter(|p| *p == old) {
+        *p = new.to_path_buf();
+    }
+}
+
+/// メニューに出すファイル名。長ければ真ん中を省く（番号や拡張子の付く終わりは残す）。
+pub fn short_name(file: &Path, max_chars: usize) -> String {
+    let name: Vec<char> = file
+        .file_name()
+        .unwrap_or(file.as_os_str())
+        .to_string_lossy()
+        .chars()
+        .collect();
+    if name.len() <= max_chars {
+        return name.into_iter().collect();
+    }
+    let head = max_chars / 2;
+    let tail = &name[name.len() - (max_chars - head - 1)..];
+    name[..head]
+        .iter()
+        .chain(['…'].iter())
+        .chain(tail)
+        .collect()
 }
 
 /// 覚えていたファイルを開く場所。ファイルが無くなっていれば、フォルダー（先頭のファイルを開く）。
@@ -50,17 +77,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_one_file_per_folder() {
+    fn keeps_recent_files_once() {
         let mut h = Vec::new();
-        for f in ["/a/1.png", "/b/1.png", "/a/2.png"] {
+        for f in ["/a/1.png", "/b/1.png", "/a/2.png", "/a/1.png"] {
             remember(&mut h, Path::new(f));
         }
-        assert_eq!(h, [PathBuf::from("/a/2.png"), PathBuf::from("/b/1.png")]);
+        assert_eq!(h, ["/a/1.png", "/a/2.png", "/b/1.png"].map(PathBuf::from));
+        rename(&mut h, Path::new("/a/2.png"), Path::new("/a/3.png"));
+        assert_eq!(h[1], PathBuf::from("/a/3.png"));
         for i in 0..30 {
             remember(&mut h, &PathBuf::from(format!("/d{i}/x.png")));
         }
-        assert_eq!(h.len(), MAX_FOLDERS);
+        assert_eq!(h.len(), MAX_FILES);
         assert_eq!(h[0], PathBuf::from("/d29/x.png"));
+    }
+
+    #[test]
+    fn long_names_keep_both_ends() {
+        assert_eq!(short_name(Path::new("/a/写真.png"), 10), "写真.png");
+        let long = Path::new("/a/とても長い名前の写真_0123.png");
+        assert_eq!(short_name(long, 13), "とても長い名…23.png");
     }
 
     #[test]
