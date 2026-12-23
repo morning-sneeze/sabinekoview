@@ -1,0 +1,266 @@
+//! 前・次のフォルダー、隣のフォルダー、親フォルダーを探す（シート No.80）。
+//!
+//! 「前・次のフォルダー」は、フォルダーの木を上から順にたどり、画像の無いものを飛ばす。
+//! 画像が見つかるまで広く調べることがあるので、専用のスレッドで行い、途中でやめられるようにする。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use crate::file_list::{self, FileList, ListRules};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderMove {
+    /// 木をたどった次・前の、画像のあるフォルダー。
+    Next,
+    Prev,
+    /// 同じ階層の次・前のフォルダー（画像が無くても）。
+    NextSibling,
+    PrevSibling,
+    /// 親フォルダー（画像が無くても）。
+    Parent,
+}
+
+/// 探している最中のもの。捨てると探すのをやめる。
+pub struct Search {
+    rx: Receiver<Option<FileList>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Search {
+    /// `from` から探し始める。見つけたフォルダーの `at_last` 側の端のファイルを選ぶ。
+    /// `notify_ui` は、終わったときに呼ぶ。
+    pub fn start(
+        from: PathBuf,
+        folder_move: FolderMove,
+        rules: ListRules,
+        at_last: bool,
+        notify_ui: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = channel();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let list = Walker::new(rules, &stop)
+                .find(&from, folder_move)
+                .and_then(|dir| FileList::open(&dir, &rules).ok())
+                .map(|mut list| {
+                    if at_last {
+                        list.go_last();
+                    }
+                    list
+                });
+            let _ = tx.send(list);
+            notify_ui();
+        });
+        Self { rx, cancel }
+    }
+
+    /// 終わっていれば結果を返す（見つからなければ Some(None)）。
+    pub fn try_finish(&self) -> Option<Option<FileList>> {
+        match self.rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 調べたフォルダーの中身。
+#[derive(Default)]
+struct Folder {
+    /// 下のフォルダー（名前順）。
+    children: Vec<PathBuf>,
+    has_images: bool,
+}
+
+/// 覚えておくフォルダーの数の上限（ドライブ全体を調べても、メモリを使いすぎないように）。
+const MAX_CACHED: usize = 512;
+
+struct Walker<'a> {
+    rules: ListRules,
+    cancel: &'a AtomicBool,
+    cache: HashMap<PathBuf, Arc<Folder>>,
+}
+
+impl<'a> Walker<'a> {
+    fn new(rules: ListRules, cancel: &'a AtomicBool) -> Self {
+        Self {
+            rules,
+            cancel,
+            cache: HashMap::new(),
+        }
+    }
+
+    fn find(&mut self, from: &Path, folder_move: FolderMove) -> Option<PathBuf> {
+        match folder_move {
+            FolderMove::Parent => from.parent().map(Path::to_path_buf),
+            FolderMove::NextSibling => self.sibling(from, true),
+            FolderMove::PrevSibling => self.sibling(from, false),
+            FolderMove::Next | FolderMove::Prev => {
+                let mut dir = from.to_path_buf();
+                loop {
+                    dir = if folder_move == FolderMove::Next {
+                        self.next(&dir)?
+                    } else {
+                        self.prev(&dir)?
+                    };
+                    if self.cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    if self.read(&dir).has_images {
+                        return Some(dir);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 木を上から順にたどった次：下の最初のフォルダー、無ければ、次の隣（自分か、上のほうの）。
+    fn next(&mut self, dir: &Path) -> Option<PathBuf> {
+        if let Some(child) = self.read(dir).children.first() {
+            return Some(child.clone());
+        }
+        dir.ancestors().find_map(|d| self.sibling(d, true))
+    }
+
+    /// `next` の逆：前の隣の、一番下の最後のフォルダー。隣が無ければ親。
+    fn prev(&mut self, dir: &Path) -> Option<PathBuf> {
+        let Some(mut found) = self.sibling(dir, false) else {
+            return dir.parent().map(Path::to_path_buf);
+        };
+        while let Some(last) = self.read(&found).children.last().cloned() {
+            if self.cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            found = last;
+        }
+        Some(found)
+    }
+
+    fn sibling(&mut self, dir: &Path, forward: bool) -> Option<PathBuf> {
+        let siblings = &self.read(dir.parent()?).children;
+        // 自分が一覧に無くても（隠しフォルダーなど）、名前の順で前後を決める。
+        let order = |p: &PathBuf| file_list::cmp_names(p, dir, &self.rules);
+        if forward {
+            siblings.iter().find(|p| order(p).is_gt()).cloned()
+        } else {
+            siblings.iter().rfind(|p| order(p).is_lt()).cloned()
+        }
+    }
+
+    fn read(&mut self, dir: &Path) -> Arc<Folder> {
+        if let Some(folder) = self.cache.get(dir) {
+            return folder.clone();
+        }
+        // 読めないフォルダー（権限が無いなど）は、空とみなして飛ばす。
+        let folder = Arc::new(self.read_uncached(dir).unwrap_or_default());
+        if self.cache.len() >= MAX_CACHED {
+            self.cache.clear();
+        }
+        self.cache.insert(dir.to_path_buf(), folder.clone());
+        folder
+    }
+
+    fn read_uncached(&self, dir: &Path) -> std::io::Result<Folder> {
+        let mut folder = Folder::default();
+        // Linux の、ファイルではないもの（カーネルの情報など）が並ぶ場所には入らない。
+        if cfg!(target_os = "linux")
+            && ["/proc", "/sys", "/dev"]
+                .iter()
+                .any(|p| dir == Path::new(p))
+        {
+            return Ok(folder);
+        }
+        for e in std::fs::read_dir(dir)?.filter_map(Result::ok) {
+            if self.cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            // シンボリックリンクのフォルダーには入らない（ぐるぐる回らないように）。
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if file_list::is_allowed(&e, &self.rules) {
+                    folder.children.push(e.path());
+                }
+            } else if !folder.has_images {
+                folder.has_images = file_list::is_listed(&e, &self.rules);
+            }
+        }
+        file_list::sort_by_name(&mut folder.children, &self.rules);
+        Ok(folder)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a/ (画像) a/x/ (画像) a/y/ (空) b/ (空) b/z/ (画像) c10/ (画像) c2/ (空) .h/ (画像)
+    fn tree() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for d in ["a/x", "a/y", "b/z", "c10", "c2", ".h"] {
+            std::fs::create_dir_all(root.path().join(d)).unwrap();
+        }
+        for f in [
+            "a/1.png",
+            "a/2.png",
+            "a/x/1.png",
+            "b/z/1.png",
+            "c10/1.png",
+            "b/t.txt",
+        ] {
+            std::fs::write(root.path().join(f), b"").unwrap();
+        }
+        std::fs::write(root.path().join(".h/1.png"), b"").unwrap();
+        root
+    }
+
+    #[test]
+    fn walks_the_tree() {
+        let root = tree();
+        let cancel = AtomicBool::new(false);
+        let mut w = Walker::new(ListRules::default(), &cancel);
+        let mut go = |from: &str, m| {
+            let found = w.find(&root.path().join(from), m)?;
+            let rest = found.strip_prefix(root.path()).ok()?;
+            Some(rest.to_string_lossy().replace('\\', "/"))
+        };
+        let is = |s: &str| Some(s.to_owned());
+        assert_eq!(go("a", FolderMove::Next), is("a/x"));
+        assert_eq!(go("a/x", FolderMove::Next), is("b/z"));
+        assert_eq!(go("b/z", FolderMove::Next), is("c10"));
+        assert_eq!(go("c10", FolderMove::Prev), is("b/z"));
+        assert_eq!(go("b/z", FolderMove::Prev), is("a/x"));
+        assert_eq!(go("a/x", FolderMove::Prev), is("a"));
+        // 隣は、画像が無くても飛ばさない。数字は数として並べる。
+        assert_eq!(go("a", FolderMove::NextSibling), is("b"));
+        assert_eq!(go("b", FolderMove::NextSibling), is("c2"));
+        assert_eq!(go("c2", FolderMove::NextSibling), is("c10"));
+        assert_eq!(go("c10", FolderMove::NextSibling), None);
+        assert_eq!(go("a/y", FolderMove::PrevSibling), is("a/x"));
+        assert_eq!(go("b/z", FolderMove::Parent), is("b"));
+    }
+
+    #[test]
+    fn opens_the_chosen_end() {
+        let root = tree();
+        let (tx, rx) = channel();
+        let search = Search::start(
+            root.path().join("a/x"),
+            FolderMove::Prev,
+            ListRules::default(),
+            true,
+            move || tx.send(()).unwrap(),
+        );
+        rx.recv().unwrap();
+        let list = search.try_finish().unwrap().unwrap();
+        assert!(list.current().unwrap().ends_with("a/2.png"));
+    }
+}

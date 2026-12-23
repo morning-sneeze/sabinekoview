@@ -169,14 +169,7 @@ fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
             SortKey::Extension => ext_a.cmp(ext_b),
             SortKey::Random => rnd_a.cmp(rnd_b),
         };
-        let by_name = || {
-            if rules.natural {
-                cmp_natural(name_a, name_b)
-            } else {
-                cmp_plain(name_a, name_b)
-            }
-        };
-        let order = first.then_with(by_name).then_with(|| name_a.cmp(name_b));
+        let order = first.then_with(|| cmp_name_keys(name_a, name_b, rules));
         if rules.reverse {
             order.reverse()
         } else {
@@ -258,6 +251,48 @@ pub fn scan(dir: &Path, rules: &ListRules) -> std::io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
+/// 隠しファイルなどの設定で、除かれないものか（フォルダーにも使う）。
+pub fn is_allowed(e: &std::fs::DirEntry, rules: &ListRules) -> bool {
+    #[cfg(windows)]
+    let (hidden, system) = {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN: u32 = 0x2;
+        const SYSTEM: u32 = 0x4;
+        // 一覧を読むときに属性も一緒に届いているので速い。
+        let attributes = e.metadata().map_or(0, |m| m.file_attributes());
+        (attributes & HIDDEN != 0, attributes & SYSTEM != 0)
+    };
+    #[cfg(not(windows))]
+    let (hidden, system) = (e.file_name().as_encoded_bytes().starts_with(b"."), false);
+    rules.allows(hidden, system)
+}
+
+/// 一覧に入れるファイルか。
+pub fn is_listed(e: &std::fs::DirEntry, rules: &ListRules) -> bool {
+    entry_of(e, rules).is_some()
+}
+
+/// 名前（パスの最後の部分）を、名前順の決まりで比べる。
+pub fn cmp_names(a: &Path, b: &Path, rules: &ListRules) -> Ordering {
+    cmp_name_keys(&name_of(a), &name_of(b), rules)
+}
+
+/// 名前順に並べる（フォルダーの並び。逆順などの設定は使わない）。
+pub fn sort_by_name(paths: &mut Vec<PathBuf>, rules: &ListRules) {
+    let mut keyed: Vec<_> = paths.drain(..).map(|p| (name_of(&p), p)).collect();
+    keyed.sort_by(|(a, _), (b, _)| cmp_name_keys(a, b, rules));
+    paths.extend(keyed.into_iter().map(|(_, p)| p));
+}
+
+fn cmp_name_keys(a: &Name, b: &Name, rules: &ListRules) -> Ordering {
+    let order = if rules.natural {
+        cmp_natural(a, b)
+    } else {
+        cmp_plain(a, b)
+    };
+    order.then_with(|| a.cmp(b))
+}
+
 /// 一覧に入れるものなら返す。
 fn entry_of(e: &std::fs::DirEntry, rules: &ListRules) -> Option<Entry> {
     let path = e.path();
@@ -266,27 +301,11 @@ fn entry_of(e: &std::fs::DirEntry, rules: &ListRules) -> Option<Entry> {
     }
     let kind = e.file_type().ok()?;
     // シンボリックリンクは、指す先がファイルなら入れる。
-    if !(kind.is_file() || kind.is_symlink() && path.is_file()) {
+    if !(kind.is_file() || kind.is_symlink() && path.is_file()) || !is_allowed(e, rules) {
         return None;
     }
-    #[cfg(windows)]
-    let (hidden, system, needs_meta) = {
-        use std::os::windows::fs::MetadataExt;
-        const HIDDEN: u32 = 0x2;
-        const SYSTEM: u32 = 0x4;
-        // Windows では、一覧を読むときに属性も一緒に届いているので速い。
-        let attributes = e.metadata().map_or(0, |m| m.file_attributes());
-        (attributes & HIDDEN != 0, attributes & SYSTEM != 0, true)
-    };
-    #[cfg(not(windows))]
-    let (hidden, system, needs_meta) = (
-        e.file_name().as_encoded_bytes().starts_with(b"."),
-        false,
-        matches!(rules.sort, SortKey::Modified | SortKey::Size),
-    );
-    if !rules.allows(hidden, system) {
-        return None;
-    }
+    // Windows では、一覧を読むときに日時なども一緒に届いているので速い。
+    let needs_meta = cfg!(windows) || matches!(rules.sort, SortKey::Modified | SortKey::Size);
     let meta = needs_meta.then(|| {
         if kind.is_symlink() {
             path.metadata()

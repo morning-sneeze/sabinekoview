@@ -17,9 +17,12 @@ use crate::app_info;
 use crate::assoc;
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated};
 use crate::first_paint::FirstPaint;
+use crate::folder_nav::{self, FolderMove};
 use crate::folder_watch::{self, FolderWatch, Scan};
 use crate::fonts;
+use crate::history;
 use crate::i18n::{I18n, Language};
+use crate::jump::{self, JumpDialog};
 use crate::loader::{self, LoadOptions, LoadedImage, Loader, Preload, PrescaleFn, Request};
 use crate::os_open;
 use crate::resample::{Method, Params, Region};
@@ -69,8 +72,21 @@ const SAVE_DELAY_SECONDS: f64 = 0.3;
 /// ホイール1段ぶんとみなすスクロール量（論理ピクセル）。
 const WHEEL_STEP: f32 = 40.0;
 
+/// 履歴のメニューに出すフォルダーの場所の、長さの上限（文字数）。
+const HISTORY_LABEL_CHARS: usize = 60;
 /// 一覧の端に着いた音を、続けて鳴らさない間隔（秒）。
 const END_SOUND_INTERVAL_SECONDS: f64 = 0.5;
+
+/// 数値の欄に入力を向け、中身をすべて選ぶ（そのまま打てば置き換わる）。
+pub fn focus_number(ctx: &egui::Context, response: &egui::Response) {
+    use egui::text::{CCursor, CCursorRange};
+    response.request_focus();
+    let mut state = egui::TextEdit::load_state(ctx, response.id).unwrap_or_default();
+    // 長めに選んでおけば、文字の終わりで止まる。
+    let all = CCursorRange::two(CCursor::new(0), CCursor::new(64));
+    state.cursor.set_char_range(Some(all));
+    state.store(ctx, response.id);
+}
 
 /// 関連付けのダイアログの中身。
 struct AssocDialog {
@@ -108,6 +124,11 @@ enum Action {
     SkipNext,
     SkipPrev,
     RandomFile,
+    Folder(FolderMove),
+    ShowJump,
+    /// 履歴の、この番号のフォルダーを開く。
+    OpenHistory(usize),
+    ClearHistory,
     /// 表示中のファイルを読み直す。
     Reload,
     /// 一覧を読み直す。
@@ -443,6 +464,11 @@ pub struct SabiApp {
     was_focused: bool,
     /// 一覧の端に着いたときのダイアログ（開いていれば、+1 は最後、-1 は最初）。
     end_dialog: Option<isize>,
+    jump_dialog: Option<JumpDialog>,
+    /// 前・次のフォルダーなどを探している最中。
+    folder_search: Option<folder_nav::Search>,
+    /// 最近開いたフォルダー（新しい順）。
+    history: Vec<PathBuf>,
     /// 端に着いた音を、最後に鳴らした時刻（egui の時計で秒）。
     end_sound_at: f64,
     image: Option<LoadedImage>,
@@ -558,6 +584,9 @@ impl SabiApp {
             random_seed: random_number(),
             was_focused: true,
             end_dialog: None,
+            jump_dialog: None,
+            folder_search: None,
+            history: Vec::new(),
             end_sound_at: f64::NEG_INFINITY,
             image: None,
             view: ViewState::default(),
@@ -586,6 +615,7 @@ impl SabiApp {
             zoom_dialog_opened: false,
             assoc_dialog: None,
         };
+        app.history = app.settings.history.clone();
         // 設定の警告は翻訳が決まってから文章にする。
         app.translate_startup_warnings();
         // 最初の画像は、GPUのテクスチャの上限が分かる最初の描画のときに開く。
@@ -652,8 +682,10 @@ impl SabiApp {
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         match FileList::open(path, &self.list_rules()) {
             Ok(list) if list.current().is_some() => {
+                self.remember_folder();
                 self.list = list;
                 self.end_dialog = None;
+                self.folder_search = None;
                 self.request_current(ctx);
             }
             _ => {
@@ -723,10 +755,7 @@ impl SabiApp {
             Updated::Moved if self.list.current().is_some() => self.request_current(ctx),
             Updated::Moved => {
                 // 1つも無くなった。
-                self.pending_path = None;
-                self.image = None;
-                self.scaled = None;
-                self.error = None;
+                self.clear_image();
             }
         }
         self.prefetch_neighbors(ctx);
@@ -749,6 +778,109 @@ impl SabiApp {
         }
     }
 
+    /// 今のフォルダーを履歴に入れる（ほかへ移る前と、終わるとき）。
+    fn remember_folder(&mut self) {
+        if let Some(path) = self.list.current() {
+            history::remember(&mut self.history, path);
+        }
+        self.settings.history = if self.settings.save_history {
+            self.history.clone()
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// 前・次のフォルダーなどを探し始める。`at_last` なら、末尾のファイルを出す。
+    fn search_folder(&mut self, ctx: &egui::Context, folder_move: FolderMove, at_last: bool) {
+        if self.list.dir.as_os_str().is_empty() {
+            return;
+        }
+        let repaint = ctx.clone();
+        self.end_dialog = None;
+        self.folder_search = Some(folder_nav::Search::start(
+            self.list.dir.clone(),
+            folder_move,
+            self.list_rules(),
+            at_last,
+            move || repaint.request_repaint(),
+        ));
+    }
+
+    /// 探していたフォルダーが見つかったら、そこへ移る。
+    fn poll_folder_search(&mut self, ctx: &egui::Context) {
+        let Some(result) = self.folder_search.as_ref().and_then(|s| s.try_finish()) else {
+            return;
+        };
+        self.folder_search = None;
+        let Some(list) = result else {
+            self.show_toast(ctx, self.i18n.tr("folder-not-found"));
+            return;
+        };
+        if self.settings.history_folder_moves {
+            self.remember_folder();
+        }
+        self.list = list;
+        self.direction = 1;
+        if self.list.current().is_some() {
+            self.request_current(ctx);
+        } else {
+            self.clear_image();
+            let name = self
+                .list
+                .dir
+                .file_name()
+                .unwrap_or(self.list.dir.as_os_str());
+            let name = name.to_string_lossy();
+            self.error = Some(self.i18n.tr_args("error-empty-folder", &[("name", &name)]));
+        }
+    }
+
+    /// 表示中の画像を片付ける（移った先に画像が無いとき）。
+    fn clear_image(&mut self) {
+        self.pending_path = None;
+        self.image = None;
+        self.scaled = None;
+        self.error = None;
+    }
+
+    fn show_toast(&mut self, ctx: &egui::Context, text: String) {
+        self.toast = Some((text, ctx.input(|i| i.time) + TOAST_SECONDS));
+        ctx.request_repaint();
+    }
+
+    fn open_history(&mut self, ctx: &egui::Context, i: usize) {
+        let Some(file) = self.history.get(i).cloned() else {
+            return;
+        };
+        match history::existing(&file) {
+            Some(path) => self.open_path(ctx, &path),
+            None => {
+                self.history.remove(i);
+                let dir = file.parent().unwrap_or(&file).display().to_string();
+                let text = self.i18n.tr_args("history-gone", &[("dir", &dir)]);
+                self.show_toast(ctx, text);
+            }
+        }
+    }
+
+    fn jump_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.jump_dialog else {
+            return;
+        };
+        let rotate = self.settings.rotate;
+        let show_preview = &mut self.settings.jump_preview;
+        match dialog.show(ctx, &self.i18n, &self.list, show_preview, rotate) {
+            jump::Outcome::Open => {}
+            jump::Outcome::Close => self.jump_dialog = None,
+            jump::Outcome::Go(i) => {
+                self.jump_dialog = None;
+                if self.list.go_to(i) {
+                    self.request_current(ctx);
+                }
+            }
+        }
+    }
+
     /// 一覧の最後（`direction` が +1）か最初（-1）に着いていて、それ以上進めない。
     fn reached_end(&mut self, ctx: &egui::Context, direction: isize) {
         if self.list.current().is_none() || self.end_dialog.is_some() {
@@ -766,6 +898,19 @@ impl SabiApp {
             EndAction::Dialog => self.end_dialog = Some(direction),
             EndAction::Stay => {}
             EndAction::Loop => self.go_to_other_end(ctx, direction),
+            EndAction::NextFolder => self.go_past_end(ctx, direction),
+        }
+    }
+
+    /// 次のフォルダーの先頭（前のフォルダーの末尾）に移る。
+    fn go_past_end(&mut self, ctx: &egui::Context, direction: isize) {
+        if self.folder_search.is_some() {
+            return; // キーを押し続けたとき、探し直さない。
+        }
+        if direction > 0 {
+            self.search_folder(ctx, FolderMove::Next, false);
+        } else {
+            self.search_folder(ctx, FolderMove::Prev, true);
         }
     }
 
@@ -787,13 +932,28 @@ impl SabiApp {
             return;
         };
         let t = |k: &str| self.i18n.tr(k);
-        let (title, text, other) = if direction > 0 {
-            ("end-title-last", "end-text-last", "end-go-first")
+        let (title, text, other, folder, arrow) = if direction > 0 {
+            let folder = "end-next-folder";
+            (
+                "end-title-last",
+                "end-text-last",
+                "end-go-first",
+                folder,
+                "↓",
+            )
         } else {
-            ("end-title-first", "end-text-first", "end-go-last")
+            let folder = "end-prev-folder";
+            (
+                "end-title-first",
+                "end-text-first",
+                "end-go-last",
+                folder,
+                "↑",
+            )
         };
         let mut open = true;
         let mut go = false;
+        let mut go_folder = false;
         let mut close = false;
         egui::Window::new(t(title))
             .id(egui::Id::unique("end-dialog"))
@@ -810,13 +970,26 @@ impl SabiApp {
                     let size = Vec2::new(DIALOG_BUTTON_WIDTH, 0.0);
                     let first = egui::Button::new(t(other)).min_size(size);
                     go = ui.add(first.shortcut_text("Enter")).clicked();
+                    let next = egui::Button::new(t(folder)).min_size(size);
+                    go_folder = ui.add(next.shortcut_text(arrow)).clicked();
                     let cancel = egui::Button::new(t("button-close")).min_size(size);
                     close = ui.add(cancel.shortcut_text("Esc")).clicked();
                 });
             });
-        go |= ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        if go || close || !open {
+        ctx.input_mut(|i| {
+            go |= i.consume_key(Modifiers::NONE, Key::Enter);
+            let arrow = if direction > 0 {
+                Key::ArrowDown
+            } else {
+                Key::ArrowUp
+            };
+            go_folder |= i.consume_key(Modifiers::NONE, arrow);
+        });
+        if go || go_folder || close || !open {
             self.end_dialog = None;
+        }
+        if go_folder {
+            self.go_past_end(ctx, direction);
         }
         if go {
             self.go_to_other_end(ctx, direction);
@@ -1549,11 +1722,34 @@ impl SabiApp {
                 };
                 self.direction = direction;
                 if moved {
+                    self.folder_search = None;
                     self.end_dialog = None;
                     self.request_current(ctx);
                 } else if tells_end {
                     self.reached_end(ctx, direction);
                 }
+            }
+            Action::Folder(m) => {
+                let s = &self.settings;
+                let at_last = match m {
+                    FolderMove::Next | FolderMove::NextSibling => false,
+                    FolderMove::Prev => !s.prev_folder_first,
+                    FolderMove::PrevSibling => !s.prev_sibling_first,
+                    FolderMove::Parent => !s.parent_first,
+                };
+                self.search_folder(ctx, m, at_last);
+            }
+            Action::ShowJump => {
+                if let Some(i) = self.list.index
+                    && self.jump_dialog.is_none()
+                {
+                    self.jump_dialog = Some(JumpDialog::new(ctx, i));
+                }
+            }
+            Action::OpenHistory(i) => self.open_history(ctx, i),
+            Action::ClearHistory => {
+                self.history.clear();
+                self.settings.history.clear();
             }
             Action::Reload => {
                 if let Some(path) = self.list.current().map(Path::to_path_buf) {
@@ -1673,6 +1869,8 @@ impl SabiApp {
             Action::LeaveFullscreen => {
                 if self.end_dialog.is_some() {
                     self.end_dialog = None;
+                } else if self.jump_dialog.is_some() {
+                    self.jump_dialog = None;
                 } else if self.settings_dialog.is_some() {
                     self.settings_dialog = None;
                 } else if self.assoc_dialog.is_some() {
@@ -1787,6 +1985,8 @@ impl SabiApp {
                 }
             }
             Action::ShowAssoc => self.assoc_dialog = Some(AssocDialog::new()),
+            // フォルダーを探すのに時間がかかっているときは、それをやめるだけにする。
+            Action::Exit if self.folder_search.is_some() => self.folder_search = None,
             Action::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -1813,6 +2013,16 @@ impl SabiApp {
             (ctrl, Key::PageDown, Action::SkipNext),
             (ctrl, Key::M, Action::RandomFile),
             (none, Key::F5, Action::RefreshList),
+            (none, Key::ArrowUp, Action::Folder(FolderMove::Prev)),
+            (none, Key::ArrowDown, Action::Folder(FolderMove::Next)),
+            (ctrl, Key::ArrowUp, Action::Folder(FolderMove::PrevSibling)),
+            (
+                ctrl,
+                Key::ArrowDown,
+                Action::Folder(FolderMove::NextSibling),
+            ),
+            (ctrl, Key::Backspace, Action::Folder(FolderMove::Parent)),
+            (none, Key::J, Action::ShowJump),
             // スクロール
             (shift, Key::ArrowLeft, Action::Scroll(Left, Small)),
             (shift, Key::ArrowRight, Action::Scroll(Right, Small)),
@@ -1860,6 +2070,7 @@ impl SabiApp {
         // ダイアログに入力している間は、Esc 以外のキーをダイアログに渡す。
         let typing = self.zoom_dialog.is_some()
             || self.end_dialog.is_some()
+            || self.jump_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.settings_dialog.is_some();
         ctx.input_mut(|i| {
@@ -1894,6 +2105,23 @@ impl SabiApp {
                 {
                     actions.push(Action::Reload);
                 }
+                ui.menu_button(t("menu-file-history"), |ui| {
+                    if self.history.is_empty() {
+                        ui.add_enabled(false, egui::Button::new(t("history-empty")));
+                    }
+                    for (i, file) in self.history.iter().enumerate() {
+                        let dir = file.parent().unwrap_or(file);
+                        let label = history::shorten(dir, HISTORY_LABEL_CHARS);
+                        if ui.button(label).clicked() {
+                            actions.push(Action::OpenHistory(i));
+                        }
+                    }
+                    ui.separator();
+                    let clear = egui::Button::new(t("history-clear"));
+                    if ui.add_enabled(!self.history.is_empty(), clear).clicked() {
+                        actions.push(Action::ClearHistory);
+                    }
+                });
                 ui.separator();
                 if ui
                     .add(egui::Button::new(t("menu-file-exit")).shortcut_text("Esc"))
@@ -2180,9 +2408,38 @@ impl SabiApp {
                     ("menu-list-skip-next", Action::SkipNext, "Ctrl+PageDown"),
                     ("menu-list-first", Action::First, "Ctrl+Home"),
                     ("menu-list-last", Action::Last, "Ctrl+End"),
+                    (
+                        "menu-list-prev-folder",
+                        Action::Folder(FolderMove::Prev),
+                        "↑",
+                    ),
+                    (
+                        "menu-list-next-folder",
+                        Action::Folder(FolderMove::Next),
+                        "↓",
+                    ),
+                    (
+                        "menu-list-prev-sibling",
+                        Action::Folder(FolderMove::PrevSibling),
+                        "Ctrl+↑",
+                    ),
+                    (
+                        "menu-list-next-sibling",
+                        Action::Folder(FolderMove::NextSibling),
+                        "Ctrl+↓",
+                    ),
+                    (
+                        "menu-list-parent",
+                        Action::Folder(FolderMove::Parent),
+                        "Ctrl+BackSpace",
+                    ),
+                    ("menu-list-jump", Action::ShowJump, "J"),
                     ("menu-list-refresh", Action::RefreshList, "F5"),
                 ] {
-                    if action == Action::RefreshList {
+                    if matches!(
+                        action,
+                        Action::Folder(FolderMove::Prev) | Action::ShowJump | Action::RefreshList
+                    ) {
                         ui.separator();
                     }
                     if ui
@@ -2463,6 +2720,10 @@ impl SabiApp {
                 ui.separator();
                 ui.label(self.i18n.tr("loading"));
             }
+            if self.folder_search.is_some() {
+                ui.separator();
+                ui.label(self.i18n.tr("folder-searching"));
+            }
             for w in &self.warnings {
                 ui.separator();
                 ui.colored_label(WARN_COLOR, w);
@@ -2505,6 +2766,7 @@ impl SabiApp {
                 egui::FontId::proportional(16.0),
                 Color32::from_gray(160),
             );
+            self.draw_toast(ui, &painter, area);
             return;
         };
         let fit = self.fit();
@@ -2646,7 +2908,10 @@ impl SabiApp {
                 let tags: String = self.state_tags().iter().map(|k| self.i18n.tr(k)).collect();
                 format!("{name}{tags} - {}", app_info::APP_NAME)
             }
-            None => app_info::APP_NAME.to_owned(),
+            None => match self.list.dir.file_name() {
+                Some(dir) => format!("{} - {}", dir.to_string_lossy(), app_info::APP_NAME),
+                None => app_info::APP_NAME.to_owned(),
+            },
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -2841,7 +3106,7 @@ impl SabiApp {
                             .suffix(" %"),
                     );
                     if std::mem::take(&mut self.zoom_dialog_opened) {
-                        r.request_focus();
+                        focus_number(ctx, &r);
                     }
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         apply = true;
@@ -3040,6 +3305,7 @@ impl eframe::App for SabiApp {
         let ctx = ui.ctx().clone();
         self.poll_loader(&ctx);
         self.poll_scaler();
+        self.poll_folder_search(&ctx);
         self.advance_animation(&ctx);
 
         // ファイルのドロップで開く。
@@ -3135,6 +3401,7 @@ impl eframe::App for SabiApp {
         self.assoc_window(&ctx);
         self.settings_window(&ctx);
         self.end_window(&ctx);
+        self.jump_window(&ctx);
 
         for a in actions {
             self.apply(&ctx, a);
@@ -3150,6 +3417,9 @@ impl eframe::App for SabiApp {
     }
 
     fn on_exit(&mut self) {
+        self.remember_folder();
+        let last = self.list.current().map(Path::to_path_buf);
+        self.settings.last_file = last.filter(|_| self.settings.open_last_file);
         if let Some(saver) = &mut self.saver
             && let Err(e) = saver.save_now(&self.settings)
         {
