@@ -23,6 +23,8 @@ pub enum Action {
     DeleteForever,
     /// もう1つ起動して、クリップボードの画像を開く。
     PasteImage,
+    /// もう1つ起動する。
+    NewWindow(NewWindow),
     /// 登録したアプリ（0 から）で開く。
     OpenWith(u8),
     /// 「他のアプリの設定」を出す。
@@ -159,6 +161,24 @@ impl Action {
     }
 }
 
+/// もう1つ起動して、開くもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewWindow {
+    Blank,
+    /// 表示中のファイル。
+    SameFile,
+    /// 表示中の画像（クリップボードで渡す）。
+    SendImage,
+}
+
+impl NewWindow {
+    pub const ALL: [(NewWindow, &'static str); 3] = [
+        (NewWindow::Blank, "menu-new-window-blank"),
+        (NewWindow::SameFile, "menu-new-window-file"),
+        (NewWindow::SendImage, "menu-new-window-image"),
+    ];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transfer {
     Move,
@@ -252,6 +272,7 @@ impl MethodSlot {
 pub enum Menu {
     Root,
     File,
+    NewWindow,
     OpenWith,
     Edit,
     CopyName,
@@ -284,6 +305,7 @@ impl Menu {
         match self {
             Menu::Root => "menu-root",
             Menu::File => "menu-file",
+            Menu::NewWindow => "menu-new-window",
             Menu::OpenWith => "menu-open-with",
             Menu::Edit => "menu-edit",
             Menu::CopyName => "menu-copy-name",
@@ -445,6 +467,27 @@ pub static COMMANDS: &[Command] = {
             "paste_image",
             "menu-paste-image",
             A::PasteImage,
+            &[],
+        ),
+        c(
+            Group::File,
+            "new_window_blank",
+            "command-new-window-blank",
+            A::NewWindow(NewWindow::Blank),
+            &[],
+        ),
+        c(
+            Group::File,
+            "new_window_file",
+            "command-new-window-file",
+            A::NewWindow(NewWindow::SameFile),
+            &[],
+        ),
+        c(
+            Group::File,
+            "new_window_image",
+            "command-new-window-image",
+            A::NewWindow(NewWindow::SendImage),
             &[],
         ),
         c(
@@ -1330,6 +1373,13 @@ pub static COMMANDS: &[Command] = {
             "popup_edit",
             "menu-edit",
             A::Popup(Menu::Edit),
+            &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_new_window",
+            "menu-new-window",
+            A::Popup(Menu::NewWindow),
             &[],
         ),
         c(

@@ -1,7 +1,7 @@
 //! 多重起動を許可しないとき、動いているウィンドウにファイルを渡す（シート No.121）。
 //!
 //! 先に起動したものが受け付け口（Windows は名前付きパイプ、Linux は Unix ドメインソケット）を開き、
-//! 後から起動したものは、そこへ渡して終わる。受け付け口の名前は実行ファイルのフォルダーごとに変えるので、
+//! 後から起動したものは、そこへ渡して終わる。受け付け口の名前は設定を置くフォルダーごとに変えるので、
 //! 別の場所に置いた SabiNekoView とは混ざらない。
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -21,6 +21,8 @@ pub struct Handover {
     pub path: Option<PathBuf>,
     /// そのとき手前にあったウィンドウ（エクスプローラーの並び順を読むため）。
     pub foreground: u64,
+    /// 開いたら、自動スライドを始める。
+    pub slide: bool,
 }
 
 pub enum Start {
@@ -65,20 +67,26 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn name_of(exe_dir: &Path) -> String {
+/// `dir` は設定を置くフォルダー。`/user=名前` で設定を分けたウィンドウどうしも、混ざらない。
+fn name_of(dir: &Path) -> String {
     let mut h = DefaultHasher::new();
-    exe_dir.hash(&mut h);
+    if cfg!(windows) {
+        // Windows のフォルダーの名前は、大文字と小文字を区別しない。
+        dir.to_string_lossy().to_lowercase().hash(&mut h);
+    } else {
+        dir.hash(&mut h);
+    }
     format!("{}-{:016x}", app_info::APP_ID, h.finish())
 }
 
 /// 動いているものがあれば渡し、無ければ受け付け口を開く。
-pub fn start(exe_dir: &Path, handover: &Handover) -> Start {
-    start_at(&name_of(exe_dir), handover)
+pub fn start(dir: &Path, handover: &Handover) -> Start {
+    start_at(&name_of(dir), handover)
 }
 
 /// 起動した後で、受け付け口を開く。ほかのウィンドウが開いていれば、それが終わるまで裏で待つ。
-pub fn open_when_free(exe_dir: &Path, ctx: egui::Context) -> Receiver<Inbox> {
-    let name = name_of(exe_dir);
+pub fn open_when_free(dir: &Path, ctx: egui::Context) -> Receiver<Inbox> {
+    let name = name_of(dir);
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let inbox = loop {
@@ -145,6 +153,7 @@ fn send(stream: &mut (impl Read + Write), h: &Handover) -> std::io::Result<bool>
     let mut message = h.foreground.to_le_bytes().to_vec();
     message.extend((path.len() as u32).to_le_bytes());
     message.extend(path);
+    message.push(u8::from(h.slide));
     stream.write_all(&message)?;
     let mut answer = [REFUSED];
     stream.read_exact(&mut answer)?;
@@ -166,9 +175,12 @@ fn receive(
     }
     let mut path = vec![0; len as usize];
     stream.read_exact(&mut path)?;
+    let mut slide = [0];
+    stream.read_exact(&mut slide)?;
     let handover = Handover {
         path: (!path.is_empty()).then(|| os::from_bytes(path)),
         foreground: u64::from_le_bytes(foreground),
+        slide: slide[0] != 0,
     };
     let taken = !shared.closing.load(Ordering::Acquire) && tx.send(handover).is_ok();
     stream.write_all(&[if taken { TAKEN } else { REFUSED }])?;
@@ -349,6 +361,7 @@ mod tests {
         let handover = Handover {
             path: Some("a.png".into()),
             foreground: 0,
+            slide: false,
         };
         assert!(matches!(start_at(&name, &handover), Start::HandedOver));
         assert_eq!(wait(&inbox), handover);
@@ -360,6 +373,7 @@ mod tests {
         let handover = |path: &str| Handover {
             path: Some(path.into()),
             foreground: 7,
+            slide: true,
         };
         let inbox = match start_at(&name, &handover("first.png")) {
             Start::Run(Some(inbox)) => inbox,
@@ -383,6 +397,7 @@ mod tests {
         let empty = Handover {
             path: None,
             foreground: 0,
+            slide: false,
         };
         assert!(matches!(start_at(&name, &empty), Start::HandedOver));
         assert_eq!(wait(&inbox), empty);

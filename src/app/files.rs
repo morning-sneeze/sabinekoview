@@ -10,6 +10,7 @@ use crate::file_dialogs::{
 };
 use crate::file_list::Renamed;
 use crate::file_ops::{self, Done, Failure, FileOps, Job, Kind};
+use crate::launch;
 use crate::pick::{Picker, Purpose};
 use crate::settings::TransferSettings;
 use crate::source;
@@ -123,10 +124,7 @@ impl SabiApp {
         }
         match action {
             Action::PasteImage => {
-                if let Err(reason) = source::open_clipboard_window() {
-                    let args = [("reason", reason.as_str())];
-                    self.show_toast(ctx, self.i18n.tr_args("files-error", &args));
-                }
+                self.open_window(ctx, launch::NewWindow::Clipboard);
                 return;
             }
             Action::ShowApps => {

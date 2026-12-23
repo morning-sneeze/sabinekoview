@@ -13,7 +13,7 @@ use crate::i18n::I18n;
 use crate::manga::Heights;
 use crate::resample::Method;
 use crate::settings::{Corner, EndAction, Settings, ZoomStepMode};
-use crate::view::{self, DisplayMode};
+use crate::view;
 
 /// 画面の中の、項目のまとまり。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,7 +248,7 @@ impl SettingsDialog {
                 let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
                 let mut tab = self.tab;
                 tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
-                    Tab::View => self.view_tab(ui, i18n, current),
+                    Tab::View => self.view_tab(ui, i18n),
                     Tab::Background => self.background_tab(ui, i18n),
                     Tab::FileName => self.filename_tab(ui, i18n),
                     Tab::Window => self.window_tab(ui, i18n, current),
@@ -268,7 +268,7 @@ impl SettingsDialog {
         outcome
     }
 
-    fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, current: &Settings) {
+    fn view_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         // 今の選び方で 100% から何回か押したときの倍率を、説明と一緒にヒントで見せる。
@@ -303,15 +303,9 @@ impl SettingsDialog {
             });
         });
         ui.add_space(8.0);
-        ui.strong(t("settings-enlarge"));
-        // 表示オプションは画面の外（メニュー）で変えるので、今の値を見る。
-        let inactive = current.display_mode != DisplayMode::FitWindow;
-        let mut fit_hint = t("settings-fit-max-enlarge-note");
-        if inactive {
-            fit_hint = format!("{fit_hint}\n{}", t("settings-fit-max-enlarge-inactive"));
-        }
+        ui.strong(t("settings-fit-window"));
         let mut limit = d.fit_max_enlarge_percent > 0;
-        with_hint(ui, &fit_hint, |ui| {
+        with_hint(ui, &t("settings-fit-max-enlarge-note"), |ui| {
             ui.horizontal(|ui| {
                 if ui
                     .checkbox(&mut limit, t("settings-fit-max-enlarge"))
@@ -321,12 +315,10 @@ impl SettingsDialog {
                 }
                 limited_percent(ui, limit, &mut d.fit_max_enlarge_percent, 100..=3200);
                 ui.label(t("settings-fit-max-enlarge-after"));
-                if inactive {
-                    // 今の表示オプションでは効かないことを、印で知らせる（くわしくはヒント）。
-                    ui.label(egui::RichText::new("※").color(crate::app::WARN_COLOR));
-                }
             });
         });
+        ui.add_space(8.0);
+        ui.strong(t("settings-enlarge"));
         let mut simple = d.simple_enlarge_from_percent > 0;
         with_hint(ui, &t("settings-simple-enlarge-note"), |ui| {
             ui.horizontal(|ui| {

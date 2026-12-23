@@ -572,6 +572,24 @@ fn catch_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         .unwrap_or_else(|_| Err("decoder panicked".into()))
 }
 
+/// 表示する向きとつなげ方の画素を、その場で読む（表示中の画像が、元の画素を持っていないとき）。
+pub fn read_shown(
+    path: PathBuf,
+    partner: Option<PathBuf>,
+    options: LoadOptions,
+) -> Result<Arc<RgbaImage>, String> {
+    catch_panic(|| {
+        load_source(&Request {
+            path,
+            partner,
+            options,
+            prescale: None,
+            keep_source: true,
+            start_at: None,
+        })
+    })
+}
+
 /// 元の画素だけを読む。
 fn load_source(req: &Request) -> Result<Arc<RgbaImage>, String> {
     let (animate, rotate_option) = (req.options.animate, req.options.rotate);

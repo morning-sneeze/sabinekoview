@@ -17,7 +17,9 @@ use crate::app_info;
 use crate::archive;
 use crate::assoc;
 use crate::bookmarks::{self, Bookmarks, BookmarksDialog};
-use crate::command::{Action, Menu, MethodSlot, NameKind, ScrollAmount, ScrollDir, Transfer};
+use crate::command::{
+    Action, Menu, MethodSlot, NameKind, NewWindow, ScrollAmount, ScrollDir, Transfer,
+};
 use crate::drop_zone;
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated, is_image_path};
 use crate::first_paint::FirstPaint;
@@ -55,6 +57,7 @@ use crate::view_order::ViewOrder;
 
 mod files;
 mod info;
+mod output;
 mod thumbs;
 
 /// 画像のまわりの背景色。
@@ -421,6 +424,8 @@ pub struct SabiApp {
     /// 動いている自動スライドと、始める前のダイアログ（開いていれば、直している設定）。
     slide: Option<Slide>,
     slide_dialog: Option<SlideSettings>,
+    /// 起動時の指定で、画像が出たら自動スライドを始める。
+    slide_on_open: bool,
     touch: Touch,
     /// カーソルの、前の位置（ホバースクロールのため）。
     hover_at: Option<egui::Pos2>,
@@ -502,6 +507,7 @@ pub struct SabiApp {
     files: files::Files,
     thumbs: thumbs::ThumbView,
     info: info::InfoPanel,
+    output: output::Output,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
     /// 最近開いたファイル（新しい順）。
@@ -617,6 +623,7 @@ impl SabiApp {
             pages: Pages::default(),
             slide: None,
             slide_dialog: None,
+            slide_on_open: origin.handover.slide,
             touch: Touch::default(),
             hover_at: None,
             pending_path: None,
@@ -663,6 +670,7 @@ impl SabiApp {
             files: files::Files::default(),
             thumbs: thumbs::ThumbView::default(),
             info: info::InfoPanel::default(),
+            output: output::Output::default(),
             owner: 0,
             history: Vec::new(),
             visit: history::Visit::default(),
@@ -700,7 +708,9 @@ impl SabiApp {
         app.translate_startup_warnings();
         // 最初の画像は、GPUのテクスチャの上限が分かる最初の描画のときに開く。
         app.initial_path = initial_path;
-        let Handover { path, foreground } = origin.handover;
+        let Handover {
+            path, foreground, ..
+        } = origin.handover;
         app.from_explorer = path.map(|p| (p, foreground));
         if let Some(inbox) = &app.inbox {
             inbox.wake(ctx.clone());
@@ -756,6 +766,8 @@ impl SabiApp {
         for w in &mut self.warnings {
             if let Some(dir) = w.strip_prefix("readonly:") {
                 *w = self.i18n.tr_args("warn-settings-readonly", &[("dir", dir)]);
+            } else if let Some(name) = w.strip_prefix("user-name:") {
+                *w = self.i18n.tr_args("warn-user-name", &[("name", name)]);
             } else if let Some(reason) = w.strip_prefix("broken:") {
                 *w = self
                     .i18n
@@ -816,6 +828,10 @@ impl SabiApp {
             if let Some(path) = h.path {
                 self.open_path(ctx, &path);
                 self.from_explorer = Some((path, h.foreground));
+            }
+            if h.slide {
+                self.stop_slide(ctx);
+                self.slide_on_open = true;
             }
         }
     }
@@ -1404,6 +1420,15 @@ impl SabiApp {
         }
         if random {
             self.shuffle(ctx);
+        }
+    }
+
+    /// 起動時の指定（/slide）：最初の画像が出たら、自動スライドを始める。
+    fn start_asked_slide(&mut self, ctx: &egui::Context) {
+        let opening = self.initial_path.is_some() || self.opening.is_some();
+        if self.slide_on_open && !opening && !self.is_waiting() {
+            self.slide_on_open = false;
+            self.start_slide(ctx);
         }
     }
 
@@ -2496,6 +2521,7 @@ impl SabiApp {
             | Action::OpenWith(_)
             | Action::ShowApps
             | Action::CopyName(_) => self.apply_file_action(ctx, action),
+            Action::NewWindow(what) => self.new_window(ctx, what),
             Action::ShowSlide if self.slide.is_some() => self.stop_slide(ctx),
             Action::ShowSlide => {
                 if self.list.current().is_some() && self.slide_dialog.is_none() {
@@ -3099,6 +3125,7 @@ impl SabiApp {
                 {
                     actions.push(Action::PasteImage);
                 }
+                self.submenu(ui, Menu::NewWindow, actions);
                 self.submenu(ui, Menu::History, actions);
                 self.submenu(ui, Menu::Bookmarks, actions);
                 self.submenu(ui, Menu::OpenWith, actions);
@@ -3131,6 +3158,19 @@ impl SabiApp {
                 ui.separator();
                 if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
                     actions.push(Action::Exit);
+                }
+            }
+            Menu::NewWindow => {
+                for (what, key) in NewWindow::ALL {
+                    let action = Action::NewWindow(what);
+                    let usable = match what {
+                        NewWindow::Blank => true,
+                        NewWindow::SameFile => self.target_file().is_some(),
+                        NewWindow::SendImage => self.image.is_some(),
+                    };
+                    if ui.add_enabled(usable, button(key, action)).clicked() {
+                        actions.push(action);
+                    }
                 }
             }
             Menu::OpenWith => {
@@ -4601,6 +4641,7 @@ impl eframe::App for SabiApp {
         self.poll_inbox(ctx, frame);
         self.owner = files::owner_window(frame);
         self.follow_file_ops(ctx);
+        self.follow_output(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -4736,6 +4777,7 @@ impl eframe::App for SabiApp {
             self.apply(&ctx, a);
         }
         self.follow_manga(&ctx);
+        self.start_asked_slide(&ctx);
         self.advance_slide(&ctx);
         self.fit_window_to_image(&ctx);
         self.load_source(&ctx);

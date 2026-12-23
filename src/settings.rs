@@ -572,10 +572,10 @@ impl Default for Settings {
     }
 }
 
-/// 設定ファイルの場所（実行ファイルと同じフォルダ）。
-pub fn settings_path() -> Option<PathBuf> {
+/// 設定ファイルの場所。`dir_of` は、実行ファイルのフォルダーから、設定を置くフォルダーを決める。
+pub fn settings_path(dir_of: impl FnOnce(&Path) -> PathBuf) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join(app_info::settings_file_name()))
+    Some(dir_of(exe.parent()?).join(app_info::settings_file_name()))
 }
 
 /// 読み込む設定ファイル。新しい名前のファイルが無く、前の名前のファイルがあればそちらを読む。
