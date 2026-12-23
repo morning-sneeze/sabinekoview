@@ -504,8 +504,9 @@ pub struct SabiApp {
     info: info::InfoPanel,
     /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
     owner: isize,
-    /// 最近開いたフォルダー（新しい順）。
+    /// 最近開いたファイル（新しい順）。
     history: Vec<PathBuf>,
+    visit: history::Visit,
     /// 端に着いた音を、最後に鳴らした時刻（egui の時計で秒）。
     end_sound_at: f64,
     image: Option<LoadedImage>,
@@ -664,6 +665,7 @@ impl SabiApp {
             info: info::InfoPanel::default(),
             owner: 0,
             history: Vec::new(),
+            visit: history::Visit::default(),
             end_sound_at: f64::NEG_INFINITY,
             image: None,
             view: ViewState::default(),
@@ -903,20 +905,21 @@ impl SabiApp {
             archive::close_all();
         }
         self.list = list;
+        self.visit = history::Visit::default();
     }
 
     /// 開いた一覧を表示する。
     fn show_opened(&mut self, ctx: &egui::Context, path: &Path, list: std::io::Result<FileList>) {
         match list {
             Ok(list) if list.current().is_some() => {
-                self.remember_current();
+                self.remember_shown();
                 if let Some(slide) = &mut self.slide {
                     slide.root = list.dir.clone();
                 }
                 self.set_list(list);
                 // フォルダーを開いたときの先頭のファイルは、選んだものではないので入れない。
                 if source::is_on_disk(path) {
-                    self.remember_current();
+                    self.visit = history::Visit::open(path);
                 }
                 self.end_dialog = None;
                 self.folder_search = None;
@@ -1076,6 +1079,9 @@ impl SabiApp {
 
     /// 表示中のファイルの名前が変わった。読み直さずに、覚えている場所だけを直す。
     fn rename_shown(&mut self, ctx: &egui::Context, old: Option<&Path>, new: &Path) {
+        if let Some(old) = old {
+            self.visit.rename(old, new);
+        }
         match &mut self.image {
             Some(img) if Some(img.path.as_path()) == old && self.pending_path.is_none() => {
                 img.path = new.to_path_buf();
@@ -1090,9 +1096,11 @@ impl SabiApp {
         }
     }
 
-    /// 今のファイルを履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
-    fn remember_current(&mut self) {
-        if let Some(path) = self.list.current().filter(|p| !source::is_clipboard(p)) {
+    /// 今の一覧で最後に出した画像を、履歴に入れる（直接開いたとき、ほかの場所へ移る前、終わるとき）。
+    /// パスワード付きや壊れているなどで、何も出せていなければ入れない。
+    fn remember_shown(&mut self) {
+        let shown = self.visit.shown().filter(|p| !source::is_clipboard(p));
+        if let Some(path) = shown.filter(|p| self.list.contains(p)) {
             let archive = self.list.is_archive().then_some(self.list.dir.as_path());
             history::remember(&mut self.history, path, archive);
         }
@@ -1148,7 +1156,7 @@ impl SabiApp {
             return;
         };
         if self.settings.history_folder_moves {
-            self.remember_current();
+            self.remember_shown();
         }
         self.forget_explorer();
         self.set_list(list);
@@ -1786,6 +1794,9 @@ impl SabiApp {
         let prescaled = img.prescaled.take();
         if self.image.as_ref().is_some_and(|old| old.path != img.path) {
             self.leave_animation();
+        }
+        if self.visit.show(&img.path, self.list.is_archive()) {
+            self.remember_shown();
         }
         let now = ctx.input(|i| i.time);
         // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
@@ -4746,7 +4757,7 @@ impl eframe::App for SabiApp {
             self.settings.window_fullscreen = false;
         }
         self.sync_allow_multiple();
-        self.remember_current();
+        self.remember_shown();
         let last = self.list.current().filter(|p| !source::is_clipboard(p));
         let last = last.map(Path::to_path_buf);
         self.settings.last_file = last.filter(|_| self.settings.open_last_file);

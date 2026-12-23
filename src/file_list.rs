@@ -638,6 +638,10 @@ impl FileList {
         self.entries.get(i).map(|e| e.path.as_path())
     }
 
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.iter().any(|e| e.path == path)
+    }
+
     pub fn current(&self) -> Option<&Path> {
         self.index.and_then(|i| self.path_at(i))
     }
