@@ -184,7 +184,7 @@ impl Default for SaveSettings {
             confirm_overwrite: true,
             overwrite_dialog: false,
             confirm_unsaved: true,
-            ignore_turns: false,
+            ignore_turns: true,
             keep_folder: false,
             folder: None,
         }
