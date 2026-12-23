@@ -1,6 +1,7 @@
 //! フォルダー内の画像ファイルの一覧と並び順。
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,6 +60,31 @@ pub struct ListRules {
     pub seed: u64,
     /// エクスプローラーでの並び順。あれば、ほかの並べ方より優先する。
     pub view_order: Option<Arc<ViewOrder>>,
+    /// このアプリで名前を変えたファイル。
+    pub renamed: Arc<Renamed>,
+}
+
+/// 名前を変えたファイルの、並びの中での扱い。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Renamed {
+    /// 今のパスと、元のパス。
+    pub from: HashMap<PathBuf, PathBuf>,
+    /// 変える前の場所に置いたままにする（外すと、新しい名前の場所に並べ直す）。
+    pub keep_place: bool,
+}
+
+impl Renamed {
+    /// 名前の変更を足す。続けて変えたときは、最初の名前を覚えておく。
+    pub fn add(&mut self, old: &Path, new: &Path) {
+        let first = self.from.remove(old).unwrap_or_else(|| old.to_path_buf());
+        if first != new {
+            self.from.insert(new.to_path_buf(), first);
+        }
+    }
+
+    fn original<'a>(&'a self, path: &'a Path) -> &'a Path {
+        self.from.get(path).map_or(path, PathBuf::as_path)
+    }
 }
 
 impl Default for ListRules {
@@ -72,6 +98,7 @@ impl Default for ListRules {
             protected: false,
             seed: 0,
             view_order: None,
+            renamed: Arc::default(),
         }
     }
 }
@@ -149,8 +176,8 @@ fn cmp_plain(a: &Name, b: &Name) -> Ordering {
 
 /// 決まった順に並べる。日時などが同じものは、名前の順にする。
 fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
-    let extension = |e: &Entry| {
-        let ext = e.path.extension().unwrap_or_default();
+    let extension = |path: &Path| {
+        let ext = path.extension().unwrap_or_default();
         ext.to_string_lossy().to_lowercase()
     };
     let shuffled = |name: &Name| {
@@ -161,10 +188,17 @@ fn sort(entries: &mut Vec<Entry>, rules: &ListRules) {
     let mut keyed: Vec<_> = std::mem::take(entries)
         .into_iter()
         .map(|e| {
-            let name = name_of(&e.path);
-            let ext = (rules.sort == SortKey::Extension).then(|| extension(&e));
-            let random = (rules.sort == SortKey::Random).then(|| shuffled(&name));
-            let place = rules.view_order.as_ref().map(|o| o.position(&e.path));
+            let original = rules.renamed.original(&e.path);
+            let shown = if rules.renamed.keep_place {
+                original
+            } else {
+                &e.path
+            };
+            let name = name_of(shown);
+            let ext = (rules.sort == SortKey::Extension).then(|| extension(shown));
+            // ランダムとエクスプローラーの並びは、名前の順ではないので、変える前の場所のままにする。
+            let random = (rules.sort == SortKey::Random).then(|| shuffled(&name_of(original)));
+            let place = rules.view_order.as_ref().map(|o| o.position(original));
             (place, (ext, random), name, e)
         })
         .collect();
@@ -440,6 +474,37 @@ impl FileList {
         }
         self.entries = entries;
         result
+    }
+
+    /// このアプリで名前を変えたファイルを、一覧でも直す。場所は、次に一覧を読み直すときに決まる。
+    pub fn rename(&mut self, old: &Path, new: &Path) {
+        // 一覧に入っていた別のファイルと同じ名前になることは無い（上書きしないため）。
+        if let Some(e) = self.entries.iter_mut().find(|e| e.path == old) {
+            e.path = new.to_path_buf();
+        }
+    }
+
+    /// このアプリで削除・移動したファイルを、一覧から外す。表示中のものなら次のファイルに移るが、
+    /// `keep_shown` なら、ほかのファイルに移るまで表示を続ける。
+    pub fn remove(&mut self, path: &Path, keep_shown: bool) -> Updated {
+        let Some(at) = self.entries.iter().position(|e| e.path == path) else {
+            return Updated::Kept;
+        };
+        if self.index == Some(at) && keep_shown {
+            self.gone = Some(path.to_path_buf());
+            return Updated::Kept;
+        }
+        self.entries.remove(at);
+        let Some(i) = self.index else {
+            return Updated::Kept;
+        };
+        if i != at {
+            self.index = Some(i - usize::from(i > at));
+            return Updated::Kept;
+        }
+        self.gone = None;
+        self.index = (!self.entries.is_empty()).then(|| at.min(self.entries.len() - 1));
+        Updated::Moved
     }
 
     /// 表示中のファイルが、もう無くなっているか。
@@ -775,6 +840,58 @@ mod tests {
         std::fs::write(path("7.png"), b"").unwrap();
         assert_eq!(list.update(now(), &rules, &[], false), Updated::Moved);
         assert_eq!(list.current(), Some(path("7.png").as_path()));
+    }
+
+    #[test]
+    fn renamed_files_can_keep_their_place() {
+        let dir = folder(&[("1.png", 0), ("2.png", 0), ("3.png", 0)]);
+        let path = |n: &str| dir.path().join(n);
+        let mut renamed = Renamed::default();
+        for (old, new) in [("1.png", "8.png"), ("8.png", "9.png")] {
+            std::fs::rename(path(old), path(new)).unwrap();
+            renamed.add(&path(old), &path(new));
+        }
+        let list = |keep_place, order| {
+            let rules = ListRules {
+                renamed: Arc::new(Renamed {
+                    keep_place,
+                    ..renamed.clone()
+                }),
+                view_order: order,
+                ..Default::default()
+            };
+            names(&scan(dir.path(), &rules).unwrap())
+        };
+        assert_eq!(list(true, None), ["9.png", "2.png", "3.png"]);
+        assert_eq!(list(false, None), ["2.png", "3.png", "9.png"]);
+        let order = ["3.png", "1.png", "2.png"].map(String::from);
+        let order = Arc::new(ViewOrder::new(dir.path().to_path_buf(), order));
+        assert_eq!(list(false, Some(order)), ["3.png", "9.png", "2.png"]);
+        // 元の名前に戻したら、覚えは要らない。
+        renamed.add(&path("9.png"), &path("1.png"));
+        assert!(renamed.from.is_empty());
+    }
+
+    #[test]
+    fn removes_and_renames_by_hand() {
+        let dir = folder(&[("1.png", 0), ("2.png", 0), ("3.png", 0), ("4.png", 0)]);
+        let path = |n: &str| dir.path().join(n);
+        let mut list = FileList::open(&path("3.png"), &ListRules::default()).unwrap();
+        // 前にあるものが無くなっても、同じファイルを指し続ける。
+        assert_eq!(list.remove(&path("1.png"), false), Updated::Kept);
+        assert_eq!(list.current(), Some(path("3.png").as_path()));
+        assert_eq!(list.remove(&path("3.png"), false), Updated::Moved);
+        assert_eq!(list.current(), Some(path("4.png").as_path()));
+        // 最後のものなら、前のファイルに移る。
+        assert_eq!(list.remove(&path("4.png"), false), Updated::Moved);
+        assert_eq!(list.current(), Some(path("2.png").as_path()));
+        list.rename(&path("2.png"), &path("5.png"));
+        assert_eq!(list.current(), Some(path("5.png").as_path()));
+        assert_eq!(list.remove(&path("5.png"), true), Updated::Kept);
+        assert!(list.is_current_gone());
+        assert_eq!(list.remove(&path("5.png"), false), Updated::Moved);
+        assert_eq!((list.current(), list.len()), (None, 0));
+        assert!(!list.is_current_gone());
     }
 
     #[test]

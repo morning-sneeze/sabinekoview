@@ -269,7 +269,8 @@ mod tests {
     #[test]
     fn changed_keys_win_and_defaults_are_not_stored() {
         let mut s = KeySettings::new();
-        let (reload, jump) = (&COMMANDS[0], crate::command::by_id("jump").unwrap());
+        let by_id = |id| crate::command::by_id(id).unwrap();
+        let (reload, jump) = (by_id("reload"), by_id("jump"));
         set_keys(&mut s, reload, &[key("J"), key("Ctrl+Num5")]);
         let map = Keymap::new(&s);
         assert_eq!(map.action(key("J")), Some(Action::Reload));

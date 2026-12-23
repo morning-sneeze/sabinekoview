@@ -15,7 +15,7 @@ use crate::anim_history::{HISTORY_BYTES, History, ShownFrame};
 use crate::anim_stream::Due;
 use crate::app_info;
 use crate::assoc;
-use crate::command::{Action, Menu, MethodSlot, ScrollAmount, ScrollDir};
+use crate::command::{Action, Menu, MethodSlot, NameKind, ScrollAmount, ScrollDir, Transfer};
 use crate::file_list::{FileList, IMAGE_EXTENSIONS, ListRules, SortKey, Updated};
 use crate::first_paint::FirstPaint;
 use crate::folder_nav::{self, FolderMove};
@@ -44,6 +44,8 @@ use crate::toolbar::{self, Icon, Item};
 use crate::touch::{Room, Swipe, Touch};
 use crate::view::{self, DisplayMode, Fit, FitOption, RotateOption, ViewState};
 use crate::view_order::ViewOrder;
+
+mod files;
 
 /// 画像のまわりの背景色。
 pub const BACKGROUND: Color32 = Color32::from_gray(24);
@@ -391,6 +393,9 @@ pub struct SabiApp {
     jump_dialog: Option<JumpDialog>,
     /// 前・次のフォルダーなどを探している最中。
     folder_search: Option<folder_nav::Search>,
+    files: files::Files,
+    /// OS の画面の親にする、このウィンドウの番号（Windows だけ。ほかは 0）。
+    owner: isize,
     /// 最近開いたフォルダー（新しい順）。
     history: Vec<PathBuf>,
     /// 端に着いた音を、最後に鳴らした時刻（egui の時計で秒）。
@@ -428,6 +433,8 @@ pub struct SabiApp {
     image_area: Rect,
     /// 画像の上に一時的に出す知らせと、消す時刻（egui の時計で秒）。
     toast: Option<(String, f64)>,
+    /// 今の知らせは、表示中の画像についてのもの（ほかの画像に替わったら消す）。
+    toast_of_image: bool,
     /// 起動時に開くファイル（最初の描画で表示領域を決めてから開く）。
     initial_path: Option<PathBuf>,
     /// 画像に合わせてウィンドウの大きさを変える（次の描画の終わりに行う）。
@@ -535,6 +542,8 @@ impl SabiApp {
             end_dialog: None,
             jump_dialog: None,
             folder_search: None,
+            files: files::Files::default(),
+            owner: 0,
             history: Vec::new(),
             end_sound_at: f64::NEG_INFINITY,
             image: None,
@@ -557,6 +566,7 @@ impl SabiApp {
             wheel_accum: 0.0,
             image_area: Rect::NOTHING,
             toast: None,
+            toast_of_image: false,
             initial_path: None,
             want_window_fit: false,
             first_paint: startup.first_paint,
@@ -758,6 +768,7 @@ impl SabiApp {
         let random = self.slide.as_ref().is_some_and(|s| s.random);
         ListRules {
             view_order: self.view_order.clone().filter(|_| !random),
+            renamed: self.renamed_files(),
             ..self.own_rules()
         }
     }
@@ -824,7 +835,8 @@ impl SabiApp {
         // 中身が変わったファイルの先読みは、古いので捨てる。
         self.cache.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
-        let keep = !self.settings.next_when_gone;
+        // 自分で削除・移動して、そのまま表示を続けているものは、もう外さない。
+        let keep = !self.settings.next_when_gone || self.list.is_current_gone();
         let rules = &scan.target.rules;
         match self.list.update(entries, rules, &scan.renames, keep) {
             Updated::Kept => {
@@ -925,14 +937,14 @@ impl SabiApp {
             self.request_current(ctx);
         } else {
             self.clear_image();
-            let name = self
-                .list
-                .dir
-                .file_name()
-                .unwrap_or(self.list.dir.as_os_str());
-            let name = name.to_string_lossy();
-            self.error = Some(self.i18n.tr_args("error-empty-folder", &[("name", &name)]));
+            self.error = Some(self.empty_folder_text());
         }
+    }
+
+    fn empty_folder_text(&self) -> String {
+        let dir = &self.list.dir;
+        let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+        self.i18n.tr_args("error-empty-folder", &[("name", &name)])
     }
 
     /// 表示中の画像を片付ける（移った先に画像が無いとき）。
@@ -945,6 +957,7 @@ impl SabiApp {
 
     fn show_toast(&mut self, ctx: &egui::Context, text: String) {
         self.toast = Some((text, ctx.input(|i| i.time) + TOAST_SECONDS));
+        self.toast_of_image = false;
         ctx.request_repaint();
     }
 
@@ -1118,6 +1131,7 @@ impl SabiApp {
         let busy = self.is_waiting()
             || self.is_typing()
             || self.folder_search.is_some()
+            || self.files.is_picking()
             || egui::Popup::is_any_open(ctx);
         let Some(slide) = &mut self.slide else { return };
         if busy {
@@ -1343,6 +1357,7 @@ impl SabiApp {
 
     /// 表示するファイルを読む。先読みしてあればすぐに出す。
     fn request_current(&mut self, ctx: &egui::Context) {
+        self.files.cancel_deferred();
         let Some(path) = self.list.current().map(Path::to_path_buf) else {
             return;
         };
@@ -1414,10 +1429,13 @@ impl SabiApp {
         let prescaled = img.prescaled.take();
         let now = ctx.input(|i| i.time);
         // 途中で切れた画像は、操作を止めずに知らせる（ステータスバーと、画像の上の一時的な表示）。
-        self.toast = img.truncated.then(|| {
-            let until = now + TOAST_SECONDS;
-            (self.i18n.tr("warn-truncated"), until)
-        });
+        if img.truncated || self.toast_of_image {
+            self.toast = img.truncated.then(|| {
+                let until = now + TOAST_SECONDS;
+                (self.i18n.tr("warn-truncated"), until)
+            });
+        }
+        self.toast_of_image = img.truncated;
         self.anim_frame = img.shown_frame;
         self.anim_next = now + img.frames[0].delay.as_secs_f64();
         // 一時停止と、表示したフレームの覚えは画像ごと。
@@ -2089,6 +2107,13 @@ impl SabiApp {
         match action {
             // 上で、ほかの機能に直してある。
             Action::LeftFile | Action::RightFile | Action::ScrollReading(..) => {}
+            Action::ShowOpen
+            | Action::ShowRename
+            | Action::ShowTransfer(_)
+            | Action::TransferTo(..)
+            | Action::DeleteFile
+            | Action::DeleteForever
+            | Action::CopyName(_) => self.apply_file_action(ctx, action),
             Action::ShowSlide if self.slide.is_some() => self.stop_slide(ctx),
             Action::ShowSlide => {
                 if self.list.current().is_some() && self.slide_dialog.is_none() {
@@ -2174,12 +2199,14 @@ impl SabiApp {
                 }
             }
             Action::RefreshList => {
+                self.forget_renamed();
                 if let Some(watch) = &self.folder_watch {
                     watch.rescan();
                 }
             }
             Action::SetSort(sort) => {
                 self.forget_explorer();
+                self.forget_renamed();
                 self.settings.sort = sort;
                 if sort == SortKey::Random {
                     // 選ぶたびに並べ直す。
@@ -2323,7 +2350,8 @@ impl SabiApp {
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
-                if self.end_dialog.is_some() {
+                if self.close_file_dialog() {
+                } else if self.end_dialog.is_some() {
                     self.end_dialog = None;
                 } else if self.jump_dialog.is_some() {
                     self.jump_dialog = None;
@@ -2458,6 +2486,7 @@ impl SabiApp {
     /// ダイアログを開いていて、キーをそちらに渡すか。
     fn is_typing(&self) -> bool {
         self.zoom_dialog.is_some()
+            || self.files.is_dialog_open()
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.slide_dialog.is_some()
@@ -2597,6 +2626,10 @@ impl SabiApp {
                 }
             }
             Menu::File => {
+                if ui.add(button("menu-file-open", Action::ShowOpen)).clicked() {
+                    actions.push(Action::ShowOpen);
+                }
+                self.submenu(ui, Menu::History, actions);
                 let reload = button("menu-file-reload", Action::Reload);
                 if ui
                     .add_enabled(self.list.current().is_some(), reload)
@@ -2604,10 +2637,31 @@ impl SabiApp {
                 {
                     actions.push(Action::Reload);
                 }
-                self.submenu(ui, Menu::History, actions);
+                ui.separator();
+                let has_target = self.target_file().is_some();
+                for (key, action) in [
+                    ("menu-file-rename", Action::ShowRename),
+                    ("menu-file-move", Action::ShowTransfer(Transfer::Move)),
+                    ("menu-file-copy", Action::ShowTransfer(Transfer::Copy)),
+                    ("menu-file-delete", Action::DeleteFile),
+                ] {
+                    if ui.add_enabled(has_target, button(key, action)).clicked() {
+                        actions.push(action);
+                    }
+                }
                 ui.separator();
                 if ui.add(button("menu-file-exit", Action::Exit)).clicked() {
                     actions.push(Action::Exit);
+                }
+            }
+            Menu::Edit => self.submenu(ui, Menu::CopyName, actions),
+            Menu::CopyName => {
+                let has_target = self.target_file().is_some();
+                for (kind, key) in NameKind::ALL {
+                    let action = Action::CopyName(kind);
+                    if ui.add_enabled(has_target, button(key, action)).clicked() {
+                        actions.push(action);
+                    }
                 }
             }
             Menu::History => {
@@ -3184,9 +3238,8 @@ impl SabiApp {
                 ));
                 if let Some(t) = img.modified {
                     ui.separator();
-                    if let Ok(t) = jiff::Timestamp::try_from(t) {
-                        let local = t.to_zoned_datetime(jiff::tz::TimeZone::system());
-                        ui.label(local.strftime("%Y-%m-%d %H:%M").to_string());
+                    if let Some(text) = local_time(t) {
+                        ui.label(text);
                     }
                 }
                 ui.separator();
@@ -3934,6 +3987,8 @@ impl eframe::App for SabiApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.follow_allow_multiple(ctx);
         self.poll_inbox(ctx, frame);
+        self.owner = files::owner_window(frame);
+        self.follow_file_ops(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -3951,7 +4006,7 @@ impl eframe::App for SabiApp {
                 .map(|f| f.path().to_path_buf())
                 .find(|p| !p.as_os_str().is_empty())
         });
-        if let Some(path) = dropped {
+        if let Some(path) = dropped.filter(|p| !self.drop_on_dialog(p)) {
             if self.settings.activate_on_drop {
                 raise::to_front(&ctx, frame);
             }
@@ -4046,6 +4101,7 @@ impl eframe::App for SabiApp {
         self.end_window(&ctx);
         self.jump_window(&ctx);
         self.slide_window(&ctx);
+        self.file_windows(&ctx, frame);
 
         for a in actions {
             self.apply(&ctx, a);
@@ -4185,7 +4241,14 @@ fn random_number() -> u64 {
     RandomState::new().hash_one(0)
 }
 
-fn human_size(bytes: u64) -> String {
+/// その土地の時刻での、日付と時刻。
+pub fn local_time(t: std::time::SystemTime) -> Option<String> {
+    let t = jiff::Timestamp::try_from(t).ok()?;
+    let local = t.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(local.strftime("%Y-%m-%d %H:%M").to_string())
+}
+
+pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut v = bytes as f64;
     let mut u = 0;

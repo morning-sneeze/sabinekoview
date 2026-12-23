@@ -13,6 +13,10 @@ publish = false
 # "default_fonts" is off on purpose: fonts are not bundled, the OS fonts are used (src/fonts.rs).
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
 egui = { version = "0.38", default-features = false }
+# 文字の入力欄やファイル名を、OS のクリップボードとやり取りする（eframe が使っているもの）。
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
+# 「開く」とフォルダーの参照は、OS の標準の画面を出す（Windows は IFileDialog、Linux は xdg-desktop-portal）。
+rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 # 色の管理（image クレートも使っている純Rustの実装。BSD-3-Clause OR Apache-2.0）
 moxcms = "0.8"

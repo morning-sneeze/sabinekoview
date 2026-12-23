@@ -93,6 +93,70 @@ impl Default for InputSettings {
     }
 }
 
+/// 登録できる移動先・コピー先の数（MassiGra と同じ）。
+pub const REGISTERED_FOLDERS: usize = 10;
+
+/// 移動先（コピー先）のフォルダー。相対パスは、表示中のファイルのフォルダーから。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TransferSettings {
+    /// 前に使ったフォルダー。
+    pub folder: String,
+    /// 登録したフォルダー。
+    pub registered: Vec<String>,
+    /// ダイアログで、登録したフォルダーの一覧を出す。
+    pub use_registered: bool,
+    /// 同じ名前のファイルがあれば、上書きするかを尋ねる。
+    pub confirm: bool,
+}
+
+impl Default for TransferSettings {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            registered: Vec::new(),
+            use_registered: false,
+            confirm: true,
+        }
+    }
+}
+
+impl TransferSettings {
+    /// `i` 番目（0 から）に登録したフォルダー。登録していなければ空。
+    pub fn registered(&self, i: usize) -> &str {
+        self.registered.get(i).map_or("", |s| s.trim())
+    }
+}
+
+/// ファイル操作の設定（シート No.158〜No.161）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileSettings {
+    /// 名前を変えたら、新しい名前の場所に並べ直す。
+    pub sort_after_rename: bool,
+    /// 削除する前に確かめる。
+    pub confirm_delete: bool,
+    /// 削除したファイルをごみ箱に入れる（外すと、直接消す）。
+    pub use_trash: bool,
+    /// 削除や移動をしたら、次のファイルを表示する（外すと、そのまま表示を続ける）。
+    pub next_after_removal: bool,
+    pub move_to: TransferSettings,
+    pub copy_to: TransferSettings,
+}
+
+impl Default for FileSettings {
+    fn default() -> Self {
+        Self {
+            sort_after_rename: true,
+            confirm_delete: true,
+            use_trash: true,
+            next_after_removal: true,
+            move_to: TransferSettings::default(),
+            copy_to: TransferSettings::default(),
+        }
+    }
+}
+
 /// 表示言語の選び方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -245,6 +309,7 @@ pub struct Settings {
     pub input: InputSettings,
     pub manga: MangaSettings,
     pub slide: SlideSettings,
+    pub files: FileSettings,
     /// ホバースクロール：ボタンを押さずにカーソルを動かすと、その位置に合わせてスクロールする。
     pub hover_scroll: bool,
     /// エクスプローラーから開いたとき、その並び順にする（Windows だけ）。
@@ -323,6 +388,7 @@ impl Settings {
             protected: self.list_protected,
             seed,
             view_order: None,
+            renamed: Arc::default(),
         }
     }
 
@@ -437,6 +503,7 @@ impl Default for Settings {
             input: InputSettings::default(),
             manga: MangaSettings::default(),
             slide: SlideSettings::default(),
+            files: FileSettings::default(),
             hover_scroll: false,
             open_last_file: false,
             explorer_order: true,
