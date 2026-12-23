@@ -168,6 +168,14 @@ impl LoadedImage {
         is_large(self.width, self.height) && matches!(&self.source, Some(s) if !s.is_drawing())
     }
 
+    /// 読んだあとで、ファイルが書き換えられたか。見開きの相手のことは見ない。
+    pub fn is_outdated(&self, path: &Path) -> bool {
+        std::fs::metadata(path).is_ok_and(|m| {
+            m.modified().ok() != self.modified
+                || (self.partner.is_none() && m.len() != self.file_size)
+        })
+    }
+
     pub fn is_animated(&self) -> bool {
         self.stream.as_ref().is_some_and(|s| s.total() != Some(1))
     }

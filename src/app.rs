@@ -815,6 +815,7 @@ impl SabiApp {
             }
             let repaint = ctx.clone();
             self.folder_watch = Some(FolderWatch::new(move || repaint.request_repaint()));
+            self.was_focused = true; // 読んだばかりなので、すぐには読み直さない。
         }
         let target = folder_watch::Target {
             dir: self.list.dir.clone(),
@@ -825,9 +826,10 @@ impl SabiApp {
             return;
         };
         watch.set_target(target);
-        // 見張れない場所（一部のネットワークの場所など）では、ウィンドウが手前に来たときに読み直す。
+        // 場所によっては、見張れなかったり、変化の知らせが届かなかったりするので、
+        // ウィンドウが手前に来たときにも読み直す（裏で行うので、操作は待たせない）。
         let focused = ctx.input(|i| i.focused);
-        if focused && !self.was_focused && !watch.is_watching() {
+        if focused && !self.was_focused {
             watch.rescan();
         }
         self.was_focused = focused;
@@ -838,12 +840,14 @@ impl SabiApp {
 
     /// 読み直した一覧に替える。
     fn apply_scan(&mut self, ctx: &egui::Context, scan: Scan) {
+        let mut scan = scan;
         let entries = match scan.entries {
             Ok(entries) => entries,
             // フォルダーごと無くなった。
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return, // 一時的に読めないなど。今の一覧のままにする。
         };
+        scan.changed.extend(self.list.changed_in(&entries));
         for path in &scan.changed {
             self.pages.forget(path);
             self.thumbs.forget(path);
@@ -852,14 +856,20 @@ impl SabiApp {
         self.cache.retain(|p, _| !scan.changed.contains(p));
         let old = self.list.current().map(Path::to_path_buf);
         // 自分で削除・移動して、そのまま表示を続けているものは、もう外さない。
-        let keep = !self.settings.next_when_gone || self.list.is_current_gone();
+        let keep = !self.settings.leave_when_gone || self.list.is_current_gone();
         let rules = &scan.target.rules;
         match self.list.update(entries, rules, &scan.renames, keep) {
             Updated::Kept => {
                 // 書いている途中で開いて読めなかった（途中までだった）ものは、読み直す。
-                let incomplete =
-                    self.error.is_some() || self.image.as_ref().is_some_and(|img| img.truncated);
-                if incomplete && old.is_some_and(|p| scan.changed.contains(&p)) {
+                // ほかのアプリで上書きされたものも、新しい中身を出す。
+                let is_old = |p: &PathBuf| {
+                    self.error.is_some()
+                        || self
+                            .image
+                            .as_ref()
+                            .is_some_and(|img| img.truncated || img.is_outdated(p))
+                };
+                if old.is_some_and(|p| scan.changed.contains(&p) && is_old(&p)) {
                     self.request_current(ctx);
                 }
             }
@@ -868,6 +878,7 @@ impl SabiApp {
             Updated::Moved => {
                 // 1つも無くなった。
                 self.clear_image();
+                self.error = Some(self.empty_folder_text());
             }
         }
         self.prefetch_neighbors(ctx);
@@ -1380,6 +1391,10 @@ impl SabiApp {
         };
         if let Some(slide) = &mut self.slide {
             slide.restart();
+        }
+        // 先読みした画像は、ファイルが消えたあとでも出せてしまうので、まだあるかを裏で確かめる。
+        if let Some(watch) = &self.folder_watch {
+            watch.check(path.clone());
         }
         let partner = self.list.index.and_then(|i| self.partner_at(i));
         let cached = self.cache.remove(&path).filter(|img| {

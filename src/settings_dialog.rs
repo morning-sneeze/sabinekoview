@@ -112,7 +112,7 @@ macro_rules! for_each_field {
             allow_multiple,
             activate_on_handover,
             activate_on_drop,
-            next_when_gone,
+            leave_when_gone,
             watch_folder,
             list_hidden,
             list_system,
@@ -531,8 +531,8 @@ impl SettingsDialog {
         });
         ui.add_space(8.0);
         ui.strong(t("settings-gone"));
-        ui.radio_value(&mut d.next_when_gone, false, t("settings-gone-keep"));
-        ui.radio_value(&mut d.next_when_gone, true, t("settings-gone-next"));
+        ui.radio_value(&mut d.leave_when_gone, false, t("settings-gone-keep"));
+        ui.radio_value(&mut d.leave_when_gone, true, t("settings-gone-next"));
         ui.add_space(8.0);
         ui.strong(t("settings-list-include"));
         ui.checkbox(&mut d.list_hidden, t("settings-list-hidden"));

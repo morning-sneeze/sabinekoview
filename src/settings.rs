@@ -324,7 +324,7 @@ pub struct Settings {
     /// フォルダーを見張り、変わったら一覧に反映する。
     pub watch_folder: bool,
     /// 表示中のファイルが無くなったとき、次のファイルに移る（外すと、そのまま表示を続ける）。
-    pub next_when_gone: bool,
+    pub leave_when_gone: bool,
     /// スキップで移る数。
     pub skip_count: u32,
     /// 一覧の最後・最初に着いたとき。
@@ -538,7 +538,7 @@ impl Default for Settings {
             list_system: false,
             list_protected: false,
             watch_folder: true,
-            next_when_gone: false,
+            leave_when_gone: true,
             skip_count: 10,
             end_action: EndAction::Dialog,
             end_sound: false,

@@ -4,6 +4,7 @@
 //! 落ち着くまでまとめてから1回だけ読み直す。
 
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +42,7 @@ pub struct Scan {
 enum Message {
     Target(Target),
     Rescan,
+    Check(PathBuf),
     Event(notify::Result<Event>),
 }
 
@@ -48,6 +50,7 @@ pub struct FolderWatch {
     tx: Sender<Message>,
     rx: Receiver<Scan>,
     target: Option<Target>,
+    #[cfg_attr(not(test), allow(dead_code))]
     watching: Arc<AtomicBool>,
 }
 
@@ -97,7 +100,14 @@ impl FolderWatch {
         let _ = self.tx.send(Message::Rescan);
     }
 
+    /// `path` がまだあるかを裏で確かめ、無くなっていれば一覧を読み直す。
+    /// 見張っていても、場所によっては変化の知らせが届かないことがあるため。
+    pub fn check(&self, path: PathBuf) {
+        let _ = self.tx.send(Message::Check(path));
+    }
+
     /// 変化を見張れているか（見張れない場所や、見張らない設定なら false）。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_watching(&self) -> bool {
         self.watching.load(Ordering::Acquire)
     }
@@ -175,6 +185,23 @@ impl Pending {
     }
 }
 
+fn is_missing(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
+/// 一覧を読む。途中で読めなくなったら、残りを「無くなった」とみなさないよう、エラーにする。
+fn read(target: &Target) -> std::io::Result<Vec<Entry>> {
+    file_list::scan(&target.dir, &target.rules).map_err(|e| {
+        // ネットワークの切断や、抜いたドライブでも NotFound になる。
+        // 上のフォルダーが1つも見えなければ、フォルダーが消えたのではないとみなす。
+        let parents = target.dir.ancestors().skip(1);
+        if e.kind() == ErrorKind::NotFound && !parents.into_iter().any(Path::exists) {
+            return ErrorKind::NotConnected.into();
+        }
+        e
+    })
+}
+
 struct Worker {
     tx: Sender<Message>,
     watching: Arc<AtomicBool>,
@@ -196,6 +223,10 @@ impl Worker {
                     false
                 }
                 Ok(Message::Rescan) => true,
+                Ok(Message::Check(path)) => {
+                    let here = self.target.as_ref().map(|t| t.dir.as_path()) == path.parent();
+                    here && is_missing(&path)
+                }
                 Ok(Message::Event(event)) => {
                     if let Some(target) = &self.target {
                         self.pending.add(event, &target.dir);
@@ -216,7 +247,7 @@ impl Worker {
                 continue;
             };
             let scan = Scan {
-                entries: file_list::scan(&target.dir, &target.rules),
+                entries: read(&target),
                 target,
                 renames: pending.renames,
                 changed: pending.changed,
@@ -316,6 +347,53 @@ mod tests {
         let scan = wait(&watch);
         assert_eq!(scan.target, target);
         assert_eq!(scan.entries.unwrap()[0].path, path("new.png"));
+    }
+
+    /// 見張りの準備ができるまで待つ。
+    fn start(dir: &Path, watch: bool) -> FolderWatch {
+        let mut folder = FolderWatch::new(|| {});
+        folder.set_target(Target {
+            dir: dir.to_path_buf(),
+            rules: ListRules::default(),
+            watch,
+        });
+        while watch && !folder.is_watching() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        folder
+    }
+
+    #[test]
+    fn reports_files_deleted_or_moved_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        for n in ["1.png", "2.png", "3.png"] {
+            std::fs::write(path(n), b"x").unwrap();
+        }
+        let watch = start(dir.path(), true);
+        std::fs::remove_file(path("1.png")).unwrap();
+        while wait(&watch).entries.unwrap().len() != 2 {}
+        // ごみ箱に入れるのと同じく、別の場所へ移す。
+        std::fs::rename(path("2.png"), other.path().join("2.png")).unwrap();
+        while wait(&watch).entries.unwrap().len() != 1 {}
+    }
+
+    #[test]
+    fn check_finds_missing_files_without_watching() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        std::fs::write(path("1.png"), b"x").unwrap();
+        std::fs::write(path("2.png"), b"x").unwrap();
+        let watch = start(dir.path(), false);
+        watch.check(path("1.png"));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(watch.try_recv().is_none(), "nothing is missing");
+        std::fs::remove_file(path("1.png")).unwrap();
+        watch.check(path("1.png"));
+        let left = wait(&watch).entries.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path, path("2.png"));
     }
 
     #[test]
