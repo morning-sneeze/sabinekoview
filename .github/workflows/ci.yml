@@ -52,6 +52,10 @@ jobs:
       - name: Test wallpaper (Windows)
         if: runner.os == 'Windows'
         run: cargo test --locked wallpaper::os::tests::set_and_remove -- --ignored
+      # OS の保存の画面を実際に出すので、ふだんのテストには入れていない。
+      - name: Test the save dialog (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --locked choosing_an_existing_file -- --ignored
       - name: Pure Rust check (no C/C++ builds)
         shell: bash
         run: scripts/check-no-c.sh

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::edit::{self, Document, Edit, EditSettings, Op, State};
-use crate::pick::Purpose;
+use crate::pick::{self, Purpose};
 use crate::save::{self, Content, Failure, Format, SaveSettings};
 use crate::save_dialog::{ConfirmSave, Outcome, SaveDialog, Unsaved, UnsavedOutcome, failure_text};
 use std::collections::VecDeque;
@@ -565,20 +565,20 @@ impl SabiApp {
             settings: self.settings.save.clone(),
         };
         if self.settings.save.confirm_overwrite {
-            self.ask_overwrite(job, true);
+            self.ask_overwrite(job, false);
         } else {
             self.start_save(ctx, job);
         }
     }
 
-    fn ask_overwrite(&mut self, job: SaveJob, can_skip: bool) {
+    fn ask_overwrite(&mut self, job: SaveJob, picked: bool) {
         let mut notes = self.save_notes();
         let modified = source::metadata(&job.path).ok().and_then(|m| m.modified);
         if !job.format.has_alpha() && self.image.as_ref().is_some_and(|img| img.has_alpha) {
             notes.push("save-note-alpha");
         }
         let known = self.editing.edit.as_ref().and_then(|e| e.doc.modified);
-        if can_skip && known.is_some() && modified != known {
+        if !picked && known.is_some() && modified != known {
             notes.push("save-note-changed");
         }
         let confirm = ConfirmSave {
@@ -586,7 +586,7 @@ impl SabiApp {
             path: job.path.clone(),
             notes,
             dont_ask: false,
-            can_skip,
+            picked,
         };
         self.editing.confirm = Some((confirm, job));
     }
@@ -633,6 +633,33 @@ impl SabiApp {
         }
     }
 
+    /// 上書きしないことにしたので、同じフォルダーと名前から、保存する場所を選び直す。
+    fn choose_again(&mut self, job: SaveJob) {
+        let name = job.path.file_name().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
+        let dir = job.path.parent().map(Path::to_path_buf);
+        let format = job.format;
+        if self.files.pick(Purpose::Save { name, format }, dir) {
+            self.editing.choosing = Some((format, job.settings));
+        } else {
+            self.editing.after_save = None;
+        }
+    }
+
+    /// 場所を選んだあとの上書きの確認を出していれば、閉じて選び直す。
+    pub(super) fn decline_overwrite(&mut self) -> bool {
+        match self.editing.confirm.take() {
+            Some((confirm, job)) if confirm.picked => {
+                self.choose_again(job);
+                true
+            }
+            other => {
+                self.editing.confirm = other;
+                false
+            }
+        }
+    }
+
     /// 保存する場所が決まった（やめたときは None）。
     pub(super) fn place_chosen(&mut self, ctx: &egui::Context, picked: Option<PathBuf>) {
         let Some((format, mut settings)) = self.editing.choosing.take() else {
@@ -656,9 +683,10 @@ impl SabiApp {
             format,
             settings,
         };
-        // 選んだ名前のファイルの上書きは、OS の画面が確かめている。
-        if job.path != chosen && job.path.exists() {
-            self.ask_overwrite(job, false);
+        // OS の画面が確かめていなければ、ここで確かめる。あるかどうか分からないときも、確かめる。
+        let asked = pick::OS_CONFIRMS_OVERWRITE && job.path == chosen;
+        if !asked && !matches!(job.path.try_exists(), Ok(false)) {
+            self.ask_overwrite(job, true);
         } else {
             self.start_save(ctx, job);
         }
@@ -809,6 +837,7 @@ impl SabiApp {
         if let Some((mut confirm, job)) = self.editing.confirm.take() {
             match confirm.show(ctx, &self.i18n) {
                 Outcome::Open => self.editing.confirm = Some((confirm, job)),
+                Outcome::Close if confirm.picked => self.choose_again(job),
                 Outcome::Close => self.editing.after_save = None,
                 Outcome::Go => {
                     self.settings.save.confirm_overwrite &= !confirm.dont_ask;

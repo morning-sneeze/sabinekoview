@@ -62,7 +62,7 @@ use crate::view_order::ViewOrder;
 
 mod adjust;
 mod edit;
-mod files;
+pub mod files;
 mod info;
 mod output;
 mod select;
@@ -2878,6 +2878,7 @@ impl SabiApp {
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
             Action::LeaveFullscreen => {
                 if self.close_adjusting()
+                    || self.decline_overwrite()
                     || self.selecting.close_dialog()
                     || self.close_edit_dialog()
                     || self.close_file_dialog()
