@@ -1,5 +1,3 @@
-{app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
-
 > **About the keys and mouse actions**
 > This page shows the default keys and mouse actions. If you have changed them, see {>menu-other>menu-input-list}.
 
@@ -696,6 +694,8 @@ Right-click the image and turn on {>menu-view>menu-view-bars>menu-view-menu-bar}
 
 If you did not open the file from Explorer, the order selected in {>menu-list>menu-sort} is used. To use the same order as Explorer, choose {>menu-list>menu-sort>menu-sort-explorer}.
 
-## Version and license {#about}
+## About this software {#about}
+
+{app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
 
 Choose {>menu-other>menu-other-about} to see the version and license of {app}. It also has links to the third-party software licenses, the web version of this help, and the GitHub repository. Links open in your default browser.
