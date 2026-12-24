@@ -1857,13 +1857,6 @@ pub static COMMANDS: &[Command] = {
         ),
         c(
             Group::Popup,
-            "popup_wallpaper",
-            "menu-wallpaper",
-            A::Popup(Menu::Wallpaper),
-            &["W"],
-        ),
-        c(
-            Group::Popup,
             "popup_theme",
             "menu-other-theme",
             A::Popup(Menu::Theme),
@@ -1875,6 +1868,13 @@ pub static COMMANDS: &[Command] = {
             "menu-other-language",
             A::Popup(Menu::Language),
             &[],
+        ),
+        c(
+            Group::Popup,
+            "popup_wallpaper",
+            "menu-wallpaper",
+            A::Popup(Menu::Wallpaper),
+            &["W"],
         ),
     ]
 };
