@@ -315,6 +315,34 @@ mod tests {
     use crate::app_info::APP_NAME;
 
     const STYLE: &str = include_str!("../help/style.css");
+    const SCRIPT: &str = include_str!("../help/page.js");
+    /// 前に選んだ配色にする。ほかの配色が一瞬見えないよう、ページを描く前に動かす。
+    const THEME: &str = r#"try {
+  var theme = localStorage.getItem("help-theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+} catch (e) {}
+"#;
+    const ICON: &str = include_str!("../assets/icon.svg");
+
+    /// 記号を文字参照にして、Markdown や HTML の記号として読まれないようにする。
+    fn escape(text: &str) -> String {
+        let mut out = String::new();
+        for c in text.chars() {
+            match c.is_ascii_punctuation() {
+                true => out += &format!("&#{};", c as u32),
+                false => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// 「A / B」と並んだ操作を、1つずつキーの形にする。
+    fn keys(how: &str) -> String {
+        let keys = how
+            .split(" / ")
+            .map(|k| format!("<kbd>{}</kbd>", escape(k)));
+        keys.collect::<Vec<_>>().join(" ")
+    }
 
     fn table(sections: &[Section], i18n: &I18n) -> String {
         let (name, how) = (i18n.tr("help-table-command"), i18n.tr("help-table-how"));
@@ -324,23 +352,61 @@ mod tests {
                 "### {heading}\n\n<div class=\"keys\">\n\n| {name} | {how} |\n| --- | --- |\n"
             );
             for (name, how) in rows {
-                let how = how.replace('\\', r"\\").replace('|', r"\|");
-                out += &format!("| {name} | {how} |\n");
+                out += &format!("| {name} | {} |\n", keys(how));
             }
             out += "\n</div>\n\n";
         }
         out
     }
 
-    /// `{=キー}` を、画面に出る名前に替える（画面の名前を変えたときに、ヘルプと食い違わないように）。
-    fn labels(text: &str, i18n: &I18n) -> String {
-        let mut parts = text.split("{=");
-        let mut out = parts.next().unwrap().to_owned();
-        for part in parts {
-            let (key, rest) = part.split_once('}').unwrap();
+    /// 機能 `id` の、最初のキーとマウスの操作。
+    fn default_keys(id: &str, settings: &InputSettings, i18n: &I18n) -> String {
+        let c = command::by_id(id).unwrap_or_else(|| panic!("no such command: {id}"));
+        let mut how: Vec<_> = keymap::keys_of(&settings.keys, c)
+            .into_iter()
+            .map(|k| k.label())
+            .collect();
+        let does = |t: &Trigger| mouse::get(&settings.mouse, &t.id(None)) == id;
+        for t in Trigger::all().filter(does) {
+            // クリックで動くなら、ダブルクリックは書かない。
+            if let Trigger::DoubleClick(b) = t
+                && does(&Trigger::Click(b))
+            {
+                continue;
+            }
+            how.push(trigger_label(t, i18n));
+        }
+        assert!(!how.is_empty(), "{id} has no default key");
+        keys(&how.join(" / "))
+    }
+
+    /// 画面に出る名前などの書き込みを、本当の名前に替える（画面の名前や最初の割り当てを
+    /// 変えたときに、ヘルプと食い違わないように）。
+    ///
+    /// - `{=キー}`：名前だけ（見出しや、表の左の列）
+    /// - `{>キー>キー}`：文の中の名前。続けて書くと、メニューをたどる順になる
+    /// - `{@機能}`：最初のキーとマウスの操作
+    fn labels(text: &str, settings: &InputSettings, i18n: &I18n) -> String {
+        let name = |key: &str| {
             let name = i18n.tr_args(key, &[("app", APP_NAME)]);
             assert_ne!(name, key, "no such message");
-            out += name.trim_end_matches(['…', '：', ':']);
+            name.trim_end_matches(['…', '.', '：', ':']).to_owned()
+        };
+        let mut parts = text.split('{');
+        let mut out = parts.next().unwrap().to_owned();
+        for part in parts {
+            let (inside, rest) = part.split_once('}').unwrap();
+            if let Some(key) = inside.strip_prefix('=') {
+                out += &name(key);
+            } else if let Some(path) = inside.strip_prefix('>') {
+                let names: Vec<_> = path.split('>').map(|k| escape(&name(k))).collect();
+                let names = names.join("<i>›</i>");
+                out += &format!("<span class=\"ui\">{names}</span>");
+            } else if let Some(id) = inside.strip_prefix('@') {
+                out += &default_keys(id, settings, i18n);
+            } else {
+                out += &format!("{{{inside}}}");
+            }
             out += rest;
         }
         out
@@ -352,15 +418,17 @@ mod tests {
 
         let i18n = I18n::new(language);
         let settings = InputSettings::default();
-        let text = labels(&text.replace("\r\n", "\n"), &i18n)
+        let text = labels(&text.replace("\r\n", "\n"), &settings, &i18n)
             .replace("{app}", APP_NAME)
             .replace("{id}", APP_ID)
+            .replace("{zoom}", &keys(&i18n.tr("help-list-fixed-zoom")))
             .replace("{keys}", &table(&key_sections(&settings, &i18n), &i18n))
             .replace("{mouse}", &table(&mouse_sections(&settings, &i18n), &i18n));
 
-        // 目印（`{#…}`）のある見出しを、目次に並べる。
+        // 目印（`{#…}`）のある見出しを、目次に並べる。小さい見出しは、大きい見出しの中に入れる。
         let mut contents = String::new();
         let mut inside = false;
+        let mut nested = false;
         let options = Options::ENABLE_TABLES | Options::ENABLE_HEADING_ATTRIBUTES;
         let events: Vec<_> = Parser::new_ext(&text, options).collect();
         for event in &events {
@@ -370,20 +438,28 @@ mod tests {
                     id: Some(id),
                     ..
                 }) => {
-                    let class = match level {
-                        HeadingLevel::H2 => "",
-                        _ => " class=\"sub\"",
+                    let sub = *level != HeadingLevel::H2;
+                    contents += match (nested, sub) {
+                        (false, true) => "\n<ol>\n",
+                        (true, false) => "</li>\n</ol>\n</li>\n",
+                        _ if contents.is_empty() => "",
+                        _ => "</li>\n",
                     };
-                    contents += &format!("<li{class}><a href=\"#{id}\">");
+                    nested = sub;
+                    contents += &format!("<li><a href=\"#{id}\">");
                     inside = true;
                 }
                 Event::End(TagEnd::Heading(_)) if std::mem::take(&mut inside) => {
-                    contents += "</a></li>\n";
+                    contents += "</a>";
                 }
                 Event::Text(t) if inside => contents += t,
                 _ => {}
             }
         }
+        contents += match nested {
+            true => "</li>\n</ol>\n</li>\n",
+            false => "</li>\n",
+        };
         let mut body = String::new();
         html::push_html(&mut body, events.into_iter());
         let (other, other_name) = match language {
@@ -392,18 +468,39 @@ mod tests {
         };
         let title = i18n.tr_args("help-page-title", &[("app", APP_NAME)]);
         let style = STYLE.replace("\r\n", "\n");
+        let script = SCRIPT.replace("\r\n", "\n");
+        let icon = icon();
         let toc = i18n.tr("help-page-contents");
+        let [theme, os, light, dark] =
+            ["menu-other-theme", "theme-os", "theme-light", "theme-dark"].map(|k| i18n.tr(k));
         // もう一方の言語へは、公開したページでだけ移れる（手元に書き出すのは1つだけのため）。
         format!(
             "<!DOCTYPE html>\n<html lang=\"{code}\">\n<head>\n<meta charset=\"utf-8\">\n\
              <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-             <title>{title}</title>\n<style>\n{style}</style>\n</head>\n<body>\n<header>\n\
-             <h1>{title}</h1>\n<a id=\"other\" href=\"{other}.html\" lang=\"{other}\" hidden>{other_name}</a>\n\
-             </header>\n<nav aria-label=\"{toc}\">\n<h2>{toc}</h2>\n<ol>\n{contents}</ol>\n</nav>\n\
-             <main>\n{body}</main>\n\
-             <script>document.getElementById(\"other\").hidden = !location.protocol.startsWith(\"http\");</script>\n\
-             </body>\n</html>\n"
+             <title>{title}</title>\n<script>\n{THEME}</script>\n<style>\n{style}</style>\n</head>\n<body>\n<header>\n\
+             <img class=\"icon\" alt=\"\" src=\"{icon}\">\n<h1>{title}</h1>\n\
+             <a class=\"other\" href=\"{other}.html\" lang=\"{other}\" hidden>{other_name}</a>\n\
+             </header>\n<nav aria-label=\"{toc}\">\n\
+             <label class=\"theme\" hidden>{theme}<select>\n<option value=\"\">{os}</option>\n\
+             <option value=\"light\">{light}</option>\n<option value=\"dark\">{dark}</option>\n\
+             </select></label>\n<details open>\n<summary>{toc}</summary>\n\
+             <ol>\n{contents}</ol>\n</details>\n</nav>\n<main>\n{body}</main>\n\
+             <script>\n{script}</script>\n</body>\n</html>\n"
         )
+    }
+
+    /// アイコンの絵を、HTML に直接書ける形にする。
+    fn icon() -> String {
+        let mut svg = ICON.replace("\r\n", "\n");
+        while let Some(start) = svg.find("<!--") {
+            let end = start + svg[start..].find("-->").unwrap() + 3;
+            svg.replace_range(start..end, "");
+        }
+        let svg = svg.split_whitespace().collect::<Vec<_>>().join(" ");
+        let svg = svg.replace("> <", "><").replace('%', "%25");
+        let svg = svg.replace('"', "'").replace('#', "%23");
+        let svg = svg.replace('<', "%3C").replace('>', "%3E");
+        format!("data:image/svg+xml,{svg}")
     }
 
     /// docs の HTML が、文章や既定の割り当てと合っているか。
