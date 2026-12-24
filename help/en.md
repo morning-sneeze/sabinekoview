@@ -676,3 +676,7 @@ Right-click the image and turn on {>menu-view>menu-view-bars>menu-view-menu-bar}
 ### The images are not in the same order as in Explorer
 
 If you did not open the file from Explorer, the order selected in {>menu-list>menu-sort} is used. To use the same order as Explorer, choose {>menu-list>menu-sort>menu-sort-explorer}.
+
+## Version and license {#about}
+
+Choose {>menu-other>menu-other-about} to see the version and license of {app}. It also has links to the third-party software licenses, the web version of this help, and the GitHub repository. Links open in your default browser.

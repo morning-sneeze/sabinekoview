@@ -85,6 +85,11 @@ menu-anim-prev-frame = Previous frame
 status-anim-paused = Paused
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+about-license = License:
+about-third-party = Third-party software licenses
+about-help = Help (web)
+about-repository = GitHub repository
+about-open-link-error = Could not open the link: { $reason }
 about-open-settings-folder = Open settings folder
 about-open-folder-error = Could not open the folder: { $reason }
 

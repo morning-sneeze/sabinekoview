@@ -676,3 +676,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 ### 画像の順序がエクスプローラーと違う
 
 エクスプローラー以外から開いたときは、{>menu-list>menu-sort}で選んだ順序になります。エクスプローラーと同じ順序にするには、{>menu-list>menu-sort>menu-sort-explorer}を選んでください。
+
+## バージョンとライセンス {#about}
+
+{>menu-other>menu-other-about}で、{app} のバージョンとライセンスを確認できます。使用しているソフトウェアのライセンス、Web 版のヘルプ、GitHub のリポジトリへのリンクもあります。リンクは既定のブラウザーで開きます。
