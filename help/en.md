@@ -474,7 +474,7 @@ The following items depend on the format.
 
 ## Settings {#settings}
 
-Choose {>menu-other>menu-other-settings}. Changes take effect when you click {>button-ok} or {>button-apply}.
+Choose {>menu-other>menu-other-settings}. Changes take effect when you click {>button-ok} or {>button-apply}. {>button-apply} is available only when there are changes.
 
 If you do not know where a setting is, type a word in {>settings-search} at the top left. Click a result to open the page that contains it. The search also covers descriptions, choices, and the key and mouse settings. To start typing right away, press Ctrl+F.
 
@@ -570,6 +570,25 @@ These settings are for the file name shown over the image in full screen, or whe
 | --- | --- |
 | {=settings-font-family} | The font for menus and settings. |
 | {=settings-font-file} | The path of a font file, for a font that is not installed in the OS. This is used before {>settings-font-family}. |
+
+### {=settings-tab-transfer} {#settings-transfer}
+
+You can save the settings to a file to move them to another computer or to use as a backup.
+
+| Item | Description |
+| --- | --- |
+| {=settings-export-button} | Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. If you have bookmarks, you choose whether to include them. Changes are not included until you click {>button-apply}. |
+| {=settings-import-button} | Replaces all current settings with those in the selected file. The imported settings take effect when you click {>button-apply} or {>button-ok}. Click {>button-cancel} to cancel the import. You can also select `{id}.toml` from another location. If the file contains bookmarks, you choose whether to import them. They are added to the end of the current list. Bookmarks with a path that is already bookmarked are not added. |
+| {=settings-restore-button} | Cancels the import and restores the settings from before it. This is available after an import until you click {>button-apply} or {>button-ok}. |
+
+The exported file does not contain the following items, and an import does not change them.
+
+- Recent files, and the folders you last saved, moved, or copied to
+- The position and size of the window
+
+If you include bookmarks, the exported file contains image file names and folder paths. The paths of registered apps, folders, and font files are included even without bookmarks. Be careful when sharing the file.
+
+If registered apps, folders, or fonts are not found on the computer, they are listed after the import.
 
 ## Key and mouse settings {#input}
 

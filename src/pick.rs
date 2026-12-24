@@ -11,6 +11,7 @@ use crate::archive::ARCHIVE_EXTENSIONS;
 use crate::file_list::IMAGE_EXTENSIONS;
 use crate::i18n::I18n;
 use crate::save::Format;
+use crate::settings_transfer;
 
 /// 保存する場所を選ぶ画面で、今あるファイルを選んだときの確認を、OS がするか。
 /// しないときは、アプリが確かめる。
@@ -26,7 +27,15 @@ pub enum Purpose {
     /// 登録するアプリ。
     Program,
     /// 画像を保存するファイル。はじめに入れておく名前と、形式。
-    Save { name: String, format: Format },
+    Save {
+        name: String,
+        format: Format,
+    },
+    /// 設定を書き出すファイル（`bookmarks` は、しおりも書き出すか）と、読み込むファイル。
+    ExportSettings {
+        bookmarks: bool,
+    },
+    ImportSettings,
 }
 
 /// 出している画面。別のスレッドで待つので、その間も表示は止まらない。
@@ -91,6 +100,16 @@ impl Picker {
                 }
                 "save-as-title"
             }
+            Purpose::ExportSettings { .. } | Purpose::ImportSettings => {
+                dialog = dialog.add_filter(i18n.tr("open-filter-settings"), &["toml"]);
+                if purpose != Purpose::ImportSettings {
+                    dialog = dialog.set_file_name(settings_transfer::file_name());
+                    "settings-export-title"
+                } else {
+                    dialog = dialog.add_filter(i18n.tr("open-filter-all"), &["*"]);
+                    "settings-import-title"
+                }
+            }
         };
         let dialog = dialog.set_title(i18n.tr(title));
         let (tx, rx) = channel();
@@ -105,8 +124,8 @@ impl Picker {
             }
             let picked = match what {
                 Purpose::Destination => dialog.pick_folder(),
-                Purpose::Save { .. } => dialog.save_file(),
-                Purpose::Open | Purpose::Program => dialog.pick_file(),
+                Purpose::Save { .. } | Purpose::ExportSettings { .. } => dialog.save_file(),
+                Purpose::Open | Purpose::Program | Purpose::ImportSettings => dialog.pick_file(),
             };
             let _ = tx.send(picked);
             ctx.request_repaint();

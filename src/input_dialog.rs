@@ -4,6 +4,7 @@ use egui::{PointerButton, Vec2, vec2};
 
 use crate::command::{self, COMMANDS, Command, Group};
 use crate::dialog;
+use crate::draft::Draft;
 use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
@@ -47,7 +48,7 @@ const CONTENT_SIZE: Vec2 = vec2(480.0, 500.0);
 const EDITOR_HEIGHT: f32 = 96.0;
 
 pub struct InputDialog {
-    draft: InputSettings,
+    draft: Draft<InputSettings>,
     pub tab: InputTab,
     selected: &'static Command,
     /// 割り当てるキーが押されるのを待っている。
@@ -128,7 +129,7 @@ pub fn entries(
 impl InputDialog {
     pub fn new(settings: &InputSettings, tab: InputTab) -> Self {
         Self {
-            draft: settings.clone(),
+            draft: Draft::new(settings.clone()),
             tab,
             selected: &COMMANDS[0],
             capturing: false,
@@ -165,7 +166,7 @@ impl InputDialog {
     /// 待っているときに押されたキーを割り当てる。ほかの機能のキーなら、そちらから外す。
     pub fn capture(&mut self, key: Shortcut, i18n: &I18n) {
         self.capturing = false;
-        let taken = assign(&mut self.draft.keys, self.selected, key);
+        let taken = assign(&mut self.draft.value.keys, self.selected, key);
         self.notice = match taken {
             Some(c) => i18n.tr_args(
                 "input-key-taken",
@@ -175,7 +176,14 @@ impl InputDialog {
         };
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
+    /// 画面を出す。`current` は今の設定。
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        i18n: &I18n,
+        current: &InputSettings,
+    ) -> (Outcome, &InputSettings) {
+        self.draft.follow(current);
         let mut outcome = Outcome::default();
         let open = dialog::show_tabbed(ctx, i18n, i18n.tr("input-title"), self.tab.topic(), |ui| {
             if std::mem::take(&mut self.raise) {
@@ -199,10 +207,10 @@ impl InputDialog {
                 self.capturing = false;
             }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
-            outcome = buttons(ui, i18n);
+            outcome = buttons(ui, i18n, self.draft.is_changed());
         });
         outcome.close |= !open;
-        (outcome, &self.draft)
+        (outcome, &self.draft.value)
     }
 
     fn keys_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, height: f32) {
@@ -215,7 +223,7 @@ impl InputDialog {
                 for group in Group::ALL {
                     section(ui, &t(group.label()), |ui| {
                         for c in COMMANDS.iter().filter(|c| c.group == group) {
-                            let keys = keymap::keys_of(&self.draft.keys, c);
+                            let keys = keymap::keys_of(&self.draft.value.keys, c);
                             let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
                             let button = egui::Button::selectable(
                                 self.selected.id == c.id,
@@ -239,7 +247,7 @@ impl InputDialog {
             });
         ui.separator();
         let selected = self.selected;
-        let mut keys = keymap::keys_of(&self.draft.keys, selected);
+        let mut keys = keymap::keys_of(&self.draft.value.keys, selected);
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(command_name(selected, i18n));
@@ -261,7 +269,7 @@ impl InputDialog {
             }
         });
         if changed {
-            keymap::set_keys(&mut self.draft.keys, selected, &keys);
+            keymap::set_keys(&mut self.draft.value.keys, selected, &keys);
         }
         ui.horizontal(|ui| {
             if self.capturing {
@@ -278,14 +286,14 @@ impl InputDialog {
             }
             if ui.button(t("input-reset-one")).clicked() {
                 // 既定のキーを、ほかの機能に付けていることがある。
-                self.draft.keys.remove(selected.id);
+                self.draft.value.keys.remove(selected.id);
                 for key in keymap::default_keys(selected) {
-                    assign(&mut self.draft.keys, selected, key);
+                    assign(&mut self.draft.value.keys, selected, key);
                 }
                 self.notice.clear();
             }
             if ui.button(t("input-reset-all")).clicked() {
-                self.draft.keys.clear();
+                self.draft.value.keys.clear();
                 self.notice.clear();
             }
         });
@@ -306,7 +314,7 @@ impl InputDialog {
         });
         ui.add_space(8.0);
         let held = self.held;
-        let map = &mut self.draft.mouse;
+        let map = &mut self.draft.value.mouse;
         if let Some(b) = held {
             row(ui, &t("input-drag"), |ui| {
                 let id = mouse::drag_id(b);
@@ -340,7 +348,7 @@ impl InputDialog {
     fn options_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
-        let d = &mut self.draft;
+        let d = &mut self.draft.value;
         let percent = |value| {
             egui::DragValue::new(value)
                 .range(10..=1000)
