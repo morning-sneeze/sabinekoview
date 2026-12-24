@@ -11,9 +11,9 @@ use crate::drop_zone::{self, State};
 use crate::file_list::is_image_path;
 use crate::help::Topic;
 use crate::i18n::I18n;
-use crate::settings_dialog::{Outcome, buttons, row, tabbed, with_hint};
+use crate::settings_dialog::{Outcome, buttons, page_spacing, row, tabbed, with_hint};
 
-const CONTENT_SIZE: Vec2 = vec2(500.0, 320.0);
+const CONTENT_SIZE: Vec2 = vec2(500.0, 360.0);
 const FIELD_WIDTH: f32 = 240.0;
 /// 名前の長さの上限と、左の一覧に出す長さ（文字数。MassiGra の上限と同じ）。
 const NAME_CHARS: usize = 50;
@@ -75,7 +75,7 @@ impl AppsDialog {
             if clicked {
                 self.selected = selected;
             }
-            ui.separator();
+            dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
             outcome = buttons(ui, i18n);
         });
         outcome.close |= !open;
@@ -84,6 +84,7 @@ impl AppsDialog {
 
     fn fields(&mut self, ui: &mut egui::Ui, i18n: &I18n, i: usize) {
         let t = |k: &str| i18n.tr(k);
+        page_spacing(ui);
         let app = &mut self.draft[i];
         let text = |ui: &mut egui::Ui, value: &mut String, max: usize| {
             let edit = egui::TextEdit::singleline(value).char_limit(max);

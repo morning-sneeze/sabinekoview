@@ -126,7 +126,7 @@ pub fn show_dialog(ctx: &egui::Context, i18n: &I18n, draft: &mut SlideSettings) 
             );
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        dialog::footer(ui, |ui| {
             start = dialog::button(ui, true, &t("slide-start"), "Enter").clicked();
             cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
         });

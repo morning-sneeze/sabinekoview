@@ -92,13 +92,19 @@ const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
 /// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
 const COVERED_FRAMES: u32 = 3;
 /// ダイアログの題名の欄の余白（論理ピクセル）。egui は、同じ余白を中身にも付ける。
-const DIALOG_MARGIN: i8 = 12;
+const DIALOG_MARGIN: egui::Vec2 = egui::vec2(10.0, 6.0);
 /// 中身にだけ足す余白（論理ピクセル）。合わせて左右 20、上下 16 になる。
-const DIALOG_BODY_MARGIN: egui::Vec2 = egui::vec2(8.0, 4.0);
+const DIALOG_BODY_MARGIN: egui::Vec2 = egui::vec2(10.0, 10.0);
+/// 左に一覧のあるダイアログの、中身にだけ足す余白（論理ピクセル）。合わせて四方とも 10 で、
+/// 一覧と縦の線の間と同じになる。
+const DIALOG_TABBED_MARGIN: egui::Vec2 = egui::vec2(0.0, 4.0);
+/// ダイアログの下のふちまでの余白（論理ピクセル）。ボタンの上の線との間も、これにそろえる。
+pub const DIALOG_BOTTOM: f32 = DIALOG_MARGIN.y + DIALOG_BODY_MARGIN.y;
+pub const DIALOG_TABBED_BOTTOM: f32 = DIALOG_MARGIN.y + DIALOG_TABBED_MARGIN.y;
 /// 題名の欄と中身の余白の合計（論理ピクセル）。ウィンドウに収まる大きさを決めるときに引く。
 pub const DIALOG_MARGINS: egui::Vec2 = egui::vec2(
-    (DIALOG_MARGIN as f32 + DIALOG_BODY_MARGIN.x) * 2.0,
-    DIALOG_MARGIN as f32 * 4.0 + DIALOG_BODY_MARGIN.y * 2.0,
+    (DIALOG_MARGIN.x + DIALOG_BODY_MARGIN.x) * 2.0,
+    DIALOG_MARGIN.y * 4.0 + DIALOG_BODY_MARGIN.y * 2.0,
 );
 /// ダイアログの行どうしの間（論理ピクセル）。
 const DIALOG_SPACING: f32 = 8.0;
@@ -107,17 +113,29 @@ const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 /// バージョン情報の幅。フォントの名前の並びは、この幅で折り返す。
 const ABOUT_DIALOG_WIDTH: f32 = 360.0;
 
-/// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。中身は [`dialog_body`] で包む
-/// （左に一覧のあるものを除く）。
+/// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。中身は [`dialog_body`] か
+/// [`tabbed_body`] で包む。
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
+    egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::from(DIALOG_MARGIN))
 }
 
 /// ダイアログの中身を、題名の欄より広い余白で包む。
 pub fn dialog_body<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> impl FnOnce(&mut egui::Ui) -> R {
-    |ui| {
+    padded(DIALOG_BODY_MARGIN, add)
+}
+
+/// 左に一覧のあるダイアログの中身を包む。一覧のまわりが間延びしないよう、左右の余白は足さない。
+pub fn tabbed_body<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> impl FnOnce(&mut egui::Ui) -> R {
+    padded(DIALOG_TABBED_MARGIN, add)
+}
+
+fn padded<R>(
+    margin: egui::Vec2,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> impl FnOnce(&mut egui::Ui) -> R {
+    move |ui| {
         egui::Frame::NONE
-            .inner_margin(egui::Margin::from(DIALOG_BODY_MARGIN))
+            .inner_margin(egui::Margin::from(margin))
             .show(ui, add)
             .inner
     }
@@ -1710,7 +1728,7 @@ impl SabiApp {
                 dialog_body(|ui| {
                     ui.label(t(text));
                     ui.add_space(DIALOG_SPACING);
-                    ui.horizontal(|ui| {
+                    dialog::footer(ui, |ui| {
                         go = dialog::button(ui, true, &t(other), "Enter").clicked();
                         go_folder = dialog::button(ui, true, &t(folder), arrow).clicked();
                         close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
@@ -4804,7 +4822,7 @@ impl SabiApp {
                         }
                     });
                     ui.add_space(DIALOG_SPACING);
-                    ui.horizontal(|ui| {
+                    dialog::footer(ui, |ui| {
                         let t = |k: &str| self.i18n.tr(k);
                         apply |= dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
                         cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();

@@ -74,7 +74,7 @@ impl SaveDialog {
                 theme::warn_label(ui, t(note));
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 let act = match self.overwrite {
                     Some(_) => "save-overwrite",
                     None => "save-choose-place",
@@ -220,7 +220,7 @@ impl ConfirmSave {
                 enter_checks = check.has_focus();
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 // 選ぶ画面で押した Enter で、続けて上書きしてしまわないようにする。
                 let (go, no, no_key) = match self.picked {
                     true => ("", "save-choose-again", "Enter / Esc"),
@@ -277,7 +277,7 @@ impl Unsaved {
             let check = ui.checkbox(&mut self.dont_ask, t("unsaved-dont-ask"));
             enter_checks = check.has_focus();
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 let save = match self.overwrite {
                     Some(_) => "unsaved-overwrite",
                     None => "unsaved-save-as",

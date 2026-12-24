@@ -220,7 +220,7 @@ impl BookmarksDialog {
                     ui.set_min_size(LIST_SIZE);
                     self.list(ui, i18n, items, &mut outcome);
                 });
-                ui.separator();
+                dialog::footer_line(ui, crate::app::DIALOG_BOTTOM);
                 self.bottom(ui, i18n, items, &mut outcome);
             },
         );
@@ -367,8 +367,11 @@ impl BookmarksDialog {
                 }
                 let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
                 let name = name.trim().to_owned();
-                let ok = button(ui, !name.is_empty(), "button-ok");
-                let cancel = button(ui, true, "button-cancel");
+                let right = ui.max_rect().right();
+                let (ok, cancel) = dialog::align_right(ui, right, |ui| {
+                    let ok = button(ui, !name.is_empty(), "button-ok");
+                    (ok, button(ui, true, "button-cancel"))
+                });
                 if (ok || enter) && !name.is_empty() {
                     *outcome = Outcome::Rename(item.path.clone(), name);
                 }

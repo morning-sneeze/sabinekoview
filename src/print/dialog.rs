@@ -10,7 +10,7 @@ use egui::{pos2, vec2};
 use super::os::Choice;
 use super::{Copies, dpi_of, flatten, natural_size, place};
 use super::{Job, Paper, Placed, PrintSettings, Printer, Rect, SizeMode, Unit};
-use crate::app::{DIALOG_MARGINS, ShownImage};
+use crate::app::{DIALOG_BOTTOM, DIALOG_MARGINS, ShownImage};
 use crate::dialog;
 use crate::help::Topic;
 use crate::i18n::I18n;
@@ -161,7 +161,7 @@ impl PrintDialog {
             |ui| {
                 let gaps = 8.0 + ui.spacing().item_spacing.x * 2.0;
                 ui.set_max_width(CONTROLS_WIDTH + gaps + PREVIEW_SIZE.x);
-                let room = ui.ctx().content_rect().height() - 82.0 - DIALOG_MARGINS.y;
+                let room = ui.ctx().content_rect().height() - 91.0 - DIALOG_MARGINS.y;
                 let height = PREVIEW_SIZE.y.min(room).max(120.0);
                 let paper = self.choice.paper(&self.draft);
                 let placed = self.placed(paper.as_ref());
@@ -179,8 +179,8 @@ impl PrintDialog {
                         self.preview(ui, i18n, size, paper.as_ref(), placed);
                     });
                 });
-                ui.separator();
-                ui.horizontal(|ui| {
+                dialog::footer_line(ui, DIALOG_BOTTOM);
+                dialog::footer(ui, |ui| {
                     let label = i18n.tr(Choice::PRINT_BUTTON);
                     if dialog::button(ui, placed.is_some(), &label, "").clicked() {
                         outcome = Outcome::Print;

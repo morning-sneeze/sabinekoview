@@ -178,8 +178,8 @@ const LABEL_WIDTH: f32 = 160.0;
 /// 画面の頭の説明と、その下の項目の間。
 const NOTE_GAP: f32 = 4.0;
 /// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
-const DIALOG_FRAME_SIZE: Vec2 = vec2(40.0, 120.0);
-const CONTENT_SIZE: Vec2 = vec2(480.0, 390.0);
+const DIALOG_FRAME_SIZE: Vec2 = vec2(36.0, 107.0);
+const CONTENT_SIZE: Vec2 = vec2(480.0, 480.0);
 /// タブの高さ、名前の右の余裕、中身との間。
 const TAB_HEIGHT: f32 = 26.0;
 const TAB_EXTRA_WIDTH: f32 = 16.0;
@@ -187,7 +187,10 @@ const TAB_GAP: f32 = 10.0;
 /// 右の中身のまわりの余白。左は縦の線との間。上は、1行目を一覧の1つ目の文字と同じ高さにする。
 const PAGE_LEFT: f32 = 16.0;
 const PAGE_TOP: f32 = 4.0;
-const PAGE_RIGHT: f32 = 8.0;
+const PAGE_RIGHT: f32 = 10.0;
+/// 右の中身の、行の間と、1行の最低の高さ。行の送りが、左の一覧とほぼ同じになる。
+const PAGE_SPACING: f32 = 7.0;
+const PAGE_ROW_HEIGHT: f32 = 22.0;
 /// ボタンや丸の線は、決まった場所より少し外にも描かれる。スクロールの端で切れないよう空ける幅。
 pub const SCROLL_BLEED: i8 = 2;
 
@@ -275,20 +278,23 @@ impl SettingsDialog {
         let open = dialog::show_tabbed(ctx, i18n, t("settings-title"), self.tab.topic(), |ui| {
             let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
             let mut tab = self.tab;
-            tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
-                Tab::View => self.view_tab(ui, i18n),
-                Tab::Background => self.background_tab(ui, i18n),
-                Tab::FileName => self.filename_tab(ui, i18n),
-                Tab::Window => self.window_tab(ui, i18n, current),
-                Tab::Move => self.move_tab(ui, i18n),
-                Tab::List => self.list_tab(ui, i18n),
-                Tab::Files => self.files_tab(ui, i18n),
-                Tab::Edit => self.edit_tab(ui, i18n),
-                Tab::Manga => self.manga_tab(ui, i18n),
-                Tab::Font => self.font_tab(ui, i18n),
+            tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| {
+                page_spacing(ui);
+                match tab {
+                    Tab::View => self.view_tab(ui, i18n),
+                    Tab::Background => self.background_tab(ui, i18n),
+                    Tab::FileName => self.filename_tab(ui, i18n),
+                    Tab::Window => self.window_tab(ui, i18n, current),
+                    Tab::Move => self.move_tab(ui, i18n),
+                    Tab::List => self.list_tab(ui, i18n),
+                    Tab::Files => self.files_tab(ui, i18n),
+                    Tab::Edit => self.edit_tab(ui, i18n),
+                    Tab::Manga => self.manga_tab(ui, i18n),
+                    Tab::Font => self.font_tab(ui, i18n),
+                }
             });
             self.tab = tab;
-            ui.separator();
+            dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
             outcome = buttons(ui, i18n);
         });
         if !open {
@@ -840,8 +846,11 @@ pub fn tabbed<T: Copy + PartialEq>(
     let (rect, _) = ui.allocate_exact_size(total, egui::Sense::hover());
     let (left, right) = rect.split_left_right_at_x(rect.left() + side);
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter()
-        .vline(left.right() + TAB_GAP, rect.y_range(), stroke);
+    ui.painter().vline(
+        left.right() + TAB_GAP + stroke.width / 2.0,
+        rect.y_range(),
+        stroke,
+    );
     let page = right.min + vec2(TAB_GAP + PAGE_LEFT, PAGE_TOP);
     let right = egui::Rect::from_min_size(page, vec2(width, height));
 
@@ -882,11 +891,18 @@ pub fn tabbed<T: Copy + PartialEq>(
     *current != before
 }
 
+/// 右の中身の行の間を、表より広くする。設定の項目を並べる画面の最初に呼ぶ。
+pub fn page_spacing(ui: &mut egui::Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing.y = PAGE_SPACING;
+    spacing.interact_size.y = PAGE_ROW_HEIGHT;
+}
+
 /// 画面の下の「OK」「キャンセル」「適用」。
 pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
     let button =
         |ui: &mut egui::Ui, key: &str| dialog::button(ui, true, &i18n.tr(key), "").clicked();
-    ui.horizontal(|ui| {
+    dialog::footer(ui, |ui| {
         let ok = button(ui, "button-ok");
         let cancel = button(ui, "button-cancel");
         let apply = button(ui, "button-apply");
@@ -895,7 +911,6 @@ pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
             close: ok || cancel,
         }
     })
-    .inner
 }
 
 /// 数値の欄を、`widest`（入りうるいちばん長い値）が入る幅で出す。値やフォントが変わっても、

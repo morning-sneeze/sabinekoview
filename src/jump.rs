@@ -157,7 +157,7 @@ impl JumpDialog {
                 });
             });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 go = dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
                 cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
             });

@@ -30,7 +30,7 @@ pub enum Outcome {
 pub fn buttons(ui: &mut egui::Ui, i18n: &I18n, ok: &str, usable: bool) -> Outcome {
     let mut outcome = Outcome::Open;
     ui.add_space(SPACING);
-    ui.horizontal(|ui| {
+    dialog::footer(ui, |ui| {
         ui.add_enabled_ui(usable, |ui| {
             if button(ui, &i18n.tr(ok), "Enter") {
                 outcome = Outcome::Go;

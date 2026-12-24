@@ -112,7 +112,7 @@ impl RenameDialog {
                 theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 ok = dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
                 cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
             });
@@ -295,15 +295,16 @@ impl TransferDialog {
                 theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
+                // 出たり消えたりしてもボタンが動かないよう、左に置く。
+                if self.busy {
+                    ui.spinner();
+                }
                 if self.draft.use_registered {
                     close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
                 } else {
                     go = dialog::button(ui, enabled, &t(act), "Enter").clicked();
                     close = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
-                }
-                if self.busy {
-                    ui.spinner();
                 }
             });
         });
@@ -463,7 +464,7 @@ impl Confirm {
                 }
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 let button = |ui: &mut egui::Ui, text: &str, key: &str| {
                     dialog::button(ui, true, &t(text), key)
                 };

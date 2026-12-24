@@ -27,6 +27,38 @@ pub fn button(ui: &mut Ui, enabled: bool, text: &str, key: &str) -> Response {
     .inner
 }
 
+/// ダイアログの下に並べるボタンの行。並びはそのままで、中身の右端に寄せる。
+pub fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let right = ui.min_rect().right();
+    ui.horizontal(|ui| align_right(ui, right, add)).inner
+}
+
+/// 横に並べる行の残りを、`right` に右端がそろうように置く。幅は並べてみるまで分からないので、
+/// 前に描いたときの幅を使い、違っていたらその場で描き直す。右から順に置くと、Tab で移る順が逆になる。
+pub fn align_right<R>(ui: &mut Ui, right: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.scope_id().with("align-right");
+    let known: Option<f32> = ui.data(|d| d.get_temp(id));
+    if let Some(width) = known {
+        ui.add_space((right - ui.cursor().left() - width).max(0.0));
+    }
+    let left = ui.cursor().left();
+    let inner = add(ui);
+    let width = ui.min_rect().right() - left;
+    if known.is_none_or(|known| (known - width).abs() > 0.1) {
+        ui.data_mut(|d| d.insert_temp(id, width));
+        ui.ctx().request_discard("dialog footer");
+    }
+    inner
+}
+
+/// 下のボタンの上の線。ボタンの上のすき間が、下のふちまでの余白 `bottom` と同じになるようにする。
+pub fn footer_line(ui: &mut Ui, bottom: f32) {
+    let line = ui.visuals().widgets.noninteractive.bg_stroke.width;
+    let height = ui.separator().rect.height();
+    let below = (height - line) / 2.0 + ui.spacing().item_spacing.y;
+    ui.add_space((bottom - below).max(0.0));
+}
+
 /// ダイアログを出す。× で閉じたら false。`help` があれば「？」を付け、押されたら `take_help` で渡す。
 pub fn show(
     ctx: &Context,
@@ -39,7 +71,7 @@ pub fn show(
 }
 
 /// 左に一覧のあるダイアログ（[`crate::settings_dialog::tabbed`]）を出す。
-/// 一覧のまわりが間延びしないよう、中身の余白を足さない。文字のまわりは `tabbed` が空ける。
+/// 右側の文字のまわりは `tabbed` が空ける。
 pub fn show_tabbed(
     ctx: &Context,
     i18n: &I18n,
@@ -47,6 +79,7 @@ pub fn show_tabbed(
     help: Topic,
     add: impl FnOnce(&mut Ui),
 ) -> bool {
+    let add = crate::app::tabbed_body(add);
     show_at(ctx, i18n, title, Some(help), None, add)
 }
 
@@ -101,10 +134,11 @@ fn show_at(
     let shown = window.show(ctx, add);
     if let (Some(topic), Some(shown)) = (help, shown) {
         let window = shown.response;
-        let edge = frame.stroke.width + f32::from(frame.inner_margin.right);
+        let right = frame.stroke.width + f32::from(frame.inner_margin.right);
+        let top = frame.stroke.width + f32::from(frame.inner_margin.top);
         let gap = button + style.spacing.item_spacing.x;
         let corner = window.rect.right_top();
-        let center = corner + vec2(-edge - button / 2.0 - gap, edge + button / 2.0);
+        let center = corner + vec2(-right - button / 2.0 - gap, top + button / 2.0);
         let rect = Rect::from_center_size(center, Vec2::splat(button));
         let id = window.id.with("help-button");
         let builder = UiBuilder::new().layer_id(window.layer_id).max_rect(rect);

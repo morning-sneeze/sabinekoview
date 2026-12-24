@@ -9,7 +9,7 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, row, steady, tabbed, with_hint};
+use crate::settings_dialog::{Outcome, buttons, page_spacing, row, steady, tabbed, with_hint};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +104,7 @@ impl InputDialog {
             if changed {
                 self.capturing = false;
             }
-            ui.separator();
+            dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
             outcome = buttons(ui, i18n);
         });
         outcome.close |= !open;
@@ -193,6 +193,7 @@ impl InputDialog {
     }
 
     fn mouse_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
         ui.label(t("input-held"));
         ui.horizontal(|ui| {
@@ -233,6 +234,7 @@ impl InputDialog {
     }
 
     fn options_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         let percent = |value| {
