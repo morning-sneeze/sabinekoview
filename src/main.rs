@@ -18,6 +18,7 @@ mod command;
 mod dark_menu;
 mod decode;
 mod dialog;
+mod draft;
 mod drop_zone;
 mod edit;
 mod edit_dialogs;
@@ -61,6 +62,7 @@ mod select;
 mod settings;
 mod settings_dialog;
 mod settings_search;
+mod settings_transfer;
 #[cfg(windows)]
 mod shell_ops;
 mod single_instance;

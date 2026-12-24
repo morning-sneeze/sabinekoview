@@ -540,7 +540,7 @@ impl SabiApp {
         let Some(dialog) = &mut self.files.apps else {
             return;
         };
-        let outcome = dialog.show(ctx, &self.i18n);
+        let outcome = dialog.show(ctx, &self.i18n, &self.settings.apps);
         if std::mem::take(&mut dialog.browse) && self.files.picker.is_none() {
             let dir = dialog.folder().or_else(programs_folder);
             self.files.pick = Some((Purpose::Program, dir));
@@ -581,6 +581,10 @@ impl SabiApp {
                     dialog.set_program(&path);
                 }
             }
+            Some(Purpose::ExportSettings { bookmarks }) => {
+                self.export_settings(ctx, &path, bookmarks);
+            }
+            Some(Purpose::ImportSettings) => self.ask_import(ctx, path),
             Some(Purpose::Save { .. }) | None => {}
         }
     }

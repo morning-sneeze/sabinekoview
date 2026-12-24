@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Key, Modifiers, Rect, Vec2, vec2};
 
+use crate::bookmarks::Bookmark;
 use crate::dialog;
+use crate::draft;
 use crate::fonts;
 use crate::help::Topic;
 use crate::i18n::I18n;
@@ -17,6 +19,7 @@ use crate::manga::Heights;
 use crate::resample::Method;
 use crate::settings::{Corner, EndAction, SameName, Settings, ZoomStepMode};
 use crate::settings_search::{self, Entry, Found, Scanner, mark_options};
+use crate::settings_transfer::{self, Missing};
 use crate::theme;
 use crate::view;
 
@@ -33,10 +36,11 @@ enum Tab {
     Edit,
     Manga,
     Font,
+    Transfer,
 }
 
 impl Tab {
-    const ALL: [Tab; 10] = [
+    const ALL: [Tab; 11] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
@@ -47,6 +51,7 @@ impl Tab {
         Tab::Edit,
         Tab::Manga,
         Tab::Font,
+        Tab::Transfer,
     ];
 
     fn key(self) -> &'static str {
@@ -61,6 +66,7 @@ impl Tab {
             Tab::Edit => "settings-tab-edit",
             Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
+            Tab::Transfer => "settings-tab-transfer",
         }
     }
 
@@ -76,6 +82,7 @@ impl Tab {
             Tab::Edit => Topic::SettingsEdit,
             Tab::Manga => Topic::SettingsManga,
             Tab::Font => Topic::SettingsFont,
+            Tab::Transfer => Topic::SettingsTransfer,
         }
     }
 }
@@ -180,6 +187,35 @@ pub struct SettingsDialog {
     search: Search,
     /// 検索で選んで、目立たせている項目。
     spotlight: Option<Spotlight>,
+    transfer: Transfer,
+    /// ファイルから読み込んで、まだ反映していない設定。画面を閉じると無くなる。
+    import: Option<Import>,
+}
+
+/// 読み込んだだけの設定。「適用」か「OK」で反映する。
+struct Import {
+    settings: Settings,
+    /// 一緒に読み込むしおり。
+    bookmarks: Vec<Bookmark>,
+    /// 読み込む前の画面の値（`draft`、`base`、`font_file`）。
+    before: (Settings, Settings, String),
+}
+
+/// 設定の書き出しと読み込みの頼み。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferRequest {
+    Export,
+    Import,
+}
+
+/// 書き出しと読み込みの画面の様子。
+#[derive(Default)]
+struct Transfer {
+    request: Option<TransferRequest>,
+    result: Option<Result<String, String>>,
+    /// 読み込んだ設定にある場所のうち、このPCに無いもの。
+    missing: Vec<Missing>,
+    missing_rx: Option<Receiver<Vec<Missing>>>,
 }
 
 /// 検索で選んだときに開く場所。
@@ -260,6 +296,8 @@ impl SettingsDialog {
             families_rx: Some(rx),
             search: Search::default(),
             spotlight: None,
+            transfer: Transfer::default(),
+            import: None,
         }
     }
 
@@ -274,6 +312,8 @@ impl SettingsDialog {
             families_rx: None,
             search: Search::default(),
             spotlight: None,
+            transfer: Transfer::default(),
+            import: None,
         }
     }
 
@@ -291,6 +331,7 @@ impl SettingsDialog {
             Tab::Edit => self.edit_tab(ui, i18n),
             Tab::Manga => self.manga_tab(ui, i18n),
             Tab::Font => self.font_tab(ui, i18n),
+            Tab::Transfer => self.transfer_tab(ui, i18n),
         }
     }
 
@@ -465,6 +506,69 @@ impl SettingsDialog {
         }
     }
 
+    /// 読み込んだ設定を画面に入れ、このPCに無いものを裏で調べる。反映は「適用」か「OK」まで待つ。
+    pub fn import(&mut self, settings: Settings, bookmarks: Vec<Bookmark>, ctx: &egui::Context) {
+        let font_file = path_text(settings.font_file.as_ref());
+        let shown = (
+            std::mem::replace(&mut self.draft, settings.clone()),
+            std::mem::replace(&mut self.base, settings.clone()),
+            std::mem::replace(&mut self.font_file, font_file),
+        );
+        // 続けて読み込んだときも、はじめに読み込む前に戻す。
+        let before = self.import.take().map_or(shown, |old| old.before);
+        let (tx, rx) = channel();
+        let (checked, repaint) = (settings.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(settings_transfer::missing(&checked, fonts::system_families));
+            repaint.request_repaint();
+        });
+        self.import = Some(Import {
+            settings,
+            bookmarks,
+            before,
+        });
+        self.tab = Tab::Transfer;
+        self.spotlight = None;
+        self.cancel_search();
+        self.transfer = Transfer {
+            missing_rx: Some(rx),
+            ..Transfer::default()
+        };
+    }
+
+    /// 読み込んだだけの設定をやめて、画面を読み込む前の値に戻す。
+    fn discard_import(&mut self) {
+        if let Some(import) = self.import.take() {
+            (self.draft, self.base, self.font_file) = import.before;
+            self.transfer = Transfer::default();
+        }
+    }
+
+    /// 読み込んだだけの設定としおり。
+    pub fn imported(&self) -> Option<(&Settings, &[Bookmark])> {
+        let import = self.import.as_ref()?;
+        Some((&import.settings, &import.bookmarks))
+    }
+
+    /// 読み込んだ設定を反映したので、元に戻せなくする。
+    pub fn finish_import(&mut self) {
+        self.import = None;
+    }
+
+    /// 書き出しと読み込みのページに、反映できなかった理由を出す。
+    pub fn show_import_error(&mut self, error: String) {
+        self.go(Target::Page(Tab::Transfer, None));
+        self.show_transfer_result(Err(error));
+    }
+
+    pub fn show_transfer_result(&mut self, result: Result<String, String>) {
+        self.transfer.result = Some(result);
+    }
+
+    pub fn take_transfer_request(&mut self) -> Option<TransferRequest> {
+        self.transfer.request.take()
+    }
+
     /// 入力欄のフォントファイル。
     fn font_file(&self) -> Option<PathBuf> {
         Some(self.font_file.trim())
@@ -475,19 +579,36 @@ impl SettingsDialog {
     /// 画面を開いている間に、メニューやキーで変わった設定を取り込む。この画面で直していない
     /// 項目だけを、今の値に合わせる（直している項目は、直した値のままにする）。
     fn sync(&mut self, current: &Settings) {
+        // 読み込んだ設定は、すべての項目を置き換えるので、今の値に合わせない。
+        if self.import.is_some() {
+            return;
+        }
         macro_rules! sync {
             ($($($f:ident).+),*) => {$(
-                if self.draft.$($f).+ == self.base.$($f).+ && current.$($f).+ != self.base.$($f).+ {
-                    self.draft.$($f).+ = current.$($f).+.clone();
-                    self.base.$($f).+ = current.$($f).+.clone();
-                }
+                draft::follow(
+                    &mut self.draft.$($f).+,
+                    &mut self.base.$($f).+,
+                    &current.$($f).+,
+                );
             )*};
         }
         for_each_field!(sync);
-        if self.font_file() == self.base.font_file && current.font_file != self.base.font_file {
-            self.font_file = path_text(current.font_file.as_ref());
-            self.base.font_file = current.font_file.clone();
+        let mut font_file = self.font_file();
+        let before = font_file.clone();
+        draft::follow(&mut font_file, &mut self.base.font_file, &current.font_file);
+        if font_file != before {
+            self.font_file = path_text(font_file.as_ref());
         }
+    }
+
+    /// 「適用」で変わるものがあるか。
+    fn is_changed(&self) -> bool {
+        macro_rules! changed {
+            ($($($f:ident).+),*) => {
+                false $(|| self.draft.$($f).+ != self.base.$($f).+)*
+            };
+        }
+        self.import.is_some() || self.font_file() != self.base.font_file || for_each_field!(changed)
     }
 
     /// この画面で直した項目だけを `target` に移す。直していない項目は、開いている間に
@@ -558,7 +679,7 @@ impl SettingsDialog {
                 self.cancel_search();
             }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
-            outcome = buttons(ui, i18n);
+            outcome = buttons(ui, i18n, self.is_changed());
         });
         if !open {
             outcome.close = true;
@@ -1052,6 +1173,78 @@ impl SettingsDialog {
             });
         });
     }
+
+    fn transfer_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let mut request = None;
+        let mut restored = false;
+        section(ui, &t("settings-export"), |ui| {
+            ui.label(t("settings-export-note"));
+            if ui.button(t("settings-export-button")).clicked() {
+                request = Some(TransferRequest::Export);
+            }
+        });
+        ui.add_space(8.0);
+        section(ui, &t("settings-import"), |ui| {
+            ui.label(t("settings-import-note"));
+            ui.horizontal(|ui| {
+                if ui.button(t("settings-import-button")).clicked() {
+                    request = Some(TransferRequest::Import);
+                }
+                let restore = egui::Button::new(t("settings-restore-button"));
+                with_hint(ui, &t("settings-restore-note"), |ui| {
+                    restored = ui.add_enabled(self.import.is_some(), restore).clicked();
+                });
+            });
+        });
+        if restored {
+            self.discard_import();
+            self.show_transfer_result(Ok(t("settings-restored")));
+        }
+        let transfer = &mut self.transfer;
+        if request.is_some() {
+            *transfer = Transfer {
+                request,
+                ..Transfer::default()
+            };
+        }
+        if let Some(rx) = &transfer.missing_rx
+            && let Ok(missing) = rx.try_recv()
+        {
+            transfer.missing = missing;
+            transfer.missing_rx = None;
+        }
+        let Some(result) = &transfer.result else {
+            return;
+        };
+        ui.add_space(8.0);
+        match result {
+            Ok(text) => ui.label(text),
+            Err(text) => ui.colored_label(theme::palette().warn, text),
+        };
+        if !transfer.missing.is_empty() {
+            ui.add_space(8.0);
+            ui.colored_label(theme::palette().warn, t("settings-transfer-missing"));
+            for missing in &transfer.missing {
+                ui.label(missing_text(missing, i18n));
+            }
+        }
+    }
+}
+
+/// このPCに無いものの1行。
+fn missing_text(missing: &Missing, i18n: &I18n) -> String {
+    let (key, what) = match missing {
+        Missing::FontFile(path) => ("settings-font-file", path.clone()),
+        Missing::FontFamily(name) => ("settings-font-family", name.clone()),
+        Missing::App { name, program } => ("settings-transfer-app", format!("{name}（{program}）")),
+        Missing::Folder(path) => ("settings-transfer-folder", path.clone()),
+    };
+    let label = i18n.tr(key);
+    i18n.tr_args(
+        "settings-transfer-missing-item",
+        &[("label", &label), ("what", &what)],
+    )
 }
 
 /// 行き先に同じ名前のファイルがあるときに、どうするかを選ぶ欄。
@@ -1302,23 +1495,25 @@ fn kept_names_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("kept-tab-names")
 }
 
-/// 画面の下の「OK」「キャンセル」「適用」。
-pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
-    buttons_with_left(ui, i18n, |_| ()).1
+/// 画面の下の「OK」「キャンセル」「適用」。「適用」は、`changed`（変更がある）ときだけ押せる。
+pub fn buttons(ui: &mut egui::Ui, i18n: &I18n, changed: bool) -> Outcome {
+    buttons_with_left(ui, i18n, changed, |_| ()).1
 }
 
 /// [`buttons`] の行の左端に、ダイアログの全体に効くボタンも置く。
 pub fn buttons_with_left<L>(
     ui: &mut egui::Ui,
     i18n: &I18n,
+    changed: bool,
     left: impl FnOnce(&mut egui::Ui) -> L,
 ) -> (L, Outcome) {
-    let button =
-        |ui: &mut egui::Ui, key: &str| dialog::button(ui, true, &i18n.tr(key), "").clicked();
+    let button = |ui: &mut egui::Ui, enabled: bool, key: &str| {
+        dialog::button(ui, enabled, &i18n.tr(key), "").clicked()
+    };
     dialog::footer_with_left(ui, left, |ui| {
-        let ok = button(ui, "button-ok");
-        let cancel = button(ui, "button-cancel");
-        let apply = button(ui, "button-apply");
+        let ok = button(ui, true, "button-ok");
+        let cancel = button(ui, true, "button-cancel");
+        let apply = button(ui, changed, "button-apply");
         Outcome {
             apply: ok || apply,
             close: ok || cancel,
@@ -1560,10 +1755,29 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 13] = [
+        const NOT_ITEMS: [&str; 32] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
+            "settings-export-title",
+            "settings-import-title",
+            "settings-exported",
+            "settings-imported",
+            "settings-import-applied",
+            "settings-imported-bookmarks",
+            "settings-export-bookmarks",
+            "settings-export-bookmarks-note",
+            "settings-export-choose",
+            "settings-import-bookmarks",
+            "settings-import-bookmarks-note",
+            "settings-restored",
+            "settings-export-error",
+            "settings-import-error",
+            "settings-import-not-settings",
+            "settings-transfer-missing",
+            "settings-transfer-missing-item",
+            "settings-transfer-app",
+            "settings-transfer-folder",
             "settings-zoom-step-example-in",
             "settings-zoom-step-example-out",
             "input-title",
@@ -1637,5 +1851,296 @@ mod tests {
             Some(InputTarget::Key(_))
         ));
         assert!(dialog.take_input_target().is_none());
+    }
+
+    /// 設定の画面の、色の一覧。
+    fn colors(s: &Settings) -> Vec<(&'static str, Vec<u8>)> {
+        let fill = s.manga.fill_color.map_or(Vec::new(), |c| c.to_vec());
+        vec![
+            ("checker_color1", s.checker_color1.to_vec()),
+            ("checker_color2", s.checker_color2.to_vec()),
+            ("filename_color", s.filename_color.to_vec()),
+            ("filename_bg_color", s.filename_bg_color.to_vec()),
+            ("cut_color", s.edit.cut_color.to_vec()),
+            ("fill_color", fill),
+        ]
+    }
+
+    /// 画面全体を描いて、押したり動かしたりする。
+    struct Drive {
+        ctx: egui::Context,
+        i18n: I18n,
+        dialog: SettingsDialog,
+        current: Settings,
+        /// 始める前の色。
+        first: Vec<(&'static str, Vec<u8>)>,
+        time: f64,
+        nodes: Vec<(egui::Role, String, Rect)>,
+    }
+
+    impl Drive {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut current = Settings::default();
+            current.manga.fill_color = Some([10, 20, 30]);
+            let mut drive = Self {
+                ctx,
+                i18n: I18n::new(crate::i18n::Language::Ja),
+                dialog: SettingsDialog::copy_for_search(current.clone()),
+                first: colors(&current),
+                current,
+                time: 0.0,
+                nodes: Vec::new(),
+            };
+            drive.rest();
+            drive
+        }
+
+        fn step(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                let outcome = self.dialog.show(ui.ctx(), &self.i18n, &self.current);
+                if outcome.apply {
+                    self.dialog.apply_to(&mut self.current);
+                }
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.unwrap();
+            let node = |(_, n): (_, egui::accesskit::Node)| {
+                let b = n.bounds()?;
+                let min = egui::pos2(b.x0 as f32, b.y0 as f32);
+                let rect = Rect::from_min_max(min, egui::pos2(b.x1 as f32, b.y1 as f32));
+                let text = n
+                    .label()
+                    .or(n.value())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                Some((n.role(), text, rect))
+            };
+            self.nodes = update.nodes.into_iter().filter_map(node).collect();
+        }
+
+        fn rest(&mut self) {
+            for _ in 0..2 {
+                self.step(Vec::new());
+            }
+        }
+
+        fn button(&mut self, pos: egui::Pos2, pressed: bool) {
+            let modifiers = Modifiers::NONE;
+            let button = egui::PointerButton::Primary;
+            self.step(vec![egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            }]);
+        }
+
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+            self.step(vec![egui::Event::PointerMoved(from)]);
+            self.button(from, true);
+            for i in 1..=4 {
+                let pos = from + (to - from) * (i as f32 / 4.0);
+                self.step(vec![egui::Event::PointerMoved(pos)]);
+            }
+            self.button(to, false);
+            self.rest();
+        }
+
+        fn click(&mut self, pos: egui::Pos2) {
+            self.drag(pos, pos);
+        }
+
+        /// 色のボタン。上から順。
+        fn wells(&self) -> Vec<Rect> {
+            let wells = self.nodes.iter().filter(|n| n.0 == egui::Role::ColorWell);
+            let mut wells: Vec<Rect> = wells.map(|n| n.2).collect();
+            wells.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            wells
+        }
+
+        /// 色を選ぶ小窓の、赤の欄。小窓が出ていなければ None。
+        fn red(&self) -> Option<Rect> {
+            let found = self
+                .nodes
+                .iter()
+                .find(|n| n.0 == egui::Role::SpinButton && n.1.contains('R'));
+            found.map(|n| n.2)
+        }
+
+        /// 小窓の、色の面と帯。
+        fn sliders(&self) -> Vec<Rect> {
+            let wide = self
+                .nodes
+                .iter()
+                .filter(|n| n.0 == egui::Role::Unknown && n.2.width() == 275.0);
+            wide.map(|n| n.2).collect()
+        }
+
+        /// 始める前から変わった色。
+        fn changed(&self, now: &Settings) -> Vec<&'static str> {
+            let pairs = colors(now).into_iter().zip(&self.first);
+            pairs.filter(|(a, b)| a != *b).map(|(a, _)| a.0).collect()
+        }
+
+        /// 名前のある部品の真ん中。いくつかあれば、いちばん左のもの。
+        fn named(&self, key: &str) -> egui::Pos2 {
+            let name = self.i18n.tr(key);
+            let found = self.nodes.iter().filter(|n| n.1 == name);
+            let left = found.min_by(|a, b| a.2.left().total_cmp(&b.2.left()));
+            left.expect(key).2.center()
+        }
+    }
+
+    /// 切り取った所の色を変えて「透明にする」に戻し、適用してから、背景のページを見る。
+    #[test]
+    fn cut_color_does_not_reach_the_background() {
+        let mut d = Drive::new();
+        d.dialog.tab = Tab::Edit;
+        d.rest();
+        d.click(d.named("settings-cut-fill"));
+        d.click(d.wells()[0].center());
+        let area = d.sliders()[0];
+        d.drag(area.center(), area.center() + vec2(60.0, 40.0));
+        d.click(d.named("settings-cut-transparent"));
+        assert!(d.red().is_none());
+        d.click(d.named("settings-cut-transparent"));
+        d.click(d.named("button-apply"));
+        d.click(d.named("settings-tab-background"));
+        d.click(d.named("button-apply"));
+        assert!(d.current.edit.cut_transparent);
+        assert_eq!(d.changed(&d.current), ["cut_color"]);
+        assert_eq!(d.changed(&d.dialog.draft), ["cut_color"]);
+    }
+
+    /// 1つの色を変えても、小窓を出したままほかのページへ移っても、ほかの色は変わらない。
+    /// 読み込んだ設定は、画面にだけ入る。反映する前なら、直しかけの値にも戻せる。
+    #[test]
+    fn an_import_waits_for_apply() {
+        let ctx = egui::Context::default();
+        let current = Settings::default();
+        let mut dialog = SettingsDialog::copy_for_search(current.clone());
+        dialog.draft.skip_count = 7;
+        let new = |skip_count| Settings {
+            skip_count,
+            language: crate::settings::LanguageSetting::En,
+            ..Settings::default()
+        };
+        dialog.import(new(33), Vec::new(), &ctx);
+        dialog.import(new(44), Vec::new(), &ctx);
+        dialog.sync(&current);
+        assert_eq!(dialog.draft.skip_count, 44);
+        dialog.discard_import();
+        assert!(dialog.imported().is_none());
+        assert_eq!(dialog.draft.skip_count, 7);
+
+        // 読み込んだあとで直した値は、読み込んだ設定に重ねる。
+        dialog.import(new(33), Vec::new(), &ctx);
+        dialog.draft.end_sound = !current.end_sound;
+        let mut target = dialog.imported().unwrap().0.clone();
+        dialog.apply_to(&mut target);
+        dialog.finish_import();
+        assert_eq!(target.skip_count, 33);
+        assert_eq!(target.language, new(0).language);
+        assert_eq!(target.end_sound, !current.end_sound);
+        dialog.sync(&target);
+        assert_eq!(dialog.draft.skip_count, 33);
+    }
+
+    /// どのページも、見ただけでは変更にならない。
+    #[test]
+    fn apply_needs_a_change() {
+        let mut d = Drive::new();
+        for tab in Tab::ALL {
+            d.dialog.go(Target::Page(tab, None));
+            d.rest();
+            assert!(!d.dialog.is_changed(), "{tab:?}");
+        }
+        let before = d.current.skip_count;
+        d.dialog.draft.skip_count += 1;
+        assert!(d.dialog.is_changed());
+        d.dialog.draft.skip_count = before;
+        assert!(!d.dialog.is_changed());
+        d.dialog.draft.skip_count += 1;
+        d.rest();
+        d.click(d.named("button-apply"));
+        assert_eq!(d.current.skip_count, before + 1);
+        assert!(!d.dialog.is_changed());
+        // メニューなどで変わっても、この画面の変更にはしない。
+        d.current.center_window = !d.current.center_window;
+        d.rest();
+        assert!(!d.dialog.is_changed());
+        d.dialog.font_file = "  ".into();
+        assert!(!d.dialog.is_changed());
+        d.dialog.font_file = "/a.ttf".into();
+        assert!(d.dialog.is_changed());
+        d.dialog.font_file.clear();
+        let ctx = egui::Context::default();
+        d.dialog.import(d.current.clone(), Vec::new(), &ctx);
+        assert!(d.dialog.is_changed());
+        d.dialog.discard_import();
+        assert!(!d.dialog.is_changed());
+    }
+
+    #[test]
+    fn colors_change_one_at_a_time() {
+        let pages = [Tab::Background, Tab::FileName, Tab::Edit, Tab::Manga];
+        let mut tried = 0;
+        for from in pages {
+            for to in pages.into_iter().filter(|to| *to != from) {
+                // ページを替えるのは、一覧を押すか、検索（小窓の外を押さない）。
+                for by_click in [true, false] {
+                    let mut at = 0;
+                    loop {
+                        let mut d = Drive::new();
+                        d.dialog.tab = from;
+                        d.rest();
+                        let Some(well) = d.wells().get(at).copied() else {
+                            break;
+                        };
+                        at += 1;
+                        d.click(well.center());
+                        let red = d.red().expect("picker");
+                        d.drag(red.center(), red.center() + vec2(60.0, 0.0));
+                        // 色の面と、色相などの帯。
+                        for p in d.sliders() {
+                            d.drag(p.left_center() + vec2(40.0, 0.0), p.center());
+                        }
+                        let one = d.changed(&d.dialog.draft);
+                        assert_eq!(one.len(), 1, "{from:?} {at}: {one:?}");
+                        if d.red().is_none() {
+                            d.click(d.wells()[at - 1].center());
+                        }
+                        let before = colors(&d.dialog.draft);
+                        if by_click {
+                            let pos = d.named(to.key());
+                            d.click(pos);
+                        } else {
+                            d.dialog.go(Target::Page(to, None));
+                            d.rest();
+                        }
+                        assert!(d.red().is_none(), "{from:?} -> {to:?} {by_click} {at}");
+                        for x in [red.center(), red.center() + vec2(40.0, 90.0)] {
+                            d.step(vec![egui::Event::PointerMoved(x)]);
+                        }
+                        d.rest();
+                        assert_eq!(before, colors(&d.dialog.draft), "{from:?} -> {to:?}");
+                        d.click(d.named("button-apply"));
+                        assert_eq!(d.changed(&d.current), one, "{from:?} -> {to:?}");
+                        tried += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(tried, 36);
     }
 }
