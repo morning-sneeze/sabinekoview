@@ -11,7 +11,9 @@ use crate::drop_zone::{self, State};
 use crate::file_list::is_image_path;
 use crate::help::Topic;
 use crate::i18n::I18n;
-use crate::settings_dialog::{Outcome, buttons, page_spacing, row, tabbed, with_hint};
+use crate::settings_dialog::{
+    Outcome, buttons_with_left, keep_tab_width, page_spacing, row, tabbed, with_hint,
+};
 
 const CONTENT_SIZE: Vec2 = vec2(500.0, 360.0);
 const FIELD_WIDTH: f32 = 240.0;
@@ -67,6 +69,9 @@ impl AppsDialog {
         let mut outcome = Outcome::default();
         let open = dialog::show_tabbed(ctx, i18n, i18n.tr("apps-title"), Topic::Apps, |ui| {
             let tabs: Vec<_> = self.draft.iter().enumerate().map(list_item).collect();
+            let initial = apps::all(&[], i18n);
+            let initial = initial.iter().enumerate().map(|app| list_item(app).1);
+            keep_tab_width(ui, initial.collect());
             let mut selected = self.selected;
             let clicked = tabbed(ui, &tabs, &mut selected, CONTENT_SIZE, |ui, i, _| {
                 self.fields(ui, i18n, i);
@@ -76,7 +81,15 @@ impl AppsDialog {
                 self.selected = selected;
             }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
-            outcome = buttons(ui, i18n);
+            let reset;
+            (reset, outcome) = buttons_with_left(ui, i18n, |ui| {
+                dialog::button(ui, true, &i18n.tr("apps-reset"), "")
+                    .on_hover_text(i18n.tr("apps-reset-note"))
+                    .clicked()
+            });
+            if reset {
+                self.draft = apps::all(&[], i18n);
+            }
         });
         outcome.close |= !open;
         outcome
@@ -147,8 +160,8 @@ impl AppsDialog {
             };
             let up = button(ui, i > 0, "apps-up");
             let down = button(ui, i + 1 < APPS, "apps-down");
-            if button(ui, true, "apps-reset") {
-                self.draft[i] = apps::initial(i, i18n);
+            if button(ui, true, "apps-clear") {
+                self.draft[i] = App::default();
             }
             if up || down {
                 let to = if up { i - 1 } else { i + 1 };
