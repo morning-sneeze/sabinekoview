@@ -94,8 +94,6 @@ const COVERED_FRAMES: u32 = 3;
 /// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
 const DIALOG_MARGIN: i8 = 12;
 const DIALOG_SPACING: f32 = 8.0;
-/// ダイアログのボタンの最小の幅（論理ピクセル）。
-const DIALOG_BUTTON_WIDTH: f32 = 72.0;
 /// 関連付けのダイアログの幅（論理ピクセル）。
 const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 /// バージョン情報の幅。フォントの名前の並びは、この幅で折り返す。
@@ -1692,13 +1690,9 @@ impl SabiApp {
                 ui.label(t(text));
                 ui.add_space(DIALOG_SPACING);
                 ui.horizontal(|ui| {
-                    let size = Vec2::new(DIALOG_BUTTON_WIDTH, 0.0);
-                    let first = egui::Button::new(t(other)).min_size(size);
-                    go = ui.add(first.shortcut_text("Enter")).clicked();
-                    let next = egui::Button::new(t(folder)).min_size(size);
-                    go_folder = ui.add(next.shortcut_text(arrow)).clicked();
-                    let cancel = egui::Button::new(t("button-close")).min_size(size);
-                    close = ui.add(cancel.shortcut_text("Esc")).clicked();
+                    go = dialog::button(ui, true, &t(other), "Enter").clicked();
+                    go_folder = dialog::button(ui, true, &t(folder), arrow).clicked();
+                    close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
                 });
             });
         ctx.input_mut(|i| {
@@ -3244,8 +3238,16 @@ impl SabiApp {
         };
         // オン・オフの項目。
         let check = |ui: &mut egui::Ui, on: bool, key: &str, action: Action| {
-            let text = self.with_key(t(key), action);
-            theme::menu_choice(ui, |ui| ui.checkbox(&mut on.clone(), text))
+            let shortcut = self.keymap.label(action);
+            theme::menu_choice(ui, |ui| {
+                let mut text = egui::Atoms::new(t(key));
+                if !shortcut.is_empty() {
+                    // ほかの項目と同じように、キーを右の端に寄せる。
+                    text.push_right(egui::Atom::grow());
+                    text.push_right(egui::RichText::new(shortcut).weak());
+                }
+                ui.checkbox(&mut on.clone(), text)
+            })
         };
         match menu {
             Menu::Root => {
@@ -4778,21 +4780,10 @@ impl SabiApp {
                     }
                 });
                 ui.add_space(DIALOG_SPACING);
-                // ボタンは同じ幅にそろえる。
                 ui.horizontal(|ui| {
-                    let size = Vec2::new(DIALOG_BUTTON_WIDTH, 0.0);
-                    if ui
-                        .add(egui::Button::new(self.i18n.tr("button-ok")).min_size(size))
-                        .clicked()
-                    {
-                        apply = true;
-                    }
-                    if ui
-                        .add(egui::Button::new(self.i18n.tr("button-cancel")).min_size(size))
-                        .clicked()
-                    {
-                        cancel = true;
-                    }
+                    let t = |k: &str| self.i18n.tr(k);
+                    apply |= dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
+                    cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
                 });
             });
         self.zoom_dialog = Some(percent);

@@ -218,7 +218,7 @@ impl NewDialog {
             ui.add_space(SPACING);
             row(ui, &t("new-background"), |ui| {
                 ui.radio_value(&mut d.transparent, false, t("new-color"));
-                ui.color_edit_button_srgb(&mut d.color);
+                crate::theme::color_button(ui, &mut d.color);
                 ui.radio_value(&mut d.transparent, true, t("new-transparent"));
             });
             row(ui, &t("new-name"), |ui| {

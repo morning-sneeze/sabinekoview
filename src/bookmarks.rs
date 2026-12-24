@@ -149,7 +149,6 @@ const NAME_WIDTH: f32 = 270.0;
 /// 選んだ行の右の端の、印のための場所。
 const MARK_WIDTH: f32 = 20.0;
 const PLACE_CHARS: usize = 40;
-const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
 const SPACING: f32 = 8.0;
 
 /// しおりの一覧のダイアログ。
@@ -301,13 +300,14 @@ impl BookmarksDialog {
     ) {
         let visuals = ui.visuals();
         let selected = self.selected == i;
+        let radius = visuals.widgets.hovered.corner_radius;
         if selected {
             ui.painter()
-                .rect_filled(rect, 4.0, visuals.selection.bg_fill);
+                .rect_filled(rect, radius, visuals.selection.bg_fill);
             theme::mark_selected(ui.painter(), rect);
         } else if response.hovered() {
             let fill = visuals.widgets.hovered.weak_bg_fill;
-            ui.painter().rect_filled(rect, 4.0, fill);
+            ui.painter().rect_filled(rect, radius, fill);
         }
         let missing = self.found.get(&item.path) == Some(&false);
         let on_disk = archive::guess_container(&item.path).unwrap_or(&item.path);
@@ -323,7 +323,7 @@ impl BookmarksDialog {
             (_, true) => visuals.strong_text_color(),
             _ => visuals.text_color(),
         };
-        let inner = rect.shrink2(vec2(6.0, 0.0));
+        let inner = rect.shrink2(vec2(ui.spacing().button_padding.x.max(6.0), 0.0));
         let (name_rect, mut place_rect) = inner.split_left_right_at_x(inner.left() + NAME_WIDTH);
         let text = |text: &str, color, rect: egui::Rect| {
             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -355,8 +355,7 @@ impl BookmarksDialog {
         outcome: &mut Outcome,
     ) {
         let button = |ui: &mut egui::Ui, enabled: bool, key: &str| {
-            let button = egui::Button::new(i18n.tr(key)).min_size(BUTTON_SIZE);
-            ui.add_enabled(enabled, button).clicked()
+            dialog::button(ui, enabled, &i18n.tr(key), "").clicked()
         };
         let item = items.get(self.selected);
         ui.horizontal(|ui| {

@@ -175,7 +175,8 @@ pub struct SettingsDialog {
 }
 
 const LABEL_WIDTH: f32 = 160.0;
-const BUTTON_WIDTH: f32 = 72.0;
+/// 画面の頭の説明と、その下の項目の間。
+const NOTE_GAP: f32 = 4.0;
 /// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
 const DIALOG_FRAME_SIZE: Vec2 = vec2(40.0, 120.0);
 const CONTENT_SIZE: Vec2 = vec2(480.0, 390.0);
@@ -366,6 +367,7 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         ui.label(t("settings-background-note"));
+        ui.add_space(NOTE_GAP);
         ui.checkbox(&mut d.checker_tile, t("settings-checker-tile"));
         ui.add_enabled_ui(d.checker_tile, |ui| {
             row(ui, &t("settings-checker-size"), |ui| {
@@ -380,11 +382,11 @@ impl SettingsDialog {
             });
         });
         row(ui, &t("settings-checker-color1"), |ui| {
-            ui.color_edit_button_srgb(&mut d.checker_color1);
+            theme::color_button(ui, &mut d.checker_color1);
         });
         ui.add_enabled_ui(d.checker_tile, |ui| {
             row(ui, &t("settings-checker-color2"), |ui| {
-                ui.color_edit_button_srgb(&mut d.checker_color2);
+                theme::color_button(ui, &mut d.checker_color2);
             });
         });
         ui.add_space(8.0);
@@ -401,6 +403,7 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         ui.label(t("settings-filename-note"));
+        ui.add_space(NOTE_GAP);
         row(ui, &t("settings-filename-corner"), |ui| {
             egui::ComboBox::from_id_salt("filename-corner")
                 .selected_text(t(corner_key(d.filename_corner)))
@@ -426,15 +429,18 @@ impl SettingsDialog {
             );
         });
         row(ui, &t("settings-filename-color"), |ui| {
-            ui.color_edit_button_srgb(&mut d.filename_color);
+            theme::color_button(ui, &mut d.filename_color);
         });
         ui.checkbox(
             &mut d.filename_background,
             t("settings-filename-background"),
         );
         ui.add_enabled_ui(d.filename_background, |ui| {
-            row(ui, &t("settings-filename-bg-color"), |ui| {
-                ui.color_edit_button_srgba_unmultiplied(&mut d.filename_bg_color);
+            ui.indent("filename-background", |ui| {
+                sub_row(ui, &t("settings-filename-bg-color"), |ui| {
+                    let button = ui.color_edit_button_srgba_unmultiplied(&mut d.filename_bg_color);
+                    theme::frame_color(ui, &button);
+                });
             });
         });
         ui.add_space(8.0);
@@ -470,42 +476,44 @@ impl SettingsDialog {
                 d.center_window = pos == StartPosition::Center;
             }
             ui.add_enabled_ui(d.start_custom, |ui| {
-                row(ui, &t("settings-start-xy"), |ui| {
-                    steady(
-                        ui,
-                        "X -99999",
-                        egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "),
-                    );
-                    steady(
-                        ui,
-                        "Y -99999",
-                        egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "),
-                    );
+                ui.indent("start-custom", |ui| {
+                    sub_row(ui, &t("settings-start-xy"), |ui| {
+                        steady(
+                            ui,
+                            "X -99999",
+                            egui::DragValue::new(&mut d.start_x).speed(1.0).prefix("X "),
+                        );
+                        steady(
+                            ui,
+                            "Y -99999",
+                            egui::DragValue::new(&mut d.start_y).speed(1.0).prefix("Y "),
+                        );
+                    });
+                    sub_row(ui, &t("settings-start-size"), |ui| {
+                        steady(
+                            ui,
+                            "W 16384",
+                            egui::DragValue::new(&mut d.start_width)
+                                .range(200.0..=16384.0)
+                                .speed(1.0)
+                                .prefix("W "),
+                        );
+                        steady(
+                            ui,
+                            "H 16384",
+                            egui::DragValue::new(&mut d.start_height)
+                                .range(150.0..=16384.0)
+                                .speed(1.0)
+                                .prefix("H "),
+                        );
+                    });
+                    if ui.button(t("settings-start-use-current")).clicked() {
+                        d.start_x = current.window_x.unwrap_or(d.start_x).round();
+                        d.start_y = current.window_y.unwrap_or(d.start_y).round();
+                        d.start_width = current.window_width.round();
+                        d.start_height = current.window_height.round();
+                    }
                 });
-                row(ui, &t("settings-start-size"), |ui| {
-                    steady(
-                        ui,
-                        "W 16384",
-                        egui::DragValue::new(&mut d.start_width)
-                            .range(200.0..=16384.0)
-                            .speed(1.0)
-                            .prefix("W "),
-                    );
-                    steady(
-                        ui,
-                        "H 16384",
-                        egui::DragValue::new(&mut d.start_height)
-                            .range(150.0..=16384.0)
-                            .speed(1.0)
-                            .prefix("H "),
-                    );
-                });
-                if ui.button(t("settings-start-use-current")).clicked() {
-                    d.start_x = current.window_x.unwrap_or(d.start_x).round();
-                    d.start_y = current.window_y.unwrap_or(d.start_y).round();
-                    d.start_width = current.window_width.round();
-                    d.start_height = current.window_height.round();
-                }
             });
         });
         ui.add_space(8.0);
@@ -632,7 +640,7 @@ impl SettingsDialog {
             ui.checkbox(&mut s.overwrite_dialog, t("settings-save-dialog"));
         });
         ui.add_space(8.0);
-        ui.strong(t("menu-file-save-as"));
+        ui.strong(t("menu-file-save-as").trim_end_matches('…'));
         with_hint(ui, &t("settings-save-keep-folder-note"), |ui| {
             ui.checkbox(&mut s.keep_folder, t("settings-save-keep-folder"));
         });
@@ -650,7 +658,7 @@ impl SettingsDialog {
         ui.horizontal(|ui| {
             ui.radio_value(&mut e.cut_transparent, true, t("settings-cut-transparent"));
             ui.radio_value(&mut e.cut_transparent, false, t("settings-cut-fill"));
-            ui.color_edit_button_srgb(&mut e.cut_color);
+            theme::color_button(ui, &mut e.cut_color);
         });
         ui.add_space(8.0);
         ui.strong(t("menu-edit-paste"));
@@ -693,22 +701,22 @@ impl SettingsDialog {
             ui.radio_value(&mut m.heights, heights, t(key));
         }
         // 選んだ合わせ方で使うものだけを出す。
-        match m.heights {
-            Heights::Fill => row(ui, &t("settings-manga-fill-color"), |ui| {
+        ui.indent("manga-heights", |ui| match m.heights {
+            Heights::Fill => sub_row(ui, &t("settings-manga-fill-color"), |ui| {
                 let mut same = m.fill_color.is_none();
                 let canvas = theme::palette().canvas;
                 let mut color = m.fill_color.unwrap_or([canvas.r(), canvas.g(), canvas.b()]);
                 ui.checkbox(&mut same, t("settings-manga-fill-same"));
-                ui.add_enabled_ui(!same, |ui| ui.color_edit_button_srgb(&mut color));
+                ui.add_enabled_ui(!same, |ui| theme::color_button(ui, &mut color));
                 m.fill_color = (!same).then_some(color);
             }),
-            Heights::Smaller => row(ui, &t("settings-manga-shrink"), |ui| {
+            Heights::Smaller => sub_row(ui, &t("settings-manga-shrink"), |ui| {
                 method_box(ui, "manga-shrink", &mut m.shrink);
             }),
-            Heights::Larger => row(ui, &t("settings-manga-enlarge"), |ui| {
+            Heights::Larger => sub_row(ui, &t("settings-manga-enlarge"), |ui| {
                 method_box(ui, "manga-enlarge", &mut m.enlarge);
             }),
-        }
+        });
         ui.add_space(8.0);
         ui.strong(t("settings-manga-reversed"));
         ui.checkbox(&mut m.reverse_toolbar, t("settings-manga-reverse-toolbar"));
@@ -719,7 +727,7 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
         let auto = t("settings-font-auto");
         ui.label(t("settings-font-note"));
-        ui.add_space(4.0);
+        ui.add_space(NOTE_GAP);
         row(ui, &t("settings-font-family"), |ui| {
             let d = &mut self.draft;
             let selected = d.font_family.clone().unwrap_or_else(|| auto.clone());
@@ -870,10 +878,8 @@ pub fn tabbed<T: Copy + PartialEq>(
 
 /// 画面の下の「OK」「キャンセル」「適用」。
 pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
-    let button = |ui: &mut egui::Ui, key: &str| {
-        let button = egui::Button::new(i18n.tr(key)).min_size(vec2(BUTTON_WIDTH, 0.0));
-        ui.add(button).clicked()
-    };
+    let button =
+        |ui: &mut egui::Ui, key: &str| dialog::button(ui, true, &i18n.tr(key), "").clicked();
     ui.horizontal(|ui| {
         let ok = button(ui, "button-ok");
         let cancel = button(ui, "button-cancel");
@@ -912,13 +918,23 @@ pub fn steady(ui: &mut egui::Ui, widest: &str, widget: impl egui::Widget) -> egu
 
 /// 見出しをそろえた1行。
 pub fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    row_with(ui, LABEL_WIDTH, label, add);
+}
+
+/// `Ui::indent` で下げた所の1行。中身の左の端は、下げていない行とそろえる。
+fn sub_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let width = LABEL_WIDTH - ui.spacing().indent;
+    row_with(ui, width, label, add);
+}
+
+fn row_with(ui: &mut egui::Ui, width: f32, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         let height = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(
-            vec2(LABEL_WIDTH, height),
+            vec2(width, height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.set_min_width(LABEL_WIDTH);
+                ui.set_min_width(width);
                 ui.label(label);
             },
         );

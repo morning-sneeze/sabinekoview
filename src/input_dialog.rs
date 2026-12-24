@@ -216,7 +216,7 @@ impl InputDialog {
                 let now = mouse::get(map, &id).to_owned();
                 let label = |d: Option<Drag>| t(drag_label(d));
                 let current = Drag::ALL.into_iter().find(|d| d.id() == now);
-                ui.menu_button(label(current), |ui| {
+                choice_button(ui, label(current), |ui| {
                     theme::menu_colors(ui);
                     let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
                     for d in std::iter::once(None).chain(choices) {
@@ -373,12 +373,31 @@ fn with_note(r: egui::Response, command: &Command, i18n: &I18n) -> egui::Respons
     }
 }
 
+/// 押すとメニューで選べる欄。選択肢の一覧（ComboBox）と同じ見た目にする。
+fn choice_button(ui: &mut egui::Ui, label: String, add: impl FnOnce(&mut egui::Ui)) {
+    const WIDTH: f32 = 280.0;
+    const ARROW: Vec2 = vec2(10.0, 6.0);
+    let space = egui::Atom::custom(egui::IdSalt::new("arrow"), ARROW);
+    let button = egui::Button::new(label)
+        .right_text(space)
+        .min_size(vec2(WIDTH, 0.0));
+    let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, add);
+    let right = response.rect.right() - ui.spacing().button_padding.x;
+    let center = egui::pos2(right - ARROW.x / 2.0, response.rect.center().y);
+    let arrow = egui::Rect::from_center_size(center, ARROW);
+    let points = vec![arrow.left_top(), arrow.right_top(), arrow.center_bottom()];
+    let color = ui.style().interact(&response).fg_stroke.color;
+    let none = egui::Stroke::NONE;
+    ui.painter()
+        .add(egui::Shape::convex_polygon(points, color, none));
+}
+
 /// 機能を選ぶメニュー。
 fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18n) {
     let now = mouse::get(map, id).to_owned();
     let label =
         command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| command_name(c, i18n));
-    ui.menu_button(label, |ui| {
+    choice_button(ui, label, |ui| {
         theme::menu_colors(ui);
         if theme::menu_choice(ui, |ui| ui.radio(now.is_empty(), i18n.tr("input-none"))).clicked() {
             mouse::set(map, id, "");

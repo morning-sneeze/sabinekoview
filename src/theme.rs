@@ -399,7 +399,10 @@ impl Follower {
         };
         ctx.set_visuals_of(theme, palette.visuals());
         ctx.style_mut_of(theme, |s| {
-            s.spacing.button_padding.x = f32::from(palette.pad)
+            s.spacing.button_padding.x = f32::from(palette.pad);
+            // 初めの大きさ（9）は、漢字には小さすぎる。
+            let small = egui::FontId::proportional(SMALL_TEXT);
+            s.text_styles.insert(egui::TextStyle::Small, small);
         });
         ctx.set_theme(theme);
         // Windows では、任せないと、OS の明暗が変わったときに知らせが来ない。
@@ -478,6 +481,22 @@ pub fn warn_label(ui: &mut Ui, text: impl Into<String>) -> Response {
         true => ui.scope(add).inner,
         false => ui.horizontal_wrapped(add).inner,
     }
+}
+
+/// 色を選ぶボタン。
+pub fn color_button(ui: &mut Ui, color: &mut [u8; 3]) -> Response {
+    let response = ui.color_edit_button_srgb(color);
+    frame_color(ui, &response);
+    response
+}
+
+/// 色を選ぶボタンに枠を付ける。地と同じような色でも、ボタンの場所が分かるように。
+pub fn frame_color(ui: &Ui, button: &Response) {
+    let visuals = ui.style().interact(button);
+    let rect = button.rect.expand(visuals.expansion);
+    let kind = egui::StrokeKind::Inside;
+    ui.painter()
+        .rect_stroke(rect, visuals.corner_radius, visuals.bg_stroke, kind);
 }
 
 /// メニューの中身を描く前に呼ぶ。カーソルを重ねた項目と、開いている項目を、選んだ色にする。
@@ -563,6 +582,9 @@ fn paw(painter: &Painter, center: Pos2, color: Color32) {
         painter.circle_filled(center + vec2(x, y), r, color);
     }
 }
+
+/// 補足などの、小さい文字の大きさ。
+const SMALL_TEXT: f32 = 11.0;
 
 /// 猫の絵の、幅÷高さ。
 const CAT_ASPECT: f32 = 226.0 / 210.0;

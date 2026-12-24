@@ -180,13 +180,11 @@ impl PrintDialog {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let button =
-                        |key: &str| egui::Button::new(i18n.tr(key)).min_size(vec2(72.0, 0.0));
-                    let label = Choice::PRINT_BUTTON;
-                    if ui.add_enabled(placed.is_some(), button(label)).clicked() {
+                    let label = i18n.tr(Choice::PRINT_BUTTON);
+                    if dialog::button(ui, placed.is_some(), &label, "").clicked() {
                         outcome = Outcome::Print;
                     }
-                    if ui.add(button("button-cancel")).clicked() {
+                    if dialog::button(ui, true, &i18n.tr("button-cancel"), "").clicked() {
                         outcome = Outcome::Close;
                     }
                 });

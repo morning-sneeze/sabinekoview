@@ -1,13 +1,31 @@
 //! 中央に出す、大きさの変わらないダイアログ。説明の要るものには、題名の右に「？」を付ける。
 
 use egui::{Align2, Atom, Context, FontId, IdSalt, Sense, TextStyle, Ui, UiBuilder, Vec2};
-use egui::{Rect, Role, WidgetInfo, vec2};
+use egui::{Rect, Response, Role, WidgetInfo, vec2};
 
 use crate::help::Topic;
 use crate::i18n::I18n;
 
 /// 画像の横に出すダイアログの、端からの間（論理ピクセル）。
 const BESIDE_MARGIN: f32 = 16.0;
+
+/// ダイアログの下に並べるボタンの、最小の大きさと、文字の左右の余白。
+const BUTTON_SIZE: Vec2 = vec2(84.0, 24.0);
+const BUTTON_PAD: f32 = 8.0;
+
+/// ダイアログの下に並べるボタン。`key` は、同じことをする決まったキー（無ければ空）。
+pub fn button(ui: &mut Ui, enabled: bool, text: &str, key: &str) -> Response {
+    let mut button = egui::Button::new(text).min_size(BUTTON_SIZE);
+    if !key.is_empty() {
+        button = button.shortcut_text(key);
+    }
+    ui.scope(|ui| {
+        let padding = &mut ui.spacing_mut().button_padding.x;
+        *padding = padding.max(BUTTON_PAD);
+        ui.add_enabled(enabled, button)
+    })
+    .inner
+}
 
 /// ダイアログを出す。× で閉じたら false。`help` があれば「？」を付け、押されたら `take_help` で渡す。
 pub fn show(

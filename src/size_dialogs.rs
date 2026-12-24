@@ -15,6 +15,8 @@ use crate::settings_dialog::{method_box, row, steady, with_hint};
 
 const WIDTH: f32 = 430.0;
 const SPACING: f32 = 8.0;
+/// 長さと解像度の欄に入る、いちばん長い値。
+const WIDEST: &str = "10000.00";
 const CM_PER_INCH: f64 = 2.54;
 
 /// 長さの単位。
@@ -96,7 +98,7 @@ impl Background {
     fn choose(&mut self, ui: &mut Ui, i18n: &I18n) {
         row(ui, &i18n.tr("new-background"), |ui| {
             ui.radio_value(&mut self.transparent, false, i18n.tr("new-color"));
-            ui.color_edit_button_srgb(&mut self.color);
+            crate::theme::color_button(ui, &mut self.color);
             ui.radio_value(&mut self.transparent, true, i18n.tr("new-transparent"));
         });
     }
@@ -164,8 +166,11 @@ fn length_focused(ui: &mut Ui, value: &mut u32, per: f64, focus: &mut bool) -> b
         .range(1.0 / per..=f64::from(MAX_SIDE) / per)
         .speed(1.0 / per)
         .max_decimals(decimals);
+    let drag = drag.min_decimals(decimals);
     let widest = format!("{:.decimals$}", f64::from(MAX_SIDE) / per);
-    let response = steady(ui, &widest, drag);
+    // 単位が違っても、欄の幅をそろえる。
+    let widest = std::cmp::max_by_key(widest.as_str(), WIDEST, |s| s.len());
+    let response = steady(ui, widest, drag);
     if std::mem::take(focus) {
         focus_number(ui.ctx(), &response);
     }
@@ -318,7 +323,7 @@ impl ResizeDialog {
             let edit = |ui: &mut Ui, dpi: &mut f32| {
                 let mut shown = f64::from(*dpi) / per;
                 let drag = DragValue::new(&mut shown).range(1.0..=10_000.0);
-                let changed = steady(ui, "10000.00", drag.max_decimals(2)).changed();
+                let changed = steady(ui, WIDEST, drag.max_decimals(2)).changed();
                 if changed {
                     *dpi = (shown * per) as f32;
                 }
@@ -363,8 +368,7 @@ impl ResizeDialog {
                 let edit = |ui: &mut Ui, pixels: u32, dpi: f32| {
                     let mut shown = f64::from(pixels) / per(dpi);
                     let drag = DragValue::new(&mut shown).range(0.01..=100_000.0);
-                    let changed =
-                        steady(ui, "10000.00", drag.speed(0.05).max_decimals(2)).changed();
+                    let changed = steady(ui, WIDEST, drag.speed(0.05).max_decimals(2)).changed();
                     let new = f64::from(pixels) / (shown * one);
                     changed.then_some(new.clamp(1.0, 10_000.0) as f32)
                 };

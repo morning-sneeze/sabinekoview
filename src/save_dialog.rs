@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Vec2, vec2};
+use egui::vec2;
 
 use crate::dialog;
 use crate::file_dialogs::{name_of, take_enter};
@@ -16,7 +16,7 @@ const WIDTH: f32 = 450.0;
 /// 形式ごとの設定の高さ。形式を替えても、画面の大きさを変えない。
 const OPTIONS_HEIGHT: f32 = 170.0;
 const SPACING: f32 = 8.0;
-const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
+const SLIDER_WIDTH: f32 = 180.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -96,6 +96,7 @@ impl SaveDialog {
     fn format_options(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
+        ui.spacing_mut().slider_width = SLIDER_WIDTH;
         match self.format {
             Format::Bmp => {
                 with_hint(ui, &t("save-bmp-top-down-note"), |ui| {
@@ -127,7 +128,7 @@ impl SaveDialog {
             Format::Png => {
                 with_hint(ui, &t("save-png-level-note"), |ui| {
                     row(ui, &t("save-png-level"), |ui| {
-                        ui.add(egui::Slider::new(&mut d.png_level, 0..=9));
+                        steady(ui, "100", egui::Slider::new(&mut d.png_level, 0..=9));
                     });
                 });
                 with_hint(ui, &t("save-png-filter-note"), |ui| {
@@ -161,14 +162,14 @@ impl SaveDialog {
                                 Transparency::Fill => &mut d.fill_color,
                                 Transparency::Color => &mut d.transparent_color,
                             };
-                            ui.color_edit_button_srgb(color);
+                            theme::color_button(ui, color);
                         });
                     }
                 });
             });
         } else if self.has_alpha {
             row(ui, &t("save-fill-color"), |ui| {
-                ui.color_edit_button_srgb(&mut d.fill_color);
+                theme::color_button(ui, &mut d.fill_color);
             });
         }
     }
@@ -305,8 +306,7 @@ impl Unsaved {
 
 /// ダイアログの下に並べるボタン。`key` は、同じことをする決まったキー。
 pub fn button(ui: &mut egui::Ui, text: &str, key: &str) -> bool {
-    let button = egui::Button::new(text).min_size(BUTTON_SIZE);
-    ui.add(button.shortcut_text(key)).clicked()
+    dialog::button(ui, true, text, key).clicked()
 }
 
 pub fn failure_text(i18n: &I18n, failure: &Failure) -> String {
