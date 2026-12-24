@@ -1349,8 +1349,7 @@ impl SabiApp {
     }
 
     fn show_bookmark_error(&mut self, ctx: &egui::Context, e: &std::io::Error) {
-        let args = [("reason", &*e.to_string())];
-        self.show_toast(ctx, self.i18n.tr_args("bookmark-error", &args));
+        self.show_toast(ctx, self.bookmark_error(e));
     }
 
     fn open_bookmark(&mut self, ctx: &egui::Context, path: &Path) {

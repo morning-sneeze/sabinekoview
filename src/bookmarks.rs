@@ -3,7 +3,7 @@
 //! 設定とは別のファイルに保存する。いくつかのウィンドウで使っても消し合わないよう、
 //! 変えるたびに読み直してから書く。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -85,6 +85,19 @@ impl Bookmarks {
         Ok(())
     }
 
+    /// 今のしおり。ほかのウィンドウで変えたものも入る。
+    pub fn latest(&self) -> io::Result<Vec<Bookmark>> {
+        self.file.as_deref().map_or(Ok(Vec::new()), read)
+    }
+
+    /// 後ろに足す。同じ場所のものがもうあれば、足さない。
+    pub fn append(&mut self, new: &[Bookmark]) -> io::Result<()> {
+        self.change(|items| {
+            let absent = absent(items, new);
+            items.extend(absent);
+        })
+    }
+
     /// 先頭に足す。もうあれば、名前はそのままで先頭に移す。新しく足したら true。
     pub fn add(&mut self, path: &Path, name: String) -> io::Result<bool> {
         let mut added = false;
@@ -101,7 +114,11 @@ impl Bookmarks {
     }
 
     pub fn remove(&mut self, path: &Path) -> io::Result<()> {
-        self.change(|items| items.retain(|b| b.path != path))
+        self.remove_all(&[path.to_path_buf()])
+    }
+
+    pub fn remove_all(&mut self, paths: &[PathBuf]) -> io::Result<()> {
+        self.change(|items| items.retain(|b| !paths.contains(&b.path)))
     }
 
     pub fn set_name(&mut self, path: &Path, name: &str) -> io::Result<()> {
@@ -130,6 +147,13 @@ impl Bookmarks {
             }
         })
     }
+}
+
+/// `new` のうち、`items` に同じ場所のものが無いもの。`new` の中で重なるものは、はじめの1つだけ。
+pub fn absent(items: &[Bookmark], new: &[Bookmark]) -> Vec<Bookmark> {
+    let mut seen: HashSet<_> = items.iter().map(|b| &b.path).collect();
+    let absent = new.iter().filter(|b| seen.insert(&b.path));
+    absent.cloned().collect()
 }
 
 fn read(file: &Path) -> io::Result<Vec<Bookmark>> {
@@ -434,6 +458,23 @@ mod tests {
         two.refresh();
         assert_eq!(two.items(), one.items());
         assert_eq!(names(&two), ["続き"]);
+    }
+
+    #[test]
+    fn appended_bookmarks_do_not_replace_the_old_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Bookmarks::new(Some(dir.path().join("b.toml")));
+        b.add(Path::new("/1.png"), "mine".into()).unwrap();
+        let item = |name: &str, path: &str| Bookmark {
+            name: name.into(),
+            path: path.into(),
+        };
+        let new = [item("other", "/1.png"), item("2", "/2.png")];
+        b.append(&[&new[..], &new[..]].concat()).unwrap();
+        assert_eq!(names(&b), ["mine", "2"]);
+        assert_eq!(b.latest().unwrap(), b.items());
+        b.remove_all(&["/2.png".into(), "/3.png".into()]).unwrap();
+        assert_eq!(names(&b), ["mine"]);
     }
 
     #[test]

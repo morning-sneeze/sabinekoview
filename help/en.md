@@ -573,15 +573,16 @@ You can save the settings to a file to use them on another computer or to keep a
 
 | Item | Description |
 | --- | --- |
-| {=settings-export-button} | Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. Changes are not included until you click {>button-apply}. |
-| {=settings-import-button} | Choose an exported file to replace all current settings. They take effect immediately. You can also choose `{id}.toml` from another location. |
-| {=settings-restore-button} | Goes back to the settings just before the last import. This is not available if you have never imported settings. |
+| {=settings-export-button} | Saves the current settings and bookmarks to a file, including the key and mouse settings and the registered apps and folders. Changes are not included until you click {>button-apply}. |
+| {=settings-import-button} | Choose an exported file to replace all current settings. They take effect immediately. Bookmarks in the file are added after your current ones. If an image already has a bookmark, your current one is kept. You can also choose `{id}.toml` from another location. |
+| {=settings-restore-button} | Goes back to the settings just before the last import. Bookmarks added by the import are removed, but bookmarks you added yourself are kept. This is not available if you have never imported settings. |
 
 The exported file does not contain the following, and an import does not change them.
 
-- Bookmarks
 - Recent files, and the folders you last saved, moved, or copied to
 - The position and size of the window
+
+The exported file contains the names and locations of bookmarked images, and the locations of registered apps and folders. Before you give it to someone else, make sure that it contains nothing you want to keep private.
 
 If registered apps, folders, or fonts are not found on this computer, they are listed after the import.
 

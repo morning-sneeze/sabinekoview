@@ -1,4 +1,4 @@
-//! 設定の書き出しと読み込み（設定の画面の「書き出しと読み込み」）。
+//! 設定としおりの書き出しと読み込み（設定の画面の「書き出しと読み込み」）。
 
 use super::*;
 use crate::pick::Purpose;
@@ -25,11 +25,18 @@ impl SabiApp {
                     return;
                 };
                 let path = settings_transfer::backup_path(path);
-                match settings_transfer::read(&path, &self.settings) {
+                let restored = settings_transfer::read(&path, &self.settings).and_then(|old| {
+                    if !old.added_bookmarks.is_empty() {
+                        let removed = self.bookmarks.remove_all(&old.added_bookmarks);
+                        removed.map_err(|e| Failure::Other(self.bookmark_error(&e)))?;
+                    }
+                    Ok(old.settings)
+                });
+                match restored {
                     Ok(settings) => {
                         self.adopt_settings(ctx, settings);
                         let _ = std::fs::remove_file(&path);
-                        self.report_transfer(ctx, Ok("settings-restored"), true);
+                        self.report_transfer(ctx, Ok(self.i18n.tr("settings-restored")), true);
                     }
                     Err(e) => self.report_transfer(ctx, Err(self.import_error(e)), false),
                 }
@@ -38,10 +45,14 @@ impl SabiApp {
     }
 
     pub(super) fn export_settings(&mut self, ctx: &egui::Context, path: &Path) {
-        let result = settings_transfer::export(&self.settings)
+        let result = self
+            .bookmarks
+            .latest()
+            .map_err(|e| self.bookmark_read_error(&e))
+            .and_then(|bookmarks| settings_transfer::export(&self.settings, &bookmarks))
             .and_then(|text| settings::replace_file(path, &text).map_err(|e| e.to_string()));
         let result = match result {
-            Ok(()) => Ok("settings-exported"),
+            Ok(()) => Ok(self.i18n.tr("settings-exported")),
             Err(e) => Err(self
                 .i18n
                 .tr_args("settings-export-error", &[("reason", &e)])),
@@ -50,8 +61,19 @@ impl SabiApp {
     }
 
     pub(super) fn import_settings(&mut self, ctx: &egui::Context, path: &Path) {
-        let new = match settings_transfer::read(path, &self.settings) {
-            Ok(new) => new,
+        let read = settings_transfer::read(path, &self.settings).and_then(|new| {
+            // 今のしおりは残して、無いものだけを足す。
+            let added = match new.bookmarks.is_empty() {
+                true => Vec::new(),
+                false => match self.bookmarks.latest() {
+                    Ok(old) => bookmarks::absent(&old, &new.bookmarks),
+                    Err(e) => return Err(Failure::Other(self.bookmark_read_error(&e))),
+                },
+            };
+            Ok((new.settings, added))
+        });
+        let (new, added) = match read {
+            Ok(read) => read,
             Err(e) => {
                 self.report_transfer(ctx, Err(self.import_error(e)), false);
                 return;
@@ -59,17 +81,42 @@ impl SabiApp {
         };
         // 控えを残せないときは、元に戻せなくなるので読み込まない。
         let kept = match self.settings_path.as_deref() {
-            Some(path) => self.settings.save_to(&settings_transfer::backup_path(path)),
-            None => Err(std::io::ErrorKind::NotFound.into()),
+            Some(path) => settings_transfer::backup(&self.settings, &added).and_then(|text| {
+                settings::replace_file(&settings_transfer::backup_path(path), &text)
+                    .map_err(|e| e.to_string())
+            }),
+            None => Err(std::io::Error::from(std::io::ErrorKind::NotFound).to_string()),
         };
         if let Err(e) = kept {
-            let args = [("reason", &*e.to_string())];
+            let args = [("reason", &*e)];
             let text = self.i18n.tr_args("settings-backup-error", &args);
             self.report_transfer(ctx, Err(text), false);
             return;
         }
+        if !added.is_empty()
+            && let Err(e) = self.bookmarks.append(&added)
+        {
+            let e = Failure::Other(self.bookmark_error(&e));
+            self.report_transfer(ctx, Err(self.import_error(e)), false);
+            return;
+        }
         self.adopt_settings(ctx, new);
-        self.report_transfer(ctx, Ok("settings-imported"), true);
+        let mut text = self.i18n.tr("settings-imported");
+        if !added.is_empty() {
+            let args = [("count", &*added.len().to_string())];
+            text.push_str(&self.i18n.tr_args("settings-imported-bookmarks", &args));
+        }
+        self.report_transfer(ctx, Ok(text), true);
+    }
+
+    fn bookmark_read_error(&self, e: &std::io::Error) -> String {
+        let args = [("reason", &*e.to_string())];
+        self.i18n.tr_args("bookmark-read-error", &args)
+    }
+
+    pub(super) fn bookmark_error(&self, e: &std::io::Error) -> String {
+        let args = [("reason", &*e.to_string())];
+        self.i18n.tr_args("bookmark-error", &args)
     }
 
     fn import_error(&self, e: Failure) -> String {
@@ -86,10 +133,9 @@ impl SabiApp {
     fn report_transfer(
         &mut self,
         ctx: &egui::Context,
-        result: Result<&str, String>,
+        result: Result<String, String>,
         replaced: bool,
     ) {
-        let result = result.map(|key| self.i18n.tr(key));
         let has_backup = self.has_settings_backup();
         match &mut self.settings_dialog {
             Some(dialog) => {

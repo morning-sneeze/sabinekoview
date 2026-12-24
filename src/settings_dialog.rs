@@ -1115,6 +1115,7 @@ impl SettingsDialog {
         let mut request = None;
         section(ui, &t("settings-export"), |ui| {
             ui.label(t("settings-export-note"));
+            ui.label(t("settings-export-caution"));
             if ui.button(t("settings-export-button")).clicked() {
                 request = Some(TransferRequest::Export);
             }
@@ -1665,7 +1666,7 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 26] = [
+        const NOT_ITEMS: [&str; 27] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
@@ -1673,6 +1674,7 @@ mod tests {
             "settings-import-title",
             "settings-exported",
             "settings-imported",
+            "settings-imported-bookmarks",
             "settings-restored",
             "settings-export-error",
             "settings-import-error",
@@ -1755,5 +1757,228 @@ mod tests {
             Some(InputTarget::Key(_))
         ));
         assert!(dialog.take_input_target().is_none());
+    }
+
+    /// 設定の画面の、色の一覧。
+    fn colors(s: &Settings) -> Vec<(&'static str, Vec<u8>)> {
+        let fill = s.manga.fill_color.map_or(Vec::new(), |c| c.to_vec());
+        vec![
+            ("checker_color1", s.checker_color1.to_vec()),
+            ("checker_color2", s.checker_color2.to_vec()),
+            ("filename_color", s.filename_color.to_vec()),
+            ("filename_bg_color", s.filename_bg_color.to_vec()),
+            ("cut_color", s.edit.cut_color.to_vec()),
+            ("fill_color", fill),
+        ]
+    }
+
+    /// 画面全体を描いて、押したり動かしたりする。
+    struct Drive {
+        ctx: egui::Context,
+        i18n: I18n,
+        dialog: SettingsDialog,
+        current: Settings,
+        /// 始める前の色。
+        first: Vec<(&'static str, Vec<u8>)>,
+        time: f64,
+        nodes: Vec<(egui::Role, String, Rect)>,
+    }
+
+    impl Drive {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut current = Settings::default();
+            current.manga.fill_color = Some([10, 20, 30]);
+            let mut drive = Self {
+                ctx,
+                i18n: I18n::new(crate::i18n::Language::Ja),
+                dialog: SettingsDialog::copy_for_search(current.clone()),
+                first: colors(&current),
+                current,
+                time: 0.0,
+                nodes: Vec::new(),
+            };
+            drive.rest();
+            drive
+        }
+
+        fn step(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                let outcome = self.dialog.show(ui.ctx(), &self.i18n, &self.current);
+                if outcome.apply {
+                    self.dialog.apply_to(&mut self.current);
+                }
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.unwrap();
+            let node = |(_, n): (_, egui::accesskit::Node)| {
+                let b = n.bounds()?;
+                let min = egui::pos2(b.x0 as f32, b.y0 as f32);
+                let rect = Rect::from_min_max(min, egui::pos2(b.x1 as f32, b.y1 as f32));
+                let text = n
+                    .label()
+                    .or(n.value())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                Some((n.role(), text, rect))
+            };
+            self.nodes = update.nodes.into_iter().filter_map(node).collect();
+        }
+
+        fn rest(&mut self) {
+            for _ in 0..2 {
+                self.step(Vec::new());
+            }
+        }
+
+        fn button(&mut self, pos: egui::Pos2, pressed: bool) {
+            let modifiers = Modifiers::NONE;
+            let button = egui::PointerButton::Primary;
+            self.step(vec![egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            }]);
+        }
+
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+            self.step(vec![egui::Event::PointerMoved(from)]);
+            self.button(from, true);
+            for i in 1..=4 {
+                let pos = from + (to - from) * (i as f32 / 4.0);
+                self.step(vec![egui::Event::PointerMoved(pos)]);
+            }
+            self.button(to, false);
+            self.rest();
+        }
+
+        fn click(&mut self, pos: egui::Pos2) {
+            self.drag(pos, pos);
+        }
+
+        /// 色のボタン。上から順。
+        fn wells(&self) -> Vec<Rect> {
+            let wells = self.nodes.iter().filter(|n| n.0 == egui::Role::ColorWell);
+            let mut wells: Vec<Rect> = wells.map(|n| n.2).collect();
+            wells.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            wells
+        }
+
+        /// 色を選ぶ小窓の、赤の欄。小窓が出ていなければ None。
+        fn red(&self) -> Option<Rect> {
+            let found = self
+                .nodes
+                .iter()
+                .find(|n| n.0 == egui::Role::SpinButton && n.1.contains('R'));
+            found.map(|n| n.2)
+        }
+
+        /// 小窓の、色の面と帯。
+        fn sliders(&self) -> Vec<Rect> {
+            let wide = self
+                .nodes
+                .iter()
+                .filter(|n| n.0 == egui::Role::Unknown && n.2.width() == 275.0);
+            wide.map(|n| n.2).collect()
+        }
+
+        /// 始める前から変わった色。
+        fn changed(&self, now: &Settings) -> Vec<&'static str> {
+            let pairs = colors(now).into_iter().zip(&self.first);
+            pairs.filter(|(a, b)| a != *b).map(|(a, _)| a.0).collect()
+        }
+
+        /// 名前のある部品の真ん中。いくつかあれば、いちばん左のもの。
+        fn named(&self, key: &str) -> egui::Pos2 {
+            let name = self.i18n.tr(key);
+            let found = self.nodes.iter().filter(|n| n.1 == name);
+            let left = found.min_by(|a, b| a.2.left().total_cmp(&b.2.left()));
+            left.expect(key).2.center()
+        }
+    }
+
+    /// 切り取った所の色を変えて「透明にする」に戻し、適用してから、背景のページを見る。
+    #[test]
+    fn cut_color_does_not_reach_the_background() {
+        let mut d = Drive::new();
+        d.dialog.tab = Tab::Edit;
+        d.rest();
+        d.click(d.named("settings-cut-fill"));
+        d.click(d.wells()[0].center());
+        let area = d.sliders()[0];
+        d.drag(area.center(), area.center() + vec2(60.0, 40.0));
+        d.click(d.named("settings-cut-transparent"));
+        assert!(d.red().is_none());
+        d.click(d.named("settings-cut-transparent"));
+        d.click(d.named("button-apply"));
+        d.click(d.named("settings-tab-background"));
+        d.click(d.named("button-apply"));
+        assert!(d.current.edit.cut_transparent);
+        assert_eq!(d.changed(&d.current), ["cut_color"]);
+        assert_eq!(d.changed(&d.dialog.draft), ["cut_color"]);
+    }
+
+    /// 1つの色を変えても、小窓を出したままほかのページへ移っても、ほかの色は変わらない。
+    #[test]
+    fn colors_change_one_at_a_time() {
+        let pages = [Tab::Background, Tab::FileName, Tab::Edit, Tab::Manga];
+        let mut tried = 0;
+        for from in pages {
+            for to in pages.into_iter().filter(|to| *to != from) {
+                // ページを替えるのは、一覧を押すか、検索（小窓の外を押さない）。
+                for by_click in [true, false] {
+                    let mut at = 0;
+                    loop {
+                        let mut d = Drive::new();
+                        d.dialog.tab = from;
+                        d.rest();
+                        let Some(well) = d.wells().get(at).copied() else {
+                            break;
+                        };
+                        at += 1;
+                        d.click(well.center());
+                        let red = d.red().expect("picker");
+                        d.drag(red.center(), red.center() + vec2(60.0, 0.0));
+                        // 色の面と、色相などの帯。
+                        for p in d.sliders() {
+                            d.drag(p.left_center() + vec2(40.0, 0.0), p.center());
+                        }
+                        let one = d.changed(&d.dialog.draft);
+                        assert_eq!(one.len(), 1, "{from:?} {at}: {one:?}");
+                        if d.red().is_none() {
+                            d.click(d.wells()[at - 1].center());
+                        }
+                        let before = colors(&d.dialog.draft);
+                        if by_click {
+                            let pos = d.named(to.key());
+                            d.click(pos);
+                        } else {
+                            d.dialog.go(Target::Page(to, None));
+                            d.rest();
+                        }
+                        assert!(d.red().is_none(), "{from:?} -> {to:?} {by_click} {at}");
+                        for x in [red.center(), red.center() + vec2(40.0, 90.0)] {
+                            d.step(vec![egui::Event::PointerMoved(x)]);
+                        }
+                        d.rest();
+                        assert_eq!(before, colors(&d.dialog.draft), "{from:?} -> {to:?}");
+                        d.click(d.named("button-apply"));
+                        assert_eq!(d.changed(&d.current), one, "{from:?} -> {to:?}");
+                        tried += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(tried, 36);
     }
 }
