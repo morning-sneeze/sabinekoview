@@ -573,7 +573,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 
 ## キーとマウスの設定 {#input}
 
-{>menu-other>menu-other-keys}、または{>menu-other>menu-other-mouse}で開きます。
+{>menu-other>menu-other-input}で開きます。
 
 ### {=input-tab-keys} {#keys}
 
@@ -607,13 +607,13 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 
 ## 初期設定のキー {#default-keys}
 
-割り当ては、{>menu-other>menu-other-keys}で変更できます。`Num` で始まるものはテンキーで、NumLock がオンのときに使えます。Linux の Wayland では、テンキーの割り当ては使えません。
+割り当ては、{>menu-other>menu-other-input}の{>input-tab-keys}で変更できます。`Num` で始まるものはテンキーで、NumLock がオンのときに使えます。Linux の Wayland では、テンキーの割り当ては使えません。
 
 {keys}
 
 ## 初期設定のマウス操作 {#default-mouse}
 
-割り当ては、{>menu-other>menu-other-mouse}で変更できます。
+割り当ては、{>menu-other>menu-other-input}の{>input-tab-mouse}で変更できます。
 
 {mouse}
 

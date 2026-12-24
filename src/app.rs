@@ -3975,22 +3975,36 @@ impl SabiApp {
             }
             Menu::Wallpaper => self.wallpaper_items(ui, actions),
             Menu::Other => {
-                self.submenu(ui, Menu::Wallpaper, actions);
+                item(
+                    ui,
+                    actions,
+                    "menu-other-settings",
+                    Action::ShowSettings,
+                    true,
+                );
+                // キーの割り当てでは「キー設定」と「マウス設定」に分かれるが、開く画面は同じ。
+                // キーは、割り当てのあるほうを添える。
+                let keys = Action::ShowInput(InputTab::Keys);
+                let shortcut = [keys, Action::ShowInput(InputTab::Mouse)]
+                    .map(|a| self.keymap.label(a))
+                    .into_iter()
+                    .find(|label| !label.is_empty())
+                    .unwrap_or_default();
+                let input = egui::Button::new(t("menu-other-input")).shortcut_text(shortcut);
+                if ui.add(input).clicked() {
+                    actions.push(keys);
+                }
+                item(ui, actions, "menu-other-assoc", Action::ShowAssoc, true);
+                ui.separator();
                 self.submenu(ui, Menu::Theme, actions);
                 self.submenu(ui, Menu::Language, actions);
-                for (key, action) in [
-                    ("menu-other-settings", Action::ShowSettings),
-                    ("menu-other-keys", Action::ShowInput(InputTab::Keys)),
-                    ("menu-other-mouse", Action::ShowInput(InputTab::Mouse)),
-                    ("menu-other-assoc", Action::ShowAssoc),
-                    ("menu-help", Action::ShowHelp),
-                    ("menu-input-list", Action::ShowInputList),
-                    ("menu-other-about", Action::ShowAbout),
-                ] {
-                    if ui.add(button(key, action)).clicked() {
-                        actions.push(action);
-                    }
-                }
+                ui.separator();
+                self.submenu(ui, Menu::Wallpaper, actions);
+                ui.separator();
+                item(ui, actions, "menu-help", Action::ShowHelp, true);
+                item(ui, actions, "menu-input-list", Action::ShowInputList, true);
+                ui.separator();
+                item(ui, actions, "menu-other-about", Action::ShowAbout, true);
             }
             Menu::Theme => {
                 for (setting, key) in ThemeSetting::ALL {
