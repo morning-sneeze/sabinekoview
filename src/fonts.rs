@@ -11,6 +11,9 @@ use std::sync::Arc;
 use egui::epaint::text::Blob;
 use egui::{FontData, FontDefinitions, FontFamily};
 use fontdb::{Database, Family, Query, Source};
+use skrifa::MetadataProvider;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::raw::types::Tag;
 
 /// 欧文の基本フォント（最初に見つかった1つを使う）。
 const LATIN_UI: &[&str] = &[
@@ -125,6 +128,29 @@ fn map_file(path: &Path) -> Option<Blob> {
     }
 }
 
+/// 書き換えてよいフォントの写しを作り、`edit` で書き換える。システムのフォント（`path` がある）は
+/// 書き換えたところだけが複製される形で割り当てるので、大きなフォントでもメモリはほとんど増えない。
+/// どちらも元のファイルは変わらない。
+fn edited_copy(data: &FontData, path: Option<&Path>, edit: impl FnOnce(&mut [u8])) -> Blob {
+    let mapped = path.and_then(|p| {
+        let file = std::fs::File::open(p).ok()?;
+        // SAFETY: `map_file` と同じ。書き込みはこのアプリの中だけのもので、ファイルには届かない。
+        unsafe { memmap2::MmapOptions::new().map_copy(&file) }.ok()
+    });
+    match mapped {
+        // 位置は `data` の中身から調べてあるので、同じ中身のときだけ使う。
+        Some(mut map) if map.len() == data.bytes().len() => {
+            edit(&mut map);
+            Arc::new(map)
+        }
+        _ => {
+            let mut bytes = data.bytes().to_vec();
+            edit(&mut bytes);
+            Arc::new(bytes)
+        }
+    }
+}
+
 struct Loader {
     db: Database,
     cache: HashMap<PathBuf, Blob>,
@@ -132,6 +158,18 @@ struct Loader {
 
 impl Loader {
     fn face(&mut self, family: &str) -> Option<FontData> {
+        self.data(self.find(family)?)
+    }
+
+    /// フォントのファイルの場所。
+    fn path(&self, family: &str) -> Option<PathBuf> {
+        match self.db.face_source(self.find(family)?)?.0 {
+            Source::File(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn find(&self, family: &str) -> Option<fontdb::ID> {
         let query = Query {
             families: &[Family::Name(family)],
             ..Query::default()
@@ -146,7 +184,7 @@ impl Loader {
         {
             return None;
         }
-        self.data(id)
+        Some(id)
     }
 
     fn any_face(&mut self) -> Option<FontData> {
@@ -254,9 +292,9 @@ fn definitions(db: Database, user_font: &UserFont, quick: bool) -> (FontDefiniti
             None => report.user_font_error = Some(format!("{family}: not found")),
         }
     }
-    if let Some(n) = LATIN_UI.iter().find_map(|f| add(f, &mut defs, &mut report)) {
-        proportional.push(n);
-    }
+    let user_font_first = !proportional.is_empty();
+    let latin = LATIN_UI.iter().find_map(|f| add(f, &mut defs, &mut report));
+    proportional.extend(latin.clone());
     if let Some(n) = LATIN_MONO
         .iter()
         .find_map(|f| add(f, &mut defs, &mut report))
@@ -294,9 +332,117 @@ fn definitions(db: Database, user_font: &UserFont, quick: bool) -> (FontDefiniti
         monospace.push(name);
     }
 
+    // 既定のフォントの見え方は変えないよう、利用者が別のフォントを選んだときだけ直す。
+    if user_font_first && proportional.first() != latin.as_ref() {
+        let path = match (&user_font.file, &user_font.family) {
+            (Some(file), _) if proportional[0] == format!("user:{}", file.display()) => None,
+            (_, family) => family.as_deref().and_then(|f| loader.path(f)),
+        };
+        let height = latin.and_then(|n| row_height(defs.font_data.get(&n)?));
+        center_rows(&mut defs, &proportional, height, path.as_deref());
+    }
+
     defs.families.insert(FontFamily::Proportional, proportional);
     defs.families.insert(FontFamily::Monospace, monospace);
     (defs, report)
+}
+
+/// 文字が行の上下の中央に来るよう、先頭のフォントの上下の寸法を直す。行の高さは `height`
+/// （既定のフォントの行の高さ。文字の大きさを1とする）にそろえ、無ければフォントのものを使う。
+///
+/// 行の高さと文字を置く高さ（ベースライン）は、どちらも先頭のフォントの寸法で決まる。egui は行間（line gap）を
+/// 行の下だけに足すので、行間を持つフォントでは文字が上に寄り、ボタンや一覧の行も高くなる。上下の寸法が
+/// 文字と釣り合わないフォントも同じ。描く位置をずらす設定（`FontTweak::y_offset`）は、画素の境目に合わず
+/// 文字がにじむので使わない。
+fn center_rows(
+    defs: &mut FontDefinitions,
+    chain: &[String],
+    height: Option<f32>,
+    path: Option<&Path>,
+) {
+    let Some(center) = visual_center(defs, chain) else {
+        return;
+    };
+    let Some(font) = chain.first().and_then(|n| defs.font_data.get_mut(n)) else {
+        return;
+    };
+    let Some(height) = height.or_else(|| row_height(font)) else {
+        return;
+    };
+    if let Some(data) = with_centered_metrics(font, center, height, path) {
+        *font = Arc::new(data);
+    }
+}
+
+/// フォントが決める行の高さ（文字の大きさを1とする）。
+fn row_height(data: &FontData) -> Option<f32> {
+    let m = skrifa::FontRef::from_index(data.bytes(), data.index)
+        .ok()?
+        .metrics(Size::new(1.0), LocationRef::default());
+    let height = m.ascent - m.descent + m.leading;
+    (height > 0.0).then_some(height)
+}
+
+/// ベースラインから文字の中央までの高さ（文字の大きさを1とする）。欧文と漢字の中央の平均。
+/// 先頭のフォントに無い文字は、実際に描くのと同じく、後ろのフォントのものを使う。
+fn visual_center(defs: &FontDefinitions, chain: &[String]) -> Option<f32> {
+    let centers: Vec<f32> = ['H', '国']
+        .into_iter()
+        .filter_map(|c| {
+            chain
+                .iter()
+                .find_map(|n| glyph_center(defs.font_data.get(n)?, c))
+        })
+        .collect();
+    (!centers.is_empty()).then(|| centers.iter().sum::<f32>() / centers.len() as f32)
+}
+
+fn glyph_center(data: &FontData, c: char) -> Option<f32> {
+    let font = skrifa::FontRef::from_index(data.bytes(), data.index).ok()?;
+    let glyph = font.charmap().map(c).filter(|g| g.to_u32() != 0)?;
+    let (size, location) = (Size::new(1.0), LocationRef::default());
+    let bounds = font.glyph_metrics(size, location).bounds(glyph)?;
+    (bounds.y_max > bounds.y_min).then_some((bounds.y_max + bounds.y_min) / 2.0)
+}
+
+/// 行の高さが `height` で、`center` が行の中央に来る寸法に書き換えたフォント。元のファイルは変えない。
+fn with_centered_metrics(
+    data: &FontData,
+    center: f32,
+    height: f32,
+    path: Option<&Path>,
+) -> Option<FontData> {
+    let bytes = data.bytes();
+    let font = skrifa::FontRef::from_index(bytes, data.index).ok()?;
+    let units = f32::from(
+        font.metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em,
+    );
+    let height = (height * units).round();
+    let center = center * units;
+    let ascent = (height / 2.0 + center).round().clamp(0.0, height);
+    let values = [ascent, ascent - height, 0.0].map(|v| (v as i16).to_be_bytes());
+
+    // 上端・下端・行間は、どちらの表でも2バイトずつこの順に並ぶ。どちらが使われるかはフォントによる。
+    let base = bytes.as_ptr() as usize;
+    let places: Vec<usize> = [(b"hhea", 4), (b"OS/2", 68)]
+        .into_iter()
+        .filter_map(|(tag, offset)| {
+            let table = font.table_data(Tag::new(tag))?;
+            let table = table.as_bytes();
+            (table.len() >= offset + 6).then(|| table.as_ptr() as usize - base + offset)
+        })
+        .collect();
+
+    let blob = edited_copy(data, path, |bytes| {
+        for place in places {
+            bytes[place..place + 6].copy_from_slice(values.as_flattened());
+        }
+    });
+    Some(FontData {
+        font: blob,
+        ..data.clone()
+    })
 }
 
 #[cfg(test)]
@@ -316,6 +462,103 @@ mod tests {
                 quick.families[&family],
                 all.families[&family]
             );
+        }
+    }
+
+    /// 指定した上下の寸法を持つフォントファイルを、OS のフォントから作る。
+    fn font_file(dir: &Path, [ascent, descent, gap]: [i16; 3]) -> PathBuf {
+        let (defs, _) = build_font_definitions(&UserFont::default());
+        let data = &defs.font_data[&defs.families[&FontFamily::Proportional][0]];
+        let mut bytes = data.bytes().to_vec();
+        let font = skrifa::FontRef::from_index(data.bytes(), data.index).unwrap();
+        for (tag, offset) in [(b"hhea", 4), (b"OS/2", 68)] {
+            let table = font.table_data(Tag::new(tag)).unwrap();
+            let at = table.as_bytes().as_ptr() as usize - data.bytes().as_ptr() as usize + offset;
+            let values = [ascent, descent, gap].map(i16::to_be_bytes);
+            bytes[at..at + 6].copy_from_slice(values.as_flattened());
+        }
+        let path = dir.join(format!("{ascent}_{descent}_{gap}.ttf"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn metrics(data: &FontData) -> skrifa::metrics::Metrics {
+        skrifa::FontRef::from_index(data.bytes(), data.index)
+            .unwrap()
+            .metrics(Size::new(1.0), LocationRef::default())
+    }
+
+    /// 行の中央と、文字の中央との差（文字の大きさを1とする）と、行の高さ。
+    fn off_center(defs: &FontDefinitions) -> (f32, f32) {
+        let chain = &defs.families[&FontFamily::Proportional];
+        let m = metrics(&defs.font_data[&chain[0]]);
+        assert_eq!(m.leading, 0.0);
+        let row = (m.ascent + m.descent) / 2.0;
+        (
+            row - visual_center(defs, chain).unwrap(),
+            m.ascent - m.descent,
+        )
+    }
+
+    #[test]
+    fn text_of_the_chosen_font_is_centered_in_the_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let (default, _) = build_font_definitions(&UserFont::default());
+        let first = &default.families[&FontFamily::Proportional][0];
+        let default_height = row_height(&default.font_data[first]).unwrap();
+        // 行間が大きいもの、上に偏ったもの、下に偏ったもの。
+        for values in [[1800, -250, 1000], [2600, -100, 0], [1500, -1200, 0]] {
+            let path = font_file(dir.path(), values);
+            let before = std::fs::read(&path).unwrap();
+            let user = UserFont {
+                file: Some(path.clone()),
+                family: None,
+            };
+            let (defs, report) = build_font_definitions(&user);
+            assert_eq!(report.user_font_error, None);
+            let (off, height) = off_center(&defs);
+            assert!(off.abs() < 0.002, "{values:?}: {off}");
+
+            // 行の高さは既定のフォントと同じで、元のファイルは変わらない。
+            assert!(
+                (height - default_height).abs() < 0.002,
+                "{height} / {default_height}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn chosen_system_fonts_are_centered_and_the_default_is_untouched() {
+        let (default, report) = build_font_definitions(&UserFont::default());
+        for family in report.used_families {
+            let user = UserFont {
+                file: None,
+                family: Some(family.clone()),
+            };
+            let (defs, _) = build_font_definitions(&user);
+            // 既定の欧文のフォントを名前で選んだときは、既定の見え方と同じ。
+            if defs.families[&FontFamily::Proportional][0]
+                == default.families[&FontFamily::Proportional][0]
+            {
+                continue;
+            }
+            let (off, _) = off_center(&defs);
+            assert!(off.abs() < 0.002, "{family}: {off}");
+        }
+        // 既定の並びでは、どのフォントもファイルのまま使う。
+        let mut db = Database::new();
+        db.load_system_fonts();
+        let mut loader = Loader {
+            db,
+            cache: HashMap::new(),
+        };
+        for (name, data) in &default.font_data {
+            if let Some(family) = name.strip_prefix("system:")
+                && let Some(original) = loader.face(family)
+            {
+                assert!(original.bytes() == data.bytes(), "{name}");
+            }
         }
     }
 }
