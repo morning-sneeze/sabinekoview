@@ -6,13 +6,13 @@ use crate::apps_dialog::AppsDialog;
 use crate::command::{NameKind, Transfer};
 use crate::file_dialogs::{
     Confirm, ConfirmOutcome, RenameDialog, RenameOutcome, TransferDialog, TransferOutcome,
-    failure_text,
+    failure_text, name_of,
 };
 use crate::file_list::Renamed;
 use crate::file_ops::{self, Done, Failure, FileOps, Job, Kind};
 use crate::launch;
 use crate::pick::{Picker, Purpose};
-use crate::settings::TransferSettings;
+use crate::settings::{SameName, TransferSettings};
 use crate::source;
 
 /// ファイル操作の、画面の側の状態。
@@ -203,7 +203,7 @@ impl SabiApp {
                     kind,
                     path,
                     dir: PathBuf::new(),
-                    overwrite: false,
+                    same_name: SameName::Ask,
                 };
                 if confirm {
                     self.files.confirm = Some(Confirm::delete(job));
@@ -240,7 +240,7 @@ impl SabiApp {
     }
 
     fn start_transfer(&mut self, ctx: &egui::Context, kind: Transfer, path: PathBuf, dir: PathBuf) {
-        let overwrite = !settings_of(&mut self.settings, kind).confirm;
+        let same_name = settings_of(&mut self.settings, kind).same_name;
         let kind = match kind {
             Transfer::Move => Kind::Move,
             Transfer::Copy => Kind::Copy,
@@ -249,7 +249,7 @@ impl SabiApp {
             kind,
             path,
             dir,
-            overwrite,
+            same_name,
         };
         self.start_job(ctx, job);
     }
@@ -297,7 +297,7 @@ impl SabiApp {
             dialog.busy = false;
         }
         match result {
-            Ok(()) => {
+            Ok(target) => {
                 if in_dialog {
                     self.close_transfer();
                 }
@@ -305,17 +305,23 @@ impl SabiApp {
                     self.remove_from_list(ctx, &job.path);
                 }
                 if job.kind == Kind::Move
-                    && let Some(name) = job.path.file_name()
+                    && let Some(target) = &target
                 {
-                    self.move_bookmark(ctx, &job.path, &job.dir.join(name));
+                    self.move_bookmark(ctx, &job.path, target);
                 }
-                let key = match job.kind {
-                    Kind::Move => "files-moved",
-                    Kind::Copy => "files-copied",
-                    Kind::Trash | Kind::Delete => return,
+                let Some(target) = target else {
+                    return;
                 };
+                let renamed = target.file_name() != job.path.file_name();
+                let key = match (job.kind, renamed) {
+                    (Kind::Move, false) => "files-moved",
+                    (Kind::Move, true) => "files-moved-as",
+                    (_, false) => "files-copied",
+                    (_, true) => "files-copied-as",
+                };
+                let name = name_of(&target);
                 let folder = job.dir.file_name().unwrap_or(job.dir.as_os_str());
-                let args = [("folder", &*folder.to_string_lossy())];
+                let args = [("folder", &*folder.to_string_lossy()), ("name", &name)];
                 self.show_toast(ctx, self.i18n.tr_args(key, &args));
             }
             Err(Failure::Exists(target)) if self.files.confirm.is_none() => {
@@ -469,7 +475,11 @@ impl SabiApp {
             match confirm.show(ctx, &self.i18n) {
                 ConfirmOutcome::Open => self.files.confirm = Some(confirm),
                 ConfirmOutcome::Close => {}
-                ConfirmOutcome::Go => {
+                outcome @ (ConfirmOutcome::Go | ConfirmOutcome::Rename) => {
+                    let same_name = match outcome {
+                        ConfirmOutcome::Rename => SameName::Rename,
+                        _ => SameName::Overwrite,
+                    };
                     let job = match confirm {
                         Confirm::Delete { job, dont_ask, .. } => {
                             if dont_ask {
@@ -482,13 +492,7 @@ impl SabiApp {
                     if let Some(dialog) = &mut self.files.transfer {
                         dialog.busy = true;
                     }
-                    self.start_job(
-                        ctx,
-                        Job {
-                            overwrite: true,
-                            ..job
-                        },
-                    );
+                    self.start_job(ctx, Job { same_name, ..job });
                 }
             }
             return;
@@ -522,7 +526,7 @@ impl SabiApp {
                 dialog.busy = true;
                 dialog.error = None;
                 let (kind, path) = (dialog.kind, dialog.path.clone());
-                settings_of(&mut self.settings, kind).confirm = dialog.draft.confirm;
+                settings_of(&mut self.settings, kind).same_name = dialog.draft.same_name;
                 self.start_transfer(ctx, kind, path, dir);
             }
         }
