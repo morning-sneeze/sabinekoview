@@ -696,12 +696,13 @@ If you did not open the file from Explorer, the order selected in {>menu-list>me
 
 ## Differences between Windows and Linux {#os-differences}
 
-These are the main features that work differently, or have different settings, on Windows and Linux.
+These are the supported systems and the main features that work differently, or have different settings, on Windows and Linux.
 
 <div class="os">
 
 | Feature | Windows | Linux |
 | --- | --- | --- |
+| Supported systems | Windows 11 (64-bit). Windows 10 is not supported and has not been tested. | 64-bit (x86_64) systems with glibc 2.35 or later, such as Ubuntu 22.04, Linux Mint 21, Debian 12, or later versions of these. |
 | [Sort order](#sort) | {>menu-sort-explorer} is available. | {>menu-sort-explorer} is not available. |
 | [Files included in the list](#settings-list) | You can choose whether to include hidden files, system files, and protected operating system files. | You can choose only for hidden files. Names that start with “.” are treated as hidden. |
 | [Deleting files that cannot go to the trash](#files) | You can delete them permanently after a confirmation. | The reason is shown and the files are not deleted. |
@@ -712,7 +713,7 @@ These are the main features that work differently, or have different settings, o
 | [Setting the wallpaper](#wallpaper) | You can choose the position of the image. | Available on Cinnamon, MATE, and desktop environments that let apps set the wallpaper. Some desktop environments do not let you choose the position. |
 | [Removing the wallpaper](#wallpaper) | Available. | Available on Cinnamon and MATE. |
 | [Print](#print) | Set the printer, paper, orientation, and number of copies in the print window. | Set the paper and orientation in the print window, and the printer and number of copies in the next window. If the next window is not available, a PDF is created and opened. |
-| Title bar color | On Windows 11, it matches the theme of the app. | It follows the settings of the desktop environment. |
+| Title bar color | It matches the theme of the app. | It follows the settings of the desktop environment. |
 | [Pinch on a touchpad](#zoom) | Zooms in and out. | Not available. Hold down Ctrl and turn the wheel instead. |
 
 </div>
@@ -722,7 +723,7 @@ These are the main features that work differently, or have different settings, o
 
 ## About this software {#about}
 
-{app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
+{app} is an image viewer for going through the images in folders and archives. It runs on Windows 11 and Linux.
 
 {app} is independently developed software whose controls are modeled on those of the image viewer MassiGra. It is not affiliated with, associated with, or endorsed by the author of MassiGra. Do not send inquiries about {app} to the author of MassiGra.
 
