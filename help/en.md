@@ -533,7 +533,7 @@ These settings are for the file name shown over the image in full screen, or whe
 | --- | --- |
 | {=settings-files-delete} | You can restore files from the trash. You cannot restore files that were deleted permanently. |
 | {=settings-files-confirm} | Turn these off to save steps when you sort many files. |
-| {=settings-files-same-name} | For moving and for copying, choose whether to ask, rename and keep both, or overwrite without asking. This also applies to the registered folders. |
+| {=settings-files-same-name} | For moving and for copying, choose whether to ask in a dialog, rename and keep both, or overwrite without asking. This also applies to the registered folders. |
 | {=settings-files-next-after-removal} | Lets you continue sorting while you view the images. If this is off, the image that you deleted or moved stays on the screen. |
 | {=settings-files-sort-after-rename} | If this is off, the file keeps its position until the list is refreshed. |
 
