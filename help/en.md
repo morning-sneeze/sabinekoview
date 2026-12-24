@@ -592,7 +592,7 @@ If registered apps, folders, or fonts are not found on the computer, they are li
 
 ## Key and mouse settings {#input}
 
-Choose {>menu-other>menu-other-keys} or {>menu-other>menu-other-mouse}.
+Choose {>menu-other>menu-other-input}.
 
 ### {=input-tab-keys} {#keys}
 
@@ -626,13 +626,13 @@ Choose {>menu-other>menu-other-keys} or {>menu-other>menu-other-mouse}.
 
 ## Default keys {#default-keys}
 
-You can change them in {>menu-other>menu-other-keys}. Names that start with `Num` are keys on the numeric keypad, which work when NumLock is on. On Linux with Wayland, the numeric keypad keys are not available.
+You can change them on the {>input-tab-keys} page of {>menu-other>menu-other-input}. Names that start with `Num` are keys on the numeric keypad, which work when NumLock is on. On Linux with Wayland, the numeric keypad keys are not available.
 
 {keys}
 
 ## Default mouse actions {#default-mouse}
 
-You can change them in {>menu-other>menu-other-mouse}.
+You can change them on the {>input-tab-mouse} page of {>menu-other>menu-other-input}.
 
 {mouse}
 
