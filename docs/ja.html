@@ -4,18 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SabiNekoView のヘルプ</title>
+<script>
+try {
+  var theme = localStorage.getItem("help-theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+} catch (e) {}
+</script>
 <style>
+/* 色は light-dark(明るい配色, 暗い配色)。ふだんは OS の設定に合わせ、ページで選んだらそれを使う。 */
 :root {
   color-scheme: light dark;
-  --back: #fffdfa; --side: #f6f1ea; --text: #2b2527; --soft: #6a5c57; --line: #e2d9cf;
-  --link: #8c4a1f; --chip: #f3ece3; --chip-line: #d9cdc0; --note: #fbf3e6; --bar: #c98a4b;
+  --back: light-dark(#fffdfa, #1b1a1a); --side: light-dark(#f6f1ea, #242021);
+  --text: light-dark(#2b2527, #e6ddd5); --soft: light-dark(#6a5c57, #b8aba3);
+  --line: light-dark(#e2d9cf, #3d3536); --link: light-dark(#8c4a1f, #f0a872);
+  --chip: light-dark(#f3ece3, #322b2c); --chip-line: light-dark(#d9cdc0, #574b4a);
+  --note: light-dark(#fbf3e6, #2b2421); --bar: #c98a4b;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --back: #1b1a1a; --side: #242021; --text: #e6ddd5; --soft: #b8aba3; --line: #3d3536;
-    --link: #f0a872; --chip: #322b2c; --chip-line: #574b4a; --note: #2b2421; --bar: #c98a4b;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 1.5rem; }
 body {
@@ -43,6 +49,12 @@ nav {
   position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
   padding: 1.5rem 1rem 3rem 1.25rem; background: var(--side); border-right: 1px solid var(--line);
   font-size: .9rem; line-height: 1.5;
+}
+.theme { display: flex; align-items: center; gap: .6rem; padding: 0 .75rem 1rem; color: var(--soft); }
+.theme[hidden] { display: none; }
+.theme select {
+  flex: 1; min-width: 0; max-width: 16rem; padding: .3rem .4rem; border: 1px solid var(--soft); border-radius: 6px;
+  background: var(--back); color: var(--text); font: inherit;
 }
 summary { font-weight: 600; color: var(--soft); padding: 0 .75rem .5rem; }
 nav ol { list-style: none; margin: 0; padding: 0; }
@@ -104,6 +116,7 @@ blockquote strong:first-child { display: block; }
   main > table td, main > table td:first-child { width: auto; padding: 0; border: 0; }
 }
 @media print {
+  :root, :root[data-theme] { color-scheme: light; }
   body { display: block; }
   nav, .other { display: none; }
   main { max-width: none; padding: 0; }
@@ -119,6 +132,11 @@ blockquote strong:first-child { display: block; }
 <a class="other" href="en.html" lang="en" hidden>English</a>
 </header>
 <nav aria-label="目次">
+<label class="theme" hidden>配色<select>
+<option value="">OSの設定に合わせる</option>
+<option value="light">ライト</option>
+<option value="dark">ダーク</option>
+</select></label>
 <details open>
 <summary>目次</summary>
 <ol>
@@ -387,6 +405,7 @@ blockquote strong:first-child { display: block; }
 <tr><td>ダーク</td><td>暗い灰色の配色です。初期設定ではこれが選ばれています。</td></tr>
 <tr><td>SabiNeko</td><td>サビ猫の黒と茶色をもとにした、暗い配色です。画像を開いていないときは猫が表示され、選んだ項目には肉球の印が付きます。</td></tr>
 </tbody></table>
+<p>このヘルプの配色は、目次の上の<span class="ui">配色</span>で選べます。アプリの配色とは別に設定されます。</p>
 <p>表示言語は、<span class="ui">その他<i>›</i>表示言語</span>で、日本語と英語から選べます。</p>
 <h2 id="files">ファイルを操作する</h2>
 <p>表示中のファイルの名前の変更、移動、コピー、削除は、<span class="ui">ファイル</span>メニューにあります。</p>
@@ -919,6 +938,17 @@ blockquote strong:first-child { display: block; }
 (function () {
   // もう一方の言語へのリンクは、公開したページでだけ出す。
   document.querySelector(".other").hidden = !location.protocol.startsWith("http");
+
+  // 配色を選ぶ欄。選んだものはブラウザーが覚える（覚えられない環境では、その間だけ使う）。
+  var theme = document.querySelector(".theme");
+  var select = theme.querySelector("select");
+  theme.hidden = false;
+  select.value = document.documentElement.dataset.theme || "";
+  select.addEventListener("change", function () {
+    if (select.value) document.documentElement.dataset.theme = select.value;
+    else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem("help-theme", select.value); } catch (e) {}
+  });
 
   // タブのアイコンは、見出しの絵と同じものを使う。
   var icon = document.createElement("link");

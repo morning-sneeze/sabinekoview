@@ -237,6 +237,8 @@ The title bar shows these states together with the file name.
 | {=theme-dark} | Dark gray colors. This is the default. |
 | {=theme-sabineko} | Dark colors based on the black and brown of a tortoiseshell cat. A cat appears when no image is open, and selected items have a paw mark. |
 
+To change the colors of this help page, use {>menu-other-theme} above the contents. This setting is separate from the theme of the app.
+
 To change the display language, choose Japanese or English in {>menu-other>menu-other-language}.
 
 ## Work with files {#files}

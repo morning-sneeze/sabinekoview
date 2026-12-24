@@ -316,6 +316,12 @@ mod tests {
 
     const STYLE: &str = include_str!("../help/style.css");
     const SCRIPT: &str = include_str!("../help/page.js");
+    /// 前に選んだ配色にする。ほかの配色が一瞬見えないよう、ページを描く前に動かす。
+    const THEME: &str = r#"try {
+  var theme = localStorage.getItem("help-theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+} catch (e) {}
+"#;
     const ICON: &str = include_str!("../assets/icon.svg");
 
     /// 記号を文字参照にして、Markdown や HTML の記号として読まれないようにする。
@@ -465,14 +471,19 @@ mod tests {
         let script = SCRIPT.replace("\r\n", "\n");
         let icon = icon();
         let toc = i18n.tr("help-page-contents");
+        let [theme, os, light, dark] =
+            ["menu-other-theme", "theme-os", "theme-light", "theme-dark"].map(|k| i18n.tr(k));
         // もう一方の言語へは、公開したページでだけ移れる（手元に書き出すのは1つだけのため）。
         format!(
             "<!DOCTYPE html>\n<html lang=\"{code}\">\n<head>\n<meta charset=\"utf-8\">\n\
              <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-             <title>{title}</title>\n<style>\n{style}</style>\n</head>\n<body>\n<header>\n\
+             <title>{title}</title>\n<script>\n{THEME}</script>\n<style>\n{style}</style>\n</head>\n<body>\n<header>\n\
              <img class=\"icon\" alt=\"\" src=\"{icon}\">\n<h1>{title}</h1>\n\
              <a class=\"other\" href=\"{other}.html\" lang=\"{other}\" hidden>{other_name}</a>\n\
-             </header>\n<nav aria-label=\"{toc}\">\n<details open>\n<summary>{toc}</summary>\n\
+             </header>\n<nav aria-label=\"{toc}\">\n\
+             <label class=\"theme\" hidden>{theme}<select>\n<option value=\"\">{os}</option>\n\
+             <option value=\"light\">{light}</option>\n<option value=\"dark\">{dark}</option>\n\
+             </select></label>\n<details open>\n<summary>{toc}</summary>\n\
              <ol>\n{contents}</ol>\n</details>\n</nav>\n<main>\n{body}</main>\n\
              <script>\n{script}</script>\n</body>\n</html>\n"
         )

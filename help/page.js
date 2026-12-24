@@ -2,6 +2,17 @@
   // もう一方の言語へのリンクは、公開したページでだけ出す。
   document.querySelector(".other").hidden = !location.protocol.startsWith("http");
 
+  // 配色を選ぶ欄。選んだものはブラウザーが覚える（覚えられない環境では、その間だけ使う）。
+  var theme = document.querySelector(".theme");
+  var select = theme.querySelector("select");
+  theme.hidden = false;
+  select.value = document.documentElement.dataset.theme || "";
+  select.addEventListener("change", function () {
+    if (select.value) document.documentElement.dataset.theme = select.value;
+    else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem("help-theme", select.value); } catch (e) {}
+  });
+
   // タブのアイコンは、見出しの絵と同じものを使う。
   var icon = document.createElement("link");
   icon.rel = "icon";
