@@ -659,19 +659,19 @@ Some desktop environments do not let apps choose the position of the image or re
 <tr><td>Font file</td><td>The path of a font file, for a font that is not installed in the OS. This is used before <span class="ui">System font</span>.</td></tr>
 </tbody></table>
 <h3 id="settings-transfer">Export and import</h3>
-<p>You can save the settings to a file to use them on another computer or to keep as a backup.</p>
+<p>You can save the settings to a file to move them to another computer or to use as a backup.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Export settings</td><td>Saves the current settings to a file. If you have bookmarks, you can choose whether to include them. The file also contains the key and mouse settings and the registered apps and folders. Changes are not included until you click <span class="ui">Apply</span>.</td></tr>
-<tr><td>Import settings</td><td>Choose an exported file to replace all current settings. They take effect immediately. If the file has bookmarks, you can choose whether to import them too. They are added after your current ones. If an image already has a bookmark, your current one is kept. You can also choose <code>sabinekoview.toml</code> from another location.</td></tr>
-<tr><td>Restore the settings before the import</td><td>Goes back to the settings just before the last import. Bookmarks added by the import are removed, but bookmarks you added yourself are kept. This is not available if you have never imported settings.</td></tr>
+<tr><td>Export settings</td><td>Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. If you have bookmarks, you choose whether to include them. Changes are not included until you click <span class="ui">Apply</span>.</td></tr>
+<tr><td>Import settings</td><td>Replaces all current settings with those in the selected file. The change takes effect immediately. You can also select <code>sabinekoview.toml</code> from another location. If the file contains bookmarks, you choose whether to import them. They are added to the end of the current list. Bookmarks with a path that is already bookmarked are not added.</td></tr>
+<tr><td>Restore the settings before the import</td><td>Restores the settings from just before the last import. Bookmarks added by the import are removed. Bookmarks that you added after the import are not removed. This is not available if you have never imported settings.</td></tr>
 </tbody></table>
-<p>The exported file does not contain the following, and an import does not change them.</p>
+<p>The exported file does not contain the following items, and an import does not change them.</p>
 <ul>
 <li>Recent files, and the folders you last saved, moved, or copied to</li>
 <li>The position and size of the window</li>
 </ul>
-<p>If you give the file to someone else, export it without bookmarks to leave out the names and locations of bookmarked images. The locations of registered apps, folders, and font files are included even without bookmarks.</p>
-<p>If registered apps, folders, or fonts are not found on this computer, they are listed after the import.</p>
+<p>If you include bookmarks, the exported file contains image file names and folder paths. The paths of registered apps, folders, and font files are included even without bookmarks. Be careful when sharing the file.</p>
+<p>If registered apps, folders, or fonts are not found on the computer, they are listed after the import.</p>
 <h2 id="input">Key and mouse settings</h2>
 <p>Choose <span class="ui">Other<i>›</i>Keys</span> or <span class="ui">Other<i>›</i>Mouse</span>.</p>
 <h3 id="keys">Keys</h3>

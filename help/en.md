@@ -573,22 +573,22 @@ These settings are for the file name shown over the image in full screen, or whe
 
 ### {=settings-tab-transfer} {#settings-transfer}
 
-You can save the settings to a file to use them on another computer or to keep as a backup.
+You can save the settings to a file to move them to another computer or to use as a backup.
 
 | Item | Description |
 | --- | --- |
-| {=settings-export-button} | Saves the current settings to a file. If you have bookmarks, you can choose whether to include them. The file also contains the key and mouse settings and the registered apps and folders. Changes are not included until you click {>button-apply}. |
-| {=settings-import-button} | Choose an exported file to replace all current settings. They take effect immediately. If the file has bookmarks, you can choose whether to import them too. They are added after your current ones. If an image already has a bookmark, your current one is kept. You can also choose `{id}.toml` from another location. |
-| {=settings-restore-button} | Goes back to the settings just before the last import. Bookmarks added by the import are removed, but bookmarks you added yourself are kept. This is not available if you have never imported settings. |
+| {=settings-export-button} | Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. If you have bookmarks, you choose whether to include them. Changes are not included until you click {>button-apply}. |
+| {=settings-import-button} | Replaces all current settings with those in the selected file. The change takes effect immediately. You can also select `{id}.toml` from another location. If the file contains bookmarks, you choose whether to import them. They are added to the end of the current list. Bookmarks with a path that is already bookmarked are not added. |
+| {=settings-restore-button} | Restores the settings from just before the last import. Bookmarks added by the import are removed. Bookmarks that you added after the import are not removed. This is not available if you have never imported settings. |
 
-The exported file does not contain the following, and an import does not change them.
+The exported file does not contain the following items, and an import does not change them.
 
 - Recent files, and the folders you last saved, moved, or copied to
 - The position and size of the window
 
-If you give the file to someone else, export it without bookmarks to leave out the names and locations of bookmarked images. The locations of registered apps, folders, and font files are included even without bookmarks.
+If you include bookmarks, the exported file contains image file names and folder paths. The paths of registered apps, folders, and font files are included even without bookmarks. Be careful when sharing the file.
 
-If registered apps, folders, or fonts are not found on this computer, they are listed after the import.
+If registered apps, folders, or fonts are not found on the computer, they are listed after the import.
 
 ## Key and mouse settings {#input}
 
