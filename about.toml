@@ -1,4 +1,4 @@
-# 使っている部品のライセンスの一覧（THIRD-PARTY-LICENSES.md）を作る cargo-about の設定。
+# 使用している部品のライセンスの一覧（THIRD-PARTY-LICENSES.md）を作る cargo-about の設定。
 # 作り直すとき：cargo about generate about.hbs -o THIRD-PARTY-LICENSES.md
 # 許すライセンスは deny.toml とそろえる。
 accepted = [
@@ -14,7 +14,7 @@ accepted = [
     "BSL-1.0",
     "CC0-1.0",
     "bzip2-1.0.6",
-    # JPEG の保存に使う jpeg-encoder（許諾の条件として、使っていることを THIRD-PARTY-LICENSES.md に入れる）。
+    # JPEG の保存に使う jpeg-encoder（許諾の条件として、使用していることを THIRD-PARTY-LICENSES.md に入れる）。
     "IJG",
 ]
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]

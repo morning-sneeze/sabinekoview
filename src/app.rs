@@ -111,7 +111,7 @@ pub const DIALOG_MARGINS: egui::Vec2 = egui::vec2(
 const DIALOG_SPACING: f32 = 8.0;
 /// 関連付けのダイアログの幅（論理ピクセル）。
 const ASSOC_DIALOG_WIDTH: f32 = 400.0;
-/// バージョン情報の幅。フォントの名前の並びは、この幅で折り返す。
+/// バージョン情報の幅の上限。長い知らせは、この幅で折り返す。
 const ABOUT_DIALOG_WIDTH: f32 = 360.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。中身は [`dialog_body`] か
@@ -576,8 +576,6 @@ pub struct SabiApp {
     /// そのうち、選んだフォントが使えないことの警告。
     font_warning: Option<String>,
 
-    /// 使っているOSのフォント（バージョン情報に出す）。
-    font_families: Vec<String>,
     /// 残りのフォントを裏で読んでいるスレッドからの受け取り口。読み終えたら None。
     all_fonts: Option<Receiver<FontSet>>,
     all_fonts_started: bool,
@@ -593,8 +591,9 @@ pub struct SabiApp {
     about_open: bool,
     list_dialog: Option<ListDialog>,
     help_error: Arc<Mutex<Option<String>>>,
-    /// 設定のフォルダーを開けなかった理由（バージョン情報に出す）。別のスレッドから書く。
-    about_error: Arc<Mutex<Option<String>>>,
+    /// リンクや設定のフォルダーを開けなかったときの、文のキーと理由（バージョン情報に出す）。
+    /// 別のスレッドから書く。
+    about_error: Arc<Mutex<Option<(&'static str, String)>>>,
     settings_dialog: Option<SettingsDialog>,
     title: String,
     wheel_accum: f32,
@@ -747,7 +746,6 @@ impl SabiApp {
             error: None,
             warnings,
             font_warning: report.user_font_error,
-            font_families: report.used_families,
             all_fonts: None,
             all_fonts_started: false,
             fullscreen: false,
@@ -796,7 +794,6 @@ impl SabiApp {
             match rx.try_recv() {
                 Ok((defs, report)) => {
                     ctx.set_fonts(defs);
-                    self.font_families = report.used_families;
                     // 前に選んでいたフォントの警告は、もう要らない。
                     let old = std::mem::replace(&mut self.font_warning, report.user_font_error);
                     self.warnings.retain(|w| Some(w) != old.as_ref());
@@ -5049,51 +5046,71 @@ impl SabiApp {
     }
 
     fn about_window(&mut self, ctx: &egui::Context) {
-        let text = self.i18n.tr_args(
-            "about-text",
-            &[
-                ("app", app_info::APP_NAME),
-                ("version", app_info::APP_VERSION),
-            ],
-        );
-        egui::Window::new(self.i18n.tr("menu-other-about"))
-            .open(&mut self.about_open)
-            .collapsible(false)
-            .resizable(false)
-            .auto_sized()
-            .frame(dialog_frame(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(
-                ctx,
-                dialog_body(|ui| {
-                    ui.set_max_width(ABOUT_DIALOG_WIDTH);
-                    ui.label(text);
-                    // 場所そのものは出さない（画面の画像を人に見せたとき、ユーザー名などが見えるため）。
-                    if let Some(dir) = self.settings_path.as_deref().and_then(Path::parent) {
-                        ui.add_space(DIALOG_SPACING);
-                        if ui
-                            .button(self.i18n.tr("about-open-settings-folder"))
-                            .clicked()
-                        {
-                            *self.about_error.lock().unwrap() = None;
-                            let (error, ctx) = (self.about_error.clone(), ctx.clone());
-                            os_open::open_folder(dir, move |e| {
-                                *error.lock().unwrap() = Some(e);
-                                ctx.request_repaint();
-                            });
-                        }
-                        if let Some(e) = &*self.about_error.lock().unwrap() {
-                            let text = self
-                                .i18n
-                                .tr_args("about-open-folder-error", &[("reason", e)]);
-                            theme::warn_label(ui, text);
-                        }
-                        ui.add_space(DIALOG_SPACING);
-                    }
-                    ui.separator();
-                    ui.small(self.font_families.join(", "));
-                }),
-            );
+        if !self.about_open {
+            return;
+        }
+        let t = |key: &str| self.i18n.tr(key);
+        let about = [
+            ("app", app_info::APP_NAME),
+            ("version", app_info::APP_VERSION),
+        ];
+        let settings_dir = self.settings_path.as_deref().and_then(Path::parent);
+        let mut url = None;
+        let mut open_folder = false;
+        let open = dialog::show(ctx, &self.i18n, t("menu-other-about"), None, |ui| {
+            ui.set_max_width(ABOUT_DIALOG_WIDTH);
+            ui.label(self.i18n.tr_args("about-text", &about));
+            ui.add_space(DIALOG_SPACING);
+            let mut link = |ui: &mut egui::Ui, text: String, target: &'static str| {
+                if ui.link(text).on_hover_text(target).clicked() {
+                    url = Some(target);
+                }
+            };
+            ui.scope(|ui| {
+                // ライセンスの行だけが高くならないよう、行の高さを文字に合わせ、間隔でそろえる。
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.spacing_mut().item_spacing.y = DIALOG_SPACING;
+                ui.horizontal(|ui| {
+                    ui.label(t("about-license"));
+                    let name = app_info::LICENSE_NAME.to_owned();
+                    link(ui, name, app_info::LICENSE_URL);
+                });
+                for (key, target) in [
+                    ("about-third-party", app_info::THIRD_PARTY_LICENSES_URL),
+                    ("about-help", app_info::HELP_URL),
+                    ("about-repository", app_info::REPOSITORY_URL),
+                ] {
+                    link(ui, t(key), target);
+                }
+            });
+            // 場所そのものは出さない（画面の画像を人に見せたとき、ユーザー名などが見えるため）。
+            if settings_dir.is_some() {
+                ui.add_space(DIALOG_SPACING);
+                open_folder = ui.button(t("about-open-settings-folder")).clicked();
+            }
+            if let Some((key, reason)) = &*self.about_error.lock().unwrap() {
+                theme::warn_label(ui, self.i18n.tr_args(key, &[("reason", reason)]));
+            }
+        });
+        self.about_open = open;
+
+        if url.is_none() && !open_folder {
+            return;
+        }
+        *self.about_error.lock().unwrap() = None;
+        let on_error = |key: &'static str| {
+            let (error, ctx) = (self.about_error.clone(), ctx.clone());
+            move |e: String| {
+                *error.lock().unwrap() = Some((key, e));
+                ctx.request_repaint();
+            }
+        };
+        if let Some(url) = url {
+            os_open::open_url(url, on_error("about-open-link-error"));
+        }
+        if let Some(dir) = settings_dir.filter(|_| open_folder) {
+            os_open::open_folder(dir, on_error("about-open-folder-error"));
+        }
     }
 }
 

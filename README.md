@@ -152,6 +152,6 @@ CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開�
 
 MIT（[LICENSE](LICENSE)）
 
-使っている部品の著作権とライセンスは [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にあります。
+使用している部品の著作権とライセンスは [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にあります。
 実行ファイルを配るときは、この2つのファイルを必ず添えてください。
 依存を変えたら `cargo about generate about.hbs -o THIRD-PARTY-LICENSES.md` で作り直します。

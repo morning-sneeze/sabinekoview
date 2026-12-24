@@ -10,6 +10,22 @@ pub const APP_ID: &str = "sabinekoview";
 /// バージョン（Cargo.toml から取る）。
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// リポジトリのページ（Cargo.toml の `repository` から取る）。
+pub const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
+
+/// ヘルプのページ（docs/ を GitHub Pages で公開したもの。ブラウザーの言語に合わせて切り替わる）。
+pub const HELP_URL: &str = "https://morning-sneeze.github.io/sabinekoview/";
+
+/// ライセンスの種類（Cargo.toml から取る）と、その全文。
+pub const LICENSE_NAME: &str = env!("CARGO_PKG_LICENSE");
+pub const LICENSE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/LICENSE");
+
+/// 使用しているソフトウェアのライセンスの一覧。
+pub const THIRD_PARTY_LICENSES_URL: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/main/THIRD-PARTY-LICENSES.md"
+);
+
 /// 設定ファイルの名前（実行ファイルと同じフォルダに置く）。
 pub fn settings_file_name() -> String {
     format!("{APP_ID}.toml")
@@ -39,5 +55,19 @@ mod tests {
         assert_eq!(APP_ID, APP_ID.to_lowercase());
         assert!(!APP_ID.contains(char::is_whitespace));
         assert_eq!(settings_file_name(), format!("{APP_ID}.toml"));
+    }
+
+    /// ライセンスのリンク先が、リポジトリに本当にある。
+    #[test]
+    fn linked_license_files_exist() {
+        let base = format!("{REPOSITORY_URL}/blob/main/");
+        for url in [LICENSE_URL, THIRD_PARTY_LICENSES_URL] {
+            let file = url.strip_prefix(&base).unwrap();
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            assert!(path.is_file(), "{url}");
+        }
+        for url in [REPOSITORY_URL, HELP_URL] {
+            assert!(url.starts_with("https://"), "{url}");
+        }
     }
 }

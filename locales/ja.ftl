@@ -85,6 +85,11 @@ menu-anim-prev-frame = 前のフレーム
 status-anim-paused = 一時停止
 status-zoom = { $percent }%
 about-text = { $app } { $version }
+about-license = ライセンス：
+about-third-party = 使用しているソフトウェアのライセンス
+about-help = ヘルプ（Web）
+about-repository = GitHub のリポジトリ
+about-open-link-error = リンクを開けませんでした：{ $reason }
 about-open-settings-folder = 設定のフォルダーを開く
 about-open-folder-error = フォルダーを開けませんでした：{ $reason }
 

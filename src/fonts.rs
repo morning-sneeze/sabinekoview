@@ -112,7 +112,6 @@ pub fn system_families() -> Vec<String> {
 /// フォントの組み立ての結果。
 #[derive(Debug, Default)]
 pub struct FontReport {
-    pub used_families: Vec<String>,
     pub user_font_error: Option<String>,
 }
 
@@ -272,19 +271,18 @@ fn definitions(db: Database, user_font: &UserFont, quick: bool) -> (FontDefiniti
         db,
         cache: HashMap::new(),
     };
-    let mut add = |family: &str, defs: &mut FontDefinitions, report: &mut FontReport| {
+    let mut add = |family: &str, defs: &mut FontDefinitions| {
         let name = format!("system:{family}");
         if defs.font_data.contains_key(&name) {
             return Some(name);
         }
         let data = loader.face(family)?;
         defs.font_data.insert(name.clone(), Arc::new(data));
-        report.used_families.push(family.to_owned());
         Some(name)
     };
 
     if let Some(family) = &user_font.family {
-        match add(family, &mut defs, &mut report) {
+        match add(family, &mut defs) {
             Some(n) => {
                 proportional.push(n.clone());
                 monospace.push(n);
@@ -293,24 +291,21 @@ fn definitions(db: Database, user_font: &UserFont, quick: bool) -> (FontDefiniti
         }
     }
     let user_font_first = !proportional.is_empty();
-    let latin = LATIN_UI.iter().find_map(|f| add(f, &mut defs, &mut report));
+    let latin = LATIN_UI.iter().find_map(|f| add(f, &mut defs));
     proportional.extend(latin.clone());
-    if let Some(n) = LATIN_MONO
-        .iter()
-        .find_map(|f| add(f, &mut defs, &mut report))
-    {
+    if let Some(n) = LATIN_MONO.iter().find_map(|f| add(f, &mut defs)) {
         monospace.push(n);
     }
     let fallbacks: Vec<String> = if quick {
         FALLBACK_FAMILIES[..JAPANESE_FAMILIES]
             .iter()
-            .find_map(|f| add(f, &mut defs, &mut report))
+            .find_map(|f| add(f, &mut defs))
             .into_iter()
             .collect()
     } else {
         FALLBACK_FAMILIES
             .iter()
-            .filter_map(|f| add(f, &mut defs, &mut report))
+            .filter_map(|f| add(f, &mut defs))
             .collect()
     };
     for n in fallbacks {
@@ -530,11 +525,12 @@ mod tests {
 
     #[test]
     fn chosen_system_fonts_are_centered_and_the_default_is_untouched() {
-        let (default, report) = build_font_definitions(&UserFont::default());
-        for family in report.used_families {
+        let (default, _) = build_font_definitions(&UserFont::default());
+        let families = default.font_data.keys();
+        for family in families.filter_map(|n| n.strip_prefix("system:")) {
             let user = UserFont {
                 file: None,
-                family: Some(family.clone()),
+                family: Some(family.to_owned()),
             };
             let (defs, _) = build_font_definitions(&user);
             // 既定の欧文のフォントを名前で選んだときは、既定の見え方と同じ。

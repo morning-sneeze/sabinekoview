@@ -39,6 +39,11 @@ pub fn open_file(path: &Path, on_error: impl FnOnce(String) + Send + 'static) {
     }
 }
 
+/// ウェブページを、既定のブラウザーで開く。`on_error` は `open_folder` と同じ。
+pub fn open_url(url: &str, on_error: impl FnOnce(String) + Send + 'static) {
+    open_file(Path::new(url), on_error);
+}
+
 /// 登録したアプリを起動する。`owner` は、OS が画面を出すときの親（Windows だけ）。
 /// 起動した後の失敗は、わかった時点で `on_error` に渡す。
 #[cfg(not(windows))]
