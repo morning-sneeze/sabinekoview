@@ -31,8 +31,10 @@ pub enum Purpose {
         name: String,
         format: Format,
     },
-    /// 設定を書き出すファイルと、読み込むファイル。
-    ExportSettings,
+    /// 設定を書き出すファイル（`bookmarks` は、しおりも書き出すか）と、読み込むファイル。
+    ExportSettings {
+        bookmarks: bool,
+    },
     ImportSettings,
 }
 
@@ -98,9 +100,9 @@ impl Picker {
                 }
                 "save-as-title"
             }
-            Purpose::ExportSettings | Purpose::ImportSettings => {
+            Purpose::ExportSettings { .. } | Purpose::ImportSettings => {
                 dialog = dialog.add_filter(i18n.tr("open-filter-settings"), &["toml"]);
-                if purpose == Purpose::ExportSettings {
+                if purpose != Purpose::ImportSettings {
                     dialog = dialog.set_file_name(settings_transfer::file_name());
                     "settings-export-title"
                 } else {
@@ -122,7 +124,7 @@ impl Picker {
             }
             let picked = match what {
                 Purpose::Destination => dialog.pick_folder(),
-                Purpose::Save { .. } | Purpose::ExportSettings => dialog.save_file(),
+                Purpose::Save { .. } | Purpose::ExportSettings { .. } => dialog.save_file(),
                 Purpose::Open | Purpose::Program | Purpose::ImportSettings => dialog.pick_file(),
             };
             let _ = tx.send(picked);

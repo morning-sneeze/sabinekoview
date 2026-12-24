@@ -1115,7 +1115,6 @@ impl SettingsDialog {
         let mut request = None;
         section(ui, &t("settings-export"), |ui| {
             ui.label(t("settings-export-note"));
-            ui.label(t("settings-export-caution"));
             if ui.button(t("settings-export-button")).clicked() {
                 request = Some(TransferRequest::Export);
             }
@@ -1666,7 +1665,7 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 27] = [
+        const NOT_ITEMS: [&str; 32] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
@@ -1675,6 +1674,11 @@ mod tests {
             "settings-exported",
             "settings-imported",
             "settings-imported-bookmarks",
+            "settings-export-bookmarks",
+            "settings-export-bookmarks-note",
+            "settings-export-choose",
+            "settings-import-bookmarks",
+            "settings-import-bookmarks-note",
             "settings-restored",
             "settings-export-error",
             "settings-import-error",
