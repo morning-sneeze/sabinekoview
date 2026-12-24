@@ -724,4 +724,6 @@ These are the main features that work differently, or have different settings, o
 
 {app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
 
+{app} is independently developed software whose controls are modeled on those of the image viewer MassiGra. It is not affiliated with, associated with, or endorsed by the author of MassiGra. Do not send inquiries about {app} to the author of MassiGra.
+
 Choose {>menu-other>menu-other-about} to see the version and license of {app}. It also has links to the third-party software licenses, the web version of this help, and the GitHub repository. Links open in your default browser.
