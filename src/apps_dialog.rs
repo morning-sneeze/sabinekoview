@@ -65,7 +65,7 @@ impl AppsDialog {
 
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> Outcome {
         let mut outcome = Outcome::default();
-        let open = dialog::show(ctx, i18n, i18n.tr("apps-title"), Some(Topic::Apps), |ui| {
+        let open = dialog::show_tabbed(ctx, i18n, i18n.tr("apps-title"), Topic::Apps, |ui| {
             let tabs: Vec<_> = self.draft.iter().enumerate().map(list_item).collect();
             let mut selected = self.selected;
             let clicked = tabbed(ui, &tabs, &mut selected, CONTENT_SIZE, |ui, i, _| {

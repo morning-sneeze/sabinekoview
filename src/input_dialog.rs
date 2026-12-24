@@ -86,33 +86,27 @@ impl InputDialog {
 
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
         let mut outcome = Outcome::default();
-        let open = dialog::show(
-            ctx,
-            i18n,
-            i18n.tr("input-title"),
-            Some(self.tab.topic()),
-            |ui| {
-                let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
-                let mut tab = self.tab;
-                let changed = tabbed(
-                    ui,
-                    &tabs,
-                    &mut tab,
-                    CONTENT_SIZE,
-                    |ui, tab, height| match tab {
-                        InputTab::Keys => self.keys_tab(ui, i18n, height),
-                        InputTab::Mouse => self.mouse_tab(ui, i18n),
-                        InputTab::MouseOptions => self.options_tab(ui, i18n),
-                    },
-                );
-                self.tab = tab;
-                if changed {
-                    self.capturing = false;
-                }
-                ui.separator();
-                outcome = buttons(ui, i18n);
-            },
-        );
+        let open = dialog::show_tabbed(ctx, i18n, i18n.tr("input-title"), self.tab.topic(), |ui| {
+            let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
+            let mut tab = self.tab;
+            let changed = tabbed(
+                ui,
+                &tabs,
+                &mut tab,
+                CONTENT_SIZE,
+                |ui, tab, height| match tab {
+                    InputTab::Keys => self.keys_tab(ui, i18n, height),
+                    InputTab::Mouse => self.mouse_tab(ui, i18n),
+                    InputTab::MouseOptions => self.options_tab(ui, i18n),
+                },
+            );
+            self.tab = tab;
+            if changed {
+                self.capturing = false;
+            }
+            ui.separator();
+            outcome = buttons(ui, i18n);
+        });
         outcome.close |= !open;
         (outcome, &self.draft)
     }

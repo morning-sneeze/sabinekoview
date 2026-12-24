@@ -8,7 +8,6 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Vec2, vec2};
 
-use crate::app::DIALOG_MARGIN;
 use crate::dialog;
 use crate::fonts;
 use crate::help::Topic;
@@ -179,12 +178,18 @@ const LABEL_WIDTH: f32 = 160.0;
 /// 画面の頭の説明と、その下の項目の間。
 const NOTE_GAP: f32 = 4.0;
 /// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
-const DIALOG_FRAME_SIZE: Vec2 = vec2(16.0 + DIALOG_MARGIN.x * 2.0, 72.0 + DIALOG_MARGIN.y * 4.0);
+const DIALOG_FRAME_SIZE: Vec2 = vec2(40.0, 120.0);
 const CONTENT_SIZE: Vec2 = vec2(480.0, 390.0);
 /// タブの高さ、名前の右の余裕、中身との間。
 const TAB_HEIGHT: f32 = 26.0;
 const TAB_EXTRA_WIDTH: f32 = 16.0;
-const TAB_GAP: f32 = 32.0;
+const TAB_GAP: f32 = 10.0;
+/// 右の中身のまわりの余白。左は縦の線との間。上は、1行目を一覧の1つ目の文字と同じ高さにする。
+const PAGE_LEFT: f32 = 16.0;
+const PAGE_TOP: f32 = 4.0;
+const PAGE_RIGHT: f32 = 8.0;
+/// ボタンや丸の線は、決まった場所より少し外にも描かれる。スクロールの端で切れないよう空ける幅。
+pub const SCROLL_BLEED: i8 = 2;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -267,31 +272,25 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
 
         let mut outcome = Outcome::default();
-        let open = dialog::show(
-            ctx,
-            i18n,
-            t("settings-title"),
-            Some(self.tab.topic()),
-            |ui| {
-                let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
-                let mut tab = self.tab;
-                tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
-                    Tab::View => self.view_tab(ui, i18n),
-                    Tab::Background => self.background_tab(ui, i18n),
-                    Tab::FileName => self.filename_tab(ui, i18n),
-                    Tab::Window => self.window_tab(ui, i18n, current),
-                    Tab::Move => self.move_tab(ui, i18n),
-                    Tab::List => self.list_tab(ui, i18n),
-                    Tab::Files => self.files_tab(ui, i18n),
-                    Tab::Edit => self.edit_tab(ui, i18n),
-                    Tab::Manga => self.manga_tab(ui, i18n),
-                    Tab::Font => self.font_tab(ui, i18n),
-                });
-                self.tab = tab;
-                ui.separator();
-                outcome = buttons(ui, i18n);
-            },
-        );
+        let open = dialog::show_tabbed(ctx, i18n, t("settings-title"), self.tab.topic(), |ui| {
+            let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
+            let mut tab = self.tab;
+            tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| match tab {
+                Tab::View => self.view_tab(ui, i18n),
+                Tab::Background => self.background_tab(ui, i18n),
+                Tab::FileName => self.filename_tab(ui, i18n),
+                Tab::Window => self.window_tab(ui, i18n, current),
+                Tab::Move => self.move_tab(ui, i18n),
+                Tab::List => self.list_tab(ui, i18n),
+                Tab::Files => self.files_tab(ui, i18n),
+                Tab::Edit => self.edit_tab(ui, i18n),
+                Tab::Manga => self.manga_tab(ui, i18n),
+                Tab::Font => self.font_tab(ui, i18n),
+            });
+            self.tab = tab;
+            ui.separator();
+            outcome = buttons(ui, i18n);
+        });
         if !open {
             outcome.close = true;
         }
@@ -831,23 +830,28 @@ pub fn tabbed<T: Copy + PartialEq>(
     let widest = tabs.iter().map(|(_, s)| text_width(s)).fold(0.0, f32::max);
     let side = (widest + ui.spacing().button_padding.x * 2.0 + TAB_EXTRA_WIDTH).ceil();
     let room = ui.ctx().content_rect().size() - DIALOG_FRAME_SIZE;
-    let width = size.x.min(room.x - side - TAB_GAP).max(100.0);
-    let height = size.y.min(room.y).max(60.0);
+    let beside = side + TAB_GAP + PAGE_LEFT + PAGE_RIGHT;
+    let width = size.x.min(room.x - beside).max(100.0);
+    let height = size.y.min(room.y - PAGE_TOP).max(60.0);
 
-    let total = vec2(side + TAB_GAP + width, height);
+    let total = vec2(beside + width, PAGE_TOP + height);
     // 下の区切り線も、この幅にする。
     ui.set_max_width(total.x);
     let (rect, _) = ui.allocate_exact_size(total, egui::Sense::hover());
     let (left, right) = rect.split_left_right_at_x(rect.left() + side);
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
     ui.painter()
-        .vline(left.right() + TAB_GAP / 2.0, rect.y_range(), stroke);
-    let right = right.with_min_x(right.left() + TAB_GAP);
+        .vline(left.right() + TAB_GAP, rect.y_range(), stroke);
+    let page = right.min + vec2(TAB_GAP + PAGE_LEFT, PAGE_TOP);
+    let right = egui::Rect::from_min_size(page, vec2(width, height));
 
     let before = *current;
     // 中身がはみ出しても画面の大きさに影響しないよう、場所を決めてから描く。
-    let mut ui_left = ui.new_child(egui::UiBuilder::new().id_salt("tabs").max_rect(left));
+    let bleed = f32::from(SCROLL_BLEED);
+    let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect.expand(bleed));
+    let mut ui_left = ui.new_child(place(left).id_salt("tabs"));
     egui::ScrollArea::vertical()
+        .content_margin(SCROLL_BLEED)
         .auto_shrink(false)
         .show(&mut ui_left, |ui| {
             for (tab, label) in tabs {
@@ -867,8 +871,9 @@ pub fn tabbed<T: Copy + PartialEq>(
     // スクロールの位置は、タブごとに覚える。
     let shown = tabs.iter().position(|(tab, _)| *tab == *current);
     let id = ("page", shown);
-    let mut ui_right = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(right));
+    let mut ui_right = ui.new_child(place(right).id_salt(id));
     egui::ScrollArea::both()
+        .content_margin(SCROLL_BLEED)
         .auto_shrink(false)
         .show(&mut ui_right, |ui| {
             ui.set_max_width(width);

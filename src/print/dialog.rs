@@ -1,6 +1,6 @@
 //! 印刷の画面。
 
-use crate::settings_dialog::steady;
+use crate::settings_dialog::{SCROLL_BLEED, steady};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -10,7 +10,7 @@ use egui::{pos2, vec2};
 use super::os::Choice;
 use super::{Copies, dpi_of, flatten, natural_size, place};
 use super::{Job, Paper, Placed, PrintSettings, Printer, Rect, SizeMode, Unit};
-use crate::app::{DIALOG_MARGIN, ShownImage};
+use crate::app::{DIALOG_MARGINS, ShownImage};
 use crate::dialog;
 use crate::help::Topic;
 use crate::i18n::I18n;
@@ -161,7 +161,7 @@ impl PrintDialog {
             |ui| {
                 let gaps = 8.0 + ui.spacing().item_spacing.x * 2.0;
                 ui.set_max_width(CONTROLS_WIDTH + gaps + PREVIEW_SIZE.x);
-                let room = ui.ctx().content_rect().height() - 82.0 - DIALOG_MARGIN.y * 4.0;
+                let room = ui.ctx().content_rect().height() - 82.0 - DIALOG_MARGINS.y;
                 let height = PREVIEW_SIZE.y.min(room).max(120.0);
                 let paper = self.choice.paper(&self.draft);
                 let placed = self.placed(paper.as_ref());
@@ -170,6 +170,7 @@ impl PrintDialog {
                         egui::ScrollArea::vertical()
                             .max_height(height)
                             .auto_shrink(false)
+                            .content_margin(egui::Margin::symmetric(0, SCROLL_BLEED))
                             .show(ui, |ui| ui.vertical(|ui| self.controls(ui, i18n)));
                     });
                     ui.add_space(8.0);

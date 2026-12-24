@@ -91,8 +91,15 @@ const CURSOR_HIDE_SECONDS: f32 = 1.5;
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
 /// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
 const COVERED_FRAMES: u32 = 3;
-/// ダイアログの内側の余白（論理ピクセル）。上下の分は、題名の欄と中身の両方に付く。
-pub const DIALOG_MARGIN: egui::Vec2 = egui::vec2(20.0, 16.0);
+/// ダイアログの題名の欄の余白（論理ピクセル）。egui は、同じ余白を中身にも付ける。
+const DIALOG_MARGIN: i8 = 12;
+/// 中身にだけ足す余白（論理ピクセル）。合わせて左右 20、上下 16 になる。
+const DIALOG_BODY_MARGIN: egui::Vec2 = egui::vec2(8.0, 4.0);
+/// 題名の欄と中身の余白の合計（論理ピクセル）。ウィンドウに収まる大きさを決めるときに引く。
+pub const DIALOG_MARGINS: egui::Vec2 = egui::vec2(
+    (DIALOG_MARGIN as f32 + DIALOG_BODY_MARGIN.x) * 2.0,
+    DIALOG_MARGIN as f32 * 4.0 + DIALOG_BODY_MARGIN.y * 2.0,
+);
 /// ダイアログの行どうしの間（論理ピクセル）。
 const DIALOG_SPACING: f32 = 8.0;
 /// 関連付けのダイアログの幅（論理ピクセル）。
@@ -100,9 +107,20 @@ const ASSOC_DIALOG_WIDTH: f32 = 400.0;
 /// バージョン情報の幅。フォントの名前の並びは、この幅で折り返す。
 const ABOUT_DIALOG_WIDTH: f32 = 360.0;
 
-/// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
+/// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。中身は [`dialog_body`] で包む
+/// （左に一覧のあるものを除く）。
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::from(DIALOG_MARGIN))
+    egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
+}
+
+/// ダイアログの中身を、題名の欄より広い余白で包む。
+pub fn dialog_body<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> impl FnOnce(&mut egui::Ui) -> R {
+    |ui| {
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::from(DIALOG_BODY_MARGIN))
+            .show(ui, add)
+            .inner
+    }
 }
 /// 設定やウィンドウの状態が変わってから、保存するまでの時間（秒）。
 const SAVE_DELAY_SECONDS: f64 = 0.3;
@@ -1687,15 +1705,18 @@ impl SabiApp {
             .auto_sized()
             .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(t(text));
-                ui.add_space(DIALOG_SPACING);
-                ui.horizontal(|ui| {
-                    go = dialog::button(ui, true, &t(other), "Enter").clicked();
-                    go_folder = dialog::button(ui, true, &t(folder), arrow).clicked();
-                    close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
-                });
-            });
+            .show(
+                ctx,
+                dialog_body(|ui| {
+                    ui.label(t(text));
+                    ui.add_space(DIALOG_SPACING);
+                    ui.horizontal(|ui| {
+                        go = dialog::button(ui, true, &t(other), "Enter").clicked();
+                        go_folder = dialog::button(ui, true, &t(folder), arrow).clicked();
+                        close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
+                    });
+                }),
+            );
         ctx.input_mut(|i| {
             go |= i.consume_key(Modifiers::NONE, Key::Enter);
             let arrow = if direction > 0 {
@@ -4762,31 +4783,34 @@ impl SabiApp {
             .auto_sized()
             .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(self.i18n.tr("zoom-dialog-label"));
-                    let r = steady(
-                        ui,
-                        &format!("{:.0}.00 %", view::MAX_ZOOM * 100.0),
-                        egui::DragValue::new(&mut percent)
-                            .range(view::MIN_ZOOM * 100.0..=view::MAX_ZOOM * 100.0)
-                            .speed(1.0)
-                            .suffix(" %"),
-                    );
-                    if std::mem::take(&mut self.zoom_dialog_opened) {
-                        focus_number(ctx, &r);
-                    }
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        apply = true;
-                    }
-                });
-                ui.add_space(DIALOG_SPACING);
-                ui.horizontal(|ui| {
-                    let t = |k: &str| self.i18n.tr(k);
-                    apply |= dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
-                    cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
-                });
-            });
+            .show(
+                ctx,
+                dialog_body(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(self.i18n.tr("zoom-dialog-label"));
+                        let r = steady(
+                            ui,
+                            &format!("{:.0}.00 %", view::MAX_ZOOM * 100.0),
+                            egui::DragValue::new(&mut percent)
+                                .range(view::MIN_ZOOM * 100.0..=view::MAX_ZOOM * 100.0)
+                                .speed(1.0)
+                                .suffix(" %"),
+                        );
+                        if std::mem::take(&mut self.zoom_dialog_opened) {
+                            focus_number(ctx, &r);
+                        }
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            apply = true;
+                        }
+                    });
+                    ui.add_space(DIALOG_SPACING);
+                    ui.horizontal(|ui| {
+                        let t = |k: &str| self.i18n.tr(k);
+                        apply |= dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
+                        cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
+                    });
+                }),
+            );
         self.zoom_dialog = Some(percent);
         if apply {
             if let Some(size) = self.image_size() {
@@ -4995,34 +5019,37 @@ impl SabiApp {
             .auto_sized()
             .frame(dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.set_max_width(ABOUT_DIALOG_WIDTH);
-                ui.label(text);
-                // 場所そのものは出さない（画面の画像を人に見せたとき、ユーザー名などが見えるため）。
-                if let Some(dir) = self.settings_path.as_deref().and_then(Path::parent) {
-                    ui.add_space(DIALOG_SPACING);
-                    if ui
-                        .button(self.i18n.tr("about-open-settings-folder"))
-                        .clicked()
-                    {
-                        *self.about_error.lock().unwrap() = None;
-                        let (error, ctx) = (self.about_error.clone(), ctx.clone());
-                        os_open::open_folder(dir, move |e| {
-                            *error.lock().unwrap() = Some(e);
-                            ctx.request_repaint();
-                        });
+            .show(
+                ctx,
+                dialog_body(|ui| {
+                    ui.set_max_width(ABOUT_DIALOG_WIDTH);
+                    ui.label(text);
+                    // 場所そのものは出さない（画面の画像を人に見せたとき、ユーザー名などが見えるため）。
+                    if let Some(dir) = self.settings_path.as_deref().and_then(Path::parent) {
+                        ui.add_space(DIALOG_SPACING);
+                        if ui
+                            .button(self.i18n.tr("about-open-settings-folder"))
+                            .clicked()
+                        {
+                            *self.about_error.lock().unwrap() = None;
+                            let (error, ctx) = (self.about_error.clone(), ctx.clone());
+                            os_open::open_folder(dir, move |e| {
+                                *error.lock().unwrap() = Some(e);
+                                ctx.request_repaint();
+                            });
+                        }
+                        if let Some(e) = &*self.about_error.lock().unwrap() {
+                            let text = self
+                                .i18n
+                                .tr_args("about-open-folder-error", &[("reason", e)]);
+                            theme::warn_label(ui, text);
+                        }
+                        ui.add_space(DIALOG_SPACING);
                     }
-                    if let Some(e) = &*self.about_error.lock().unwrap() {
-                        let text = self
-                            .i18n
-                            .tr_args("about-open-folder-error", &[("reason", e)]);
-                        theme::warn_label(ui, text);
-                    }
-                    ui.add_space(DIALOG_SPACING);
-                }
-                ui.separator();
-                ui.small(self.font_families.join(", "));
-            });
+                    ui.separator();
+                    ui.small(self.font_families.join(", "));
+                }),
+            );
     }
 }
 

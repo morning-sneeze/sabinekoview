@@ -35,7 +35,19 @@ pub fn show(
     help: Option<Topic>,
     add: impl FnOnce(&mut Ui),
 ) -> bool {
-    show_at(ctx, i18n, title, help, None, add)
+    show_at(ctx, i18n, title, help, None, crate::app::dialog_body(add))
+}
+
+/// 左に一覧のあるダイアログ（[`crate::settings_dialog::tabbed`]）を出す。
+/// 一覧のまわりが間延びしないよう、中身の余白を足さない。文字のまわりは `tabbed` が空ける。
+pub fn show_tabbed(
+    ctx: &Context,
+    i18n: &I18n,
+    title: String,
+    help: Topic,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    show_at(ctx, i18n, title, Some(help), None, add)
 }
 
 /// 画像を見ながら使うダイアログを、`area` の右上に出す。題名をつかんで動かせる。
@@ -47,6 +59,7 @@ pub fn show_beside(
     area: Rect,
     add: impl FnOnce(&mut Ui),
 ) -> bool {
+    let add = crate::app::dialog_body(add);
     show_at(ctx, i18n, title, Some(help), Some(area), add)
 }
 
@@ -88,11 +101,10 @@ fn show_at(
     let shown = window.show(ctx, add);
     if let (Some(topic), Some(shown)) = (help, shown) {
         let window = shown.response;
-        let right = frame.stroke.width + f32::from(frame.inner_margin.right);
-        let top = frame.stroke.width + f32::from(frame.inner_margin.top);
+        let edge = frame.stroke.width + f32::from(frame.inner_margin.right);
         let gap = button + style.spacing.item_spacing.x;
         let corner = window.rect.right_top();
-        let center = corner + vec2(-right - button / 2.0 - gap, top + button / 2.0);
+        let center = corner + vec2(-edge - button / 2.0 - gap, edge + button / 2.0);
         let rect = Rect::from_center_size(center, Vec2::splat(button));
         let id = window.id.with("help-button");
         let builder = UiBuilder::new().layer_id(window.layer_id).max_rect(rect);
