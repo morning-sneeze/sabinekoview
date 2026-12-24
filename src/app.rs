@@ -71,6 +71,7 @@ mod output;
 mod select;
 pub use output::ShownImage;
 mod thumbs;
+mod transfer;
 
 /// 画像に重ねる知らせの文字の色。地は、どの配色でも黒。
 const TOAST_COLOR: Color32 = Color32::from_rgb(0xf0, 0xc0, 0x50);
@@ -541,6 +542,8 @@ pub struct SabiApp {
     jump_dialog: Option<JumpDialog>,
     bookmarks: Bookmarks,
     bookmarks_dialog: Option<BookmarksDialog>,
+    /// 設定と一緒に、しおりも書き出すか、読み込むかを選ぶダイアログ。
+    bookmarks_choice: Option<transfer::BookmarksChoice>,
     /// しおりを読む前か、ウィンドウが手前に無い（手前に来たら、読み直す）。
     bookmarks_stale: bool,
     /// 前・次のフォルダーなどを探している最中。
@@ -570,6 +573,8 @@ pub struct SabiApp {
     /// 画面に出しておく知らせ（読み込みの失敗、設定の警告など）。
     error: Option<String>,
     warnings: Vec<String>,
+    /// そのうち、選んだフォントが使えないことの警告。
+    font_warning: Option<String>,
 
     /// 使っているOSのフォント（バージョン情報に出す）。
     font_families: Vec<String>,
@@ -648,9 +653,7 @@ impl SabiApp {
 
         let mut warnings = warnings;
         warnings.extend(startup.readonly_warning.join().ok().flatten());
-        if let Some(e) = report.user_font_error {
-            warnings.push(e);
-        }
+        warnings.extend(report.user_font_error.clone());
 
         let checker = make_checker(ctx, settings.checker_color1, settings.checker_color2);
         let checker_colors = (settings.checker_color1, settings.checker_color2);
@@ -722,6 +725,7 @@ impl SabiApp {
             end_dialog: None,
             jump_dialog: None,
             bookmarks_dialog: None,
+            bookmarks_choice: None,
             bookmarks_stale: true,
             folder_search: None,
             opening: None,
@@ -742,6 +746,7 @@ impl SabiApp {
             checker_colors,
             error: None,
             warnings,
+            font_warning: report.user_font_error,
             font_families: report.used_families,
             all_fonts: None,
             all_fonts_started: false,
@@ -792,11 +797,10 @@ impl SabiApp {
                 Ok((defs, report)) => {
                     ctx.set_fonts(defs);
                     self.font_families = report.used_families;
-                    if let Some(e) = report.user_font_error
-                        && !self.warnings.contains(&e)
-                    {
-                        self.warnings.push(e);
-                    }
+                    // 前に選んでいたフォントの警告は、もう要らない。
+                    let old = std::mem::replace(&mut self.font_warning, report.user_font_error);
+                    self.warnings.retain(|w| Some(w) != old.as_ref());
+                    self.warnings.extend(self.font_warning.clone());
                     self.all_fonts = None;
                 }
                 Err(TryRecvError::Disconnected) => self.all_fonts = None,
@@ -1348,8 +1352,7 @@ impl SabiApp {
     }
 
     fn show_bookmark_error(&mut self, ctx: &egui::Context, e: &std::io::Error) {
-        let args = [("reason", &*e.to_string())];
-        self.show_toast(ctx, self.i18n.tr_args("bookmark-error", &args));
+        self.show_toast(ctx, self.bookmark_error(e));
     }
 
     fn open_bookmark(&mut self, ctx: &egui::Context, path: &Path) {
@@ -2933,6 +2936,8 @@ impl SabiApp {
                     || self.close_edit_dialog()
                     || self.close_file_dialog()
                 {
+                } else if self.bookmarks_choice.is_some() {
+                    self.bookmarks_choice = None;
                 } else if self.end_dialog.is_some() {
                     self.end_dialog = None;
                 } else if let Some(dialog) = &mut self.bookmarks_dialog {
@@ -3100,6 +3105,7 @@ impl SabiApp {
             || self.end_dialog.is_some()
             || self.jump_dialog.is_some()
             || self.bookmarks_dialog.is_some()
+            || self.bookmarks_choice.is_some()
             || self.slide_dialog.is_some()
             || self.assoc_dialog.is_some()
             || self.list_dialog.is_some()
@@ -3114,7 +3120,8 @@ impl SabiApp {
         let busy = self.files.is_dialog_open()
             || self.editing.is_dialog_open()
             || self.selecting.is_dialog_open()
-            || self.adjusting.is_open();
+            || self.adjusting.is_open()
+            || self.bookmarks_choice.is_some();
         let hovered = drop_zone::hovered(ctx).filter(|_| !busy);
         drop_zone::State::of(hovered.as_deref(), |p| {
             is_image_path(p) || archive::is_archive_path(p) || p.is_dir()
@@ -4961,18 +4968,25 @@ impl SabiApp {
             return;
         };
         let outcome = dialog.show(ctx, &self.i18n, &self.settings);
-        let new_font = outcome.apply && dialog.apply_to(&mut self.settings);
+        let import = outcome.apply && dialog.imported().is_some();
+        let new_font = outcome.apply && !import && dialog.apply_to(&mut self.settings);
+        let transfer = dialog.take_transfer_request();
         if let Some(target) = dialog.take_input_target() {
             let input = &self.settings.input;
             let new = || InputDialog::new(input, InputTab::Keys);
             self.input_dialog.get_or_insert_with(new).go(target);
             ctx.request_repaint();
         }
-        if outcome.close {
+        // 読み込んだ設定を反映できなかったときは、理由を見せるために閉じない。
+        let failed = import && !self.apply_import(ctx);
+        if outcome.close && !failed {
             self.settings_dialog = None;
         }
         if new_font {
             self.reload_fonts(ctx);
+        }
+        if let Some(request) = transfer {
+            self.transfer_settings(ctx, request);
         }
     }
 
@@ -5224,6 +5238,7 @@ impl eframe::App for SabiApp {
         self.zoom_window(&ctx);
         self.assoc_window(&ctx);
         self.settings_window(&ctx);
+        self.bookmarks_choice_window(&ctx);
         self.input_window(&ctx);
         self.end_window(&ctx);
         self.jump_window(&ctx);
