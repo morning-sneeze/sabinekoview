@@ -1297,7 +1297,9 @@ fn tabbed_with<T: Copy + PartialEq, S>(
         let galley = painter.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE);
         galley.size().x
     };
-    let widest = tabs.iter().map(|(_, s)| text_width(s)).fold(0.0, f32::max);
+    let kept: Option<Vec<String>> = ui.data(|d| d.get_temp(kept_names_id(ui)));
+    let names = tabs.iter().map(|(_, s)| s).chain(kept.iter().flatten());
+    let widest = names.map(text_width).fold(0.0, f32::max);
     let side = (widest + ui.spacing().button_padding.x * 2.0 + TAB_EXTRA_WIDTH).ceil();
     let room = ui.ctx().content_rect().size() - DIALOG_FRAME_SIZE;
     let beside = side + TAB_GAP + PAGE_LEFT + PAGE_RIGHT;
@@ -1416,11 +1418,30 @@ pub fn indented(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::NONE.inner_margin(margin).show(ui, add);
 }
 
+/// 次に同じ `ui` に出す [`tabbed`] の一覧を、`names` が入る幅より狭くしない。
+/// 名前が変わる一覧で、名前を消しても画面の幅やボタンの位置が変わらないようにする。
+pub fn keep_tab_width(ui: &egui::Ui, names: Vec<String>) {
+    ui.data_mut(|d| d.insert_temp(kept_names_id(ui), names));
+}
+
+fn kept_names_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("kept-tab-names")
+}
+
 /// 画面の下の「OK」「キャンセル」「適用」。
 pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
+    buttons_with_left(ui, i18n, |_| ()).1
+}
+
+/// [`buttons`] の行の左端に、ダイアログの全体に効くボタンも置く。
+pub fn buttons_with_left<L>(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    left: impl FnOnce(&mut egui::Ui) -> L,
+) -> (L, Outcome) {
     let button =
         |ui: &mut egui::Ui, key: &str| dialog::button(ui, true, &i18n.tr(key), "").clicked();
-    dialog::footer(ui, |ui| {
+    dialog::footer_with_left(ui, left, |ui| {
         let ok = button(ui, "button-ok");
         let cancel = button(ui, "button-cancel");
         let apply = button(ui, "button-apply");

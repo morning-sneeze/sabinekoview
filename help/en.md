@@ -282,6 +282,10 @@ To copy the file name or the folder path, use {>menu-edit>menu-copy-name}.
 | {=apps-archive-as-folder} | When the image is inside an archive, passes the path of the archive instead of the folder that contains it. |
 | {=apps-exit-after} | Closes {app} after the other app starts. |
 | {=apps-separator} | Divides the menu with a line. |
+| {=apps-clear} | Empties the item selected in the list. Items 8 and 9, which are registered from the start, can also be emptied. |
+| {=apps-reset} | Returns all items to their initial state. Item 8 becomes {>apps-current-file}, item 9 becomes {>apps-current-folder}, and the others become empty. |
+
+Until you click {>button-ok} or {>button-apply}, you can undo {>apps-clear} and {>apps-reset} with {>button-cancel}.
 
 ## Edit images {#edit}
 

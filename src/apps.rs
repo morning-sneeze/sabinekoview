@@ -56,7 +56,7 @@ pub struct App {
 }
 
 /// `i` 番目（0 から）の初期状態。8 は今のファイル、9 は今のフォルダーを、関連付けで開く。
-pub fn initial(i: usize, i18n: &I18n) -> App {
+fn initial(i: usize, i18n: &I18n) -> App {
     let (key, send) = match i {
         7 => ("apps-current-file", Send::File),
         8 => ("apps-current-folder", Send::Folder),
@@ -350,5 +350,22 @@ mod tests {
         assert_eq!(to_saved(&apps, &i18n), []);
         apps[0].name = "x".into();
         assert_eq!(all(&to_saved(&apps, &i18n), &i18n), apps);
+    }
+
+    #[test]
+    fn cleared_apps_stay_empty() {
+        #[derive(Serialize, Deserialize)]
+        struct Saved {
+            apps: Vec<App>,
+        }
+        let i18n = I18n::new(crate::i18n::Language::En);
+        let mut apps = all(&[], &i18n);
+        apps[7] = App::default();
+        apps[8] = App::default();
+        let saved = Saved {
+            apps: to_saved(&apps, &i18n),
+        };
+        let read: Saved = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(all(&read.apps, &i18n), apps);
     }
 }
