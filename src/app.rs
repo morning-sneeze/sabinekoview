@@ -4994,7 +4994,7 @@ impl SabiApp {
         let Some(dialog) = &mut self.input_dialog else {
             return;
         };
-        let (outcome, input) = dialog.show(ctx, &self.i18n);
+        let (outcome, input) = dialog.show(ctx, &self.i18n, &self.settings.input);
         if outcome.apply {
             self.settings.input = input.clone();
             self.keymap = Keymap::new(&input.keys);

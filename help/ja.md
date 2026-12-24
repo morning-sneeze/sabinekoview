@@ -474,7 +474,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 
 ## 設定 {#settings}
 
-{>menu-other>menu-other-settings}で開きます。変更した内容は、{>button-ok}か{>button-apply}をクリックすると反映されます。
+{>menu-other>menu-other-settings}で開きます。変更した内容は、{>button-ok}か{>button-apply}をクリックすると反映されます。{>button-apply}は、変更があるときだけクリックできます。
 
 項目の場所が分からないときは、左上の{>settings-search}に言葉を入力します。見つかった項目をクリックすると、その項目のあるページが開きます。項目の説明や選択肢の言葉、キーとマウスの設定の項目も見つかります。Ctrl+F キーを押すと、すぐに入力を始められます。
 

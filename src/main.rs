@@ -18,6 +18,7 @@ mod command;
 mod dark_menu;
 mod decode;
 mod dialog;
+mod draft;
 mod drop_zone;
 mod edit;
 mod edit_dialogs;

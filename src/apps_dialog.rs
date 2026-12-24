@@ -7,6 +7,7 @@ use egui::{Vec2, vec2};
 use crate::apps::{self, APPS, App, Send, WindowState};
 use crate::archive::is_archive_path;
 use crate::dialog;
+use crate::draft::Draft;
 use crate::drop_zone::{self, State};
 use crate::file_list::is_image_path;
 use crate::help::Topic;
@@ -22,7 +23,7 @@ const NAME_CHARS: usize = 50;
 const LIST_CHARS: usize = 14;
 
 pub struct AppsDialog {
-    draft: [App; APPS],
+    draft: Draft<[App; APPS]>,
     selected: usize,
     pub browse: bool,
 }
@@ -30,14 +31,14 @@ pub struct AppsDialog {
 impl AppsDialog {
     pub fn new(saved: &[App], i18n: &I18n) -> Self {
         Self {
-            draft: apps::all(saved, i18n),
+            draft: Draft::new(apps::all(saved, i18n)),
             selected: 0,
             browse: false,
         }
     }
 
     pub fn apps(&self) -> &[App; APPS] {
-        &self.draft
+        &self.draft.value
     }
 
     /// ドロップされたものを、実行ファイルとして受け取れるか。
@@ -47,7 +48,7 @@ impl AppsDialog {
 
     /// 選んだ実行ファイルや、ドロップされた実行ファイルを入れる。
     pub fn set_program(&mut self, path: &Path) {
-        let app = &mut self.draft[self.selected];
+        let app = &mut self.draft.value[self.selected];
         app.command = path.display().to_string();
         app.name = path
             .file_stem()
@@ -60,15 +61,17 @@ impl AppsDialog {
 
     /// 今の実行ファイルのフォルダー（「参照」で最初に見せる）。
     pub fn folder(&self) -> Option<PathBuf> {
-        let command = Path::new(self.draft[self.selected].command.trim_matches('"'));
+        let command = Path::new(self.draft.value[self.selected].command.trim_matches('"'));
         let dir = command.parent().filter(|d| d.is_absolute() && d.is_dir());
         dir.map(Path::to_path_buf)
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> Outcome {
+    /// 画面を出す。`saved` は今の設定。
+    pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n, saved: &[App]) -> Outcome {
+        self.draft.follow(&apps::all(saved, i18n));
         let mut outcome = Outcome::default();
         let open = dialog::show_tabbed(ctx, i18n, i18n.tr("apps-title"), Topic::Apps, |ui| {
-            let tabs: Vec<_> = self.draft.iter().enumerate().map(list_item).collect();
+            let tabs: Vec<_> = self.draft.value.iter().enumerate().map(list_item).collect();
             let initial = apps::all(&[], i18n);
             let initial = initial.iter().enumerate().map(|app| list_item(app).1);
             keep_tab_width(ui, initial.collect());
@@ -82,13 +85,13 @@ impl AppsDialog {
             }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
             let reset;
-            (reset, outcome) = buttons_with_left(ui, i18n, |ui| {
+            (reset, outcome) = buttons_with_left(ui, i18n, self.draft.is_changed(), |ui| {
                 dialog::button(ui, true, &i18n.tr("apps-reset"), "")
                     .on_hover_text(i18n.tr("apps-reset-note"))
                     .clicked()
             });
             if reset {
-                self.draft = apps::all(&[], i18n);
+                self.draft.value = apps::all(&[], i18n);
             }
         });
         outcome.close |= !open;
@@ -98,7 +101,7 @@ impl AppsDialog {
     fn fields(&mut self, ui: &mut egui::Ui, i18n: &I18n, i: usize) {
         let t = |k: &str| i18n.tr(k);
         page_spacing(ui);
-        let app = &mut self.draft[i];
+        let app = &mut self.draft.value[i];
         let text = |ui: &mut egui::Ui, value: &mut String, max: usize| {
             let edit = egui::TextEdit::singleline(value).char_limit(max);
             ui.add(edit.desired_width(FIELD_WIDTH));
@@ -161,11 +164,11 @@ impl AppsDialog {
             let up = button(ui, i > 0, "apps-up");
             let down = button(ui, i + 1 < APPS, "apps-down");
             if button(ui, true, "apps-clear") {
-                self.draft[i] = App::default();
+                self.draft.value[i] = App::default();
             }
             if up || down {
                 let to = if up { i - 1 } else { i + 1 };
-                self.draft.swap(i, to);
+                self.draft.value.swap(i, to);
                 self.selected = to;
             }
         });
