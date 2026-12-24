@@ -43,7 +43,7 @@ impl InputTab {
 
 const CONTENT_SIZE: Vec2 = vec2(480.0, 500.0);
 /// 選んだ機能のキーを直す欄の高さ。
-const EDITOR_HEIGHT: f32 = 84.0;
+const EDITOR_HEIGHT: f32 = 96.0;
 
 pub struct InputDialog {
     draft: InputSettings,
