@@ -29,6 +29,8 @@ png = "0.18"
 # JPEG を、縮めた大きさで直接展開するため（サムネイル用。純Rust。MIT OR Apache-2.0）
 jpeg-decoder = { version = "0.3", default-features = false }
 fontdb = "0.24"
+# フォントの上下の寸法と文字の形を調べる（egui が使っているものと同じ版。純Rust。MIT OR Apache-2.0）。
+skrifa = { version = "0.49", default-features = false, features = ["std"] }
 # フォントのファイルを丸ごと読まずに使う（fontdb も使っている純Rustのクレート）。
 memmap2 = "0.9"
 fluent-bundle = "0.16"
