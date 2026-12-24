@@ -9,7 +9,9 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, row, steady, tabbed, with_hint};
+use crate::settings_dialog::{
+    Outcome, buttons, page_spacing, row, section, steady, tabbed, with_hint,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +41,9 @@ impl InputTab {
     }
 }
 
-const CONTENT_SIZE: Vec2 = vec2(460.0, 440.0);
+const CONTENT_SIZE: Vec2 = vec2(480.0, 500.0);
 /// 選んだ機能のキーを直す欄の高さ。
-const EDITOR_HEIGHT: f32 = 84.0;
+const EDITOR_HEIGHT: f32 = 96.0;
 
 pub struct InputDialog {
     draft: InputSettings,
@@ -86,33 +88,27 @@ impl InputDialog {
 
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
         let mut outcome = Outcome::default();
-        let open = dialog::show(
-            ctx,
-            i18n,
-            i18n.tr("input-title"),
-            Some(self.tab.topic()),
-            |ui| {
-                let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
-                let mut tab = self.tab;
-                let changed = tabbed(
-                    ui,
-                    &tabs,
-                    &mut tab,
-                    CONTENT_SIZE,
-                    |ui, tab, height| match tab {
-                        InputTab::Keys => self.keys_tab(ui, i18n, height),
-                        InputTab::Mouse => self.mouse_tab(ui, i18n),
-                        InputTab::MouseOptions => self.options_tab(ui, i18n),
-                    },
-                );
-                self.tab = tab;
-                if changed {
-                    self.capturing = false;
-                }
-                ui.separator();
-                outcome = buttons(ui, i18n);
-            },
-        );
+        let open = dialog::show_tabbed(ctx, i18n, i18n.tr("input-title"), self.tab.topic(), |ui| {
+            let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
+            let mut tab = self.tab;
+            let changed = tabbed(
+                ui,
+                &tabs,
+                &mut tab,
+                CONTENT_SIZE,
+                |ui, tab, height| match tab {
+                    InputTab::Keys => self.keys_tab(ui, i18n, height),
+                    InputTab::Mouse => self.mouse_tab(ui, i18n),
+                    InputTab::MouseOptions => self.options_tab(ui, i18n),
+                },
+            );
+            self.tab = tab;
+            if changed {
+                self.capturing = false;
+            }
+            dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
+            outcome = buttons(ui, i18n);
+        });
         outcome.close |= !open;
         (outcome, &self.draft)
     }
@@ -124,22 +120,23 @@ impl InputDialog {
             .max_height(height - EDITOR_HEIGHT)
             .show(ui, |ui| {
                 for group in Group::ALL {
-                    ui.strong(t(group.label()));
-                    for c in COMMANDS.iter().filter(|c| c.group == group) {
-                        let keys = keymap::keys_of(&self.draft.keys, c);
-                        let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
-                        let button = egui::Button::selectable(
-                            self.selected.id == c.id,
-                            command_name(c, i18n),
-                        )
-                        .shortcut_text(keys.join("  "))
-                        .min_size(vec2(ui.available_width(), 0.0));
-                        if with_note(ui.add(button), c, i18n).clicked() {
-                            self.selected = c;
-                            self.capturing = false;
-                            self.notice.clear();
+                    section(ui, &t(group.label()), |ui| {
+                        for c in COMMANDS.iter().filter(|c| c.group == group) {
+                            let keys = keymap::keys_of(&self.draft.keys, c);
+                            let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
+                            let button = egui::Button::selectable(
+                                self.selected.id == c.id,
+                                command_name(c, i18n),
+                            )
+                            .shortcut_text(keys.join("  "))
+                            .min_size(vec2(ui.available_width(), 0.0));
+                            if with_note(ui.add(button), c, i18n).clicked() {
+                                self.selected = c;
+                                self.capturing = false;
+                                self.notice.clear();
+                            }
                         }
-                    }
+                    });
                     ui.add_space(8.0);
                 }
             });
@@ -199,6 +196,7 @@ impl InputDialog {
     }
 
     fn mouse_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
         ui.label(t("input-held"));
         ui.horizontal(|ui| {
@@ -216,7 +214,7 @@ impl InputDialog {
                 let now = mouse::get(map, &id).to_owned();
                 let label = |d: Option<Drag>| t(drag_label(d));
                 let current = Drag::ALL.into_iter().find(|d| d.id() == now);
-                ui.menu_button(label(current), |ui| {
+                choice_button(ui, label(current), |ui| {
                     theme::menu_colors(ui);
                     let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
                     for d in std::iter::once(None).chain(choices) {
@@ -239,6 +237,7 @@ impl InputDialog {
     }
 
     fn options_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
         let percent = |value| {
@@ -247,73 +246,76 @@ impl InputDialog {
                 .speed(1.0)
                 .suffix(" %")
         };
-        ui.strong(t("input-wheel"));
-        row(ui, &t("input-wheel-scroll"), |ui| {
-            steady(
-                ui,
-                "2000.0 px",
-                egui::DragValue::new(&mut d.wheel_scroll)
-                    .range(1.0..=2000.0)
-                    .suffix(" px"),
-            );
-        });
-        with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
-            row(ui, &t("input-wheel-sensitivity"), |ui| {
-                steady(ui, "1000 %", percent(&mut d.wheel_sensitivity));
-            });
-        });
-        ui.add_space(8.0);
-        ui.strong(t("input-drag"));
-        row(ui, &t("input-drag-scroll"), |ui| {
-            steady(ui, "1000 %", percent(&mut d.drag_scroll));
-        });
-        row(ui, &t("input-drag-zoom"), |ui| {
-            steady(ui, "1000 %", percent(&mut d.drag_zoom));
-        });
-        row(ui, &t("input-drag-zoom-direction"), |ui| {
-            for (dir, label) in ZoomDrag::ALL {
-                ui.radio_value(&mut d.drag_zoom_direction, dir, t(label));
-            }
-        });
-        with_hint(ui, &t("input-drag-zoom-fast-note"), |ui| {
-            ui.checkbox(&mut d.drag_zoom_fast, t("input-drag-zoom-fast"));
-        });
-        with_hint(ui, &t("input-drag-slack-note"), |ui| {
-            row(ui, &t("input-drag-slack"), |ui| {
+        section(ui, &t("input-wheel"), |ui| {
+            row(ui, &t("input-wheel-scroll"), |ui| {
                 steady(
                     ui,
-                    "100.0 px",
-                    egui::DragValue::new(&mut d.drag_slack)
-                        .range(0.0..=100.0)
-                        .speed(0.1)
+                    "2000.0 px",
+                    egui::DragValue::new(&mut d.wheel_scroll)
+                        .range(1.0..=2000.0)
                         .suffix(" px"),
                 );
             });
-        });
-        ui.add_space(8.0);
-        ui.strong(t("menu-view-hover-scroll"));
-        with_hint(ui, &t("input-hover-margin-note"), |ui| {
-            row(ui, &t("input-hover-margin"), |ui| {
-                steady(
-                    ui,
-                    "50 %",
-                    egui::DragValue::new(&mut d.hover_margin)
-                        .range(0..=50)
-                        .speed(0.2)
-                        .suffix(" %"),
-                );
+            with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
+                row(ui, &t("input-wheel-sensitivity"), |ui| {
+                    steady(ui, "1000 %", percent(&mut d.wheel_sensitivity));
+                });
             });
         });
-        with_hint(ui, &t("input-hover-min-note"), |ui| {
-            row(ui, &t("input-hover-min"), |ui| {
-                steady(
-                    ui,
-                    "10.0",
-                    egui::DragValue::new(&mut d.hover_min)
-                        .range(0.0..=10.0)
-                        .speed(0.02)
-                        .max_decimals(1),
-                );
+        ui.add_space(8.0);
+        section(ui, &t("input-drag"), |ui| {
+            row(ui, &t("input-drag-scroll"), |ui| {
+                steady(ui, "1000 %", percent(&mut d.drag_scroll));
+            });
+            row(ui, &t("input-drag-zoom"), |ui| {
+                steady(ui, "1000 %", percent(&mut d.drag_zoom));
+            });
+            row(ui, &t("input-drag-zoom-direction"), |ui| {
+                for (dir, label) in ZoomDrag::ALL {
+                    ui.radio_value(&mut d.drag_zoom_direction, dir, t(label));
+                }
+            });
+            with_hint(ui, &t("input-drag-zoom-fast-note"), |ui| {
+                ui.checkbox(&mut d.drag_zoom_fast, t("input-drag-zoom-fast"));
+            });
+            with_hint(ui, &t("input-drag-slack-note"), |ui| {
+                row(ui, &t("input-drag-slack"), |ui| {
+                    steady(
+                        ui,
+                        "100.0 px",
+                        egui::DragValue::new(&mut d.drag_slack)
+                            .range(0.0..=100.0)
+                            .speed(0.1)
+                            .suffix(" px"),
+                    );
+                });
+            });
+        });
+        ui.add_space(8.0);
+        section(ui, &t("menu-view-hover-scroll"), |ui| {
+            with_hint(ui, &t("input-hover-margin-note"), |ui| {
+                row(ui, &t("input-hover-margin"), |ui| {
+                    steady(
+                        ui,
+                        "50 %",
+                        egui::DragValue::new(&mut d.hover_margin)
+                            .range(0..=50)
+                            .speed(0.2)
+                            .suffix(" %"),
+                    );
+                });
+            });
+            with_hint(ui, &t("input-hover-min-note"), |ui| {
+                row(ui, &t("input-hover-min"), |ui| {
+                    steady(
+                        ui,
+                        "10.0",
+                        egui::DragValue::new(&mut d.hover_min)
+                            .range(0.0..=10.0)
+                            .speed(0.02)
+                            .max_decimals(1),
+                    );
+                });
             });
         });
         ui.add_space(8.0);
@@ -321,11 +323,12 @@ impl InputDialog {
             ui.checkbox(&mut d.gestures, t("input-gestures"));
         });
         ui.add_space(8.0);
-        ui.strong(t("input-click"));
-        ui.checkbox(
-            &mut d.ignore_activating_click,
-            t("input-ignore-activating-click"),
-        );
+        section(ui, &t("input-click"), |ui| {
+            ui.checkbox(
+                &mut d.ignore_activating_click,
+                t("input-ignore-activating-click"),
+            );
+        });
         ui.add_space(8.0);
         if ui.button(t("input-reset-all")).clicked() {
             *d = InputSettings {
@@ -373,12 +376,31 @@ fn with_note(r: egui::Response, command: &Command, i18n: &I18n) -> egui::Respons
     }
 }
 
+/// 押すとメニューで選べる欄。選択肢の一覧（ComboBox）と同じ見た目にする。
+fn choice_button(ui: &mut egui::Ui, label: String, add: impl FnOnce(&mut egui::Ui)) {
+    const WIDTH: f32 = 280.0;
+    const ARROW: Vec2 = vec2(10.0, 6.0);
+    let space = egui::Atom::custom(egui::IdSalt::new("arrow"), ARROW);
+    let button = egui::Button::new(label)
+        .right_text(space)
+        .min_size(vec2(WIDTH, 0.0));
+    let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, add);
+    let right = response.rect.right() - ui.spacing().button_padding.x;
+    let center = egui::pos2(right - ARROW.x / 2.0, response.rect.center().y);
+    let arrow = egui::Rect::from_center_size(center, ARROW);
+    let points = vec![arrow.left_top(), arrow.right_top(), arrow.center_bottom()];
+    let color = ui.style().interact(&response).fg_stroke.color;
+    let none = egui::Stroke::NONE;
+    ui.painter()
+        .add(egui::Shape::convex_polygon(points, color, none));
+}
+
 /// 機能を選ぶメニュー。
 fn command_menu(ui: &mut egui::Ui, map: &mut MouseSettings, id: &str, i18n: &I18n) {
     let now = mouse::get(map, id).to_owned();
     let label =
         command::by_id(&now).map_or_else(|| i18n.tr("input-none"), |c| command_name(c, i18n));
-    ui.menu_button(label, |ui| {
+    choice_button(ui, label, |ui| {
         theme::menu_colors(ui);
         if theme::menu_choice(ui, |ui| ui.radio(now.is_empty(), i18n.tr("input-none"))).clicked() {
             mouse::set(map, id, "");

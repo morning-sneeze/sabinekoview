@@ -12,15 +12,14 @@ use crate::dialog;
 use crate::edit_dialogs::{Outcome, buttons, finish};
 use crate::help::Topic;
 use crate::i18n::I18n;
-use crate::settings_dialog::{row, steady, with_hint};
+use crate::settings_dialog::{check_row, row, steady, with_hint};
 
 const SPACING: f32 = 8.0;
 /// 値1つを2点の幅で描く。
 const GRAPH_WIDTH: f32 = 512.0;
 const GRAPH_HEIGHT: f32 = 110.0;
-/// つまみの分、左右に空ける幅。
+/// つまみが、左右にはみ出す幅。ダイアログの余白より小さくする。
 const HANDLE: f32 = 7.0;
-const WIDTH: f32 = GRAPH_WIDTH + HANDLE * 2.0;
 const SLIDER_WIDTH: f32 = 260.0;
 /// 「色彩を統一」を付けたときの、始めの鮮やかさ。
 const UNIFIED_SATURATION: f32 = 25.0;
@@ -252,12 +251,21 @@ impl AdjustDialog {
                 }
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.draft.preview, t("adjust-preview"));
+            // 値を書き換えるボタンは、値の欄のすぐ下に、左端をそろえて並べる。
+            row(ui, "", |ui| {
+                if self.kind == Kind::Levels {
+                    let auto = egui::Button::new(t("levels-auto"));
+                    let auto = ui.add_enabled(histogram.is_some(), auto).clicked();
+                    if let Some(histogram) = histogram.filter(|_| auto) {
+                        self.auto(histogram);
+                    }
+                }
                 if ui.button(t("adjust-reset")).clicked() {
                     self.reset();
                 }
             });
+            ui.add_space(SPACING);
+            ui.checkbox(&mut self.draft.preview, t("adjust-preview"));
             ui.add_enabled_ui(self.draft.preview, |ui| {
                 row(ui, &t("adjust-compare"), |ui| {
                     for (compare, key) in Compare::ALL {
@@ -269,6 +277,16 @@ impl AdjustDialog {
         });
         self.draft.gray = self.hue.gray;
         finish(ctx, open, outcome, true)
+    }
+
+    /// 使われている幅を、いっぱいに広げる。
+    fn auto(&mut self, histogram: &Histogram) {
+        let l = &mut self.levels;
+        if l.each {
+            l.rgb = histogram.auto(true);
+        } else {
+            l.all = auto_level(&histogram.merged());
+        }
     }
 
     fn reset(&mut self) {
@@ -335,9 +353,8 @@ impl AdjustDialog {
     fn levels(&mut self, ui: &mut Ui, i18n: &I18n, histogram: Option<&Histogram>) {
         let t = |k: &str| i18n.tr(k);
         let l = &mut self.levels;
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut l.each, t("levels-each"));
-            ui.add_enabled_ui(l.each, |ui| {
+        check_row(ui, &mut l.each, &t("levels-each"), |ui, each| {
+            ui.add_enabled_ui(each, |ui| {
                 for (i, key) in ["levels-red", "levels-green", "levels-blue"]
                     .into_iter()
                     .enumerate()
@@ -413,15 +430,6 @@ impl AdjustDialog {
                 (level.low, level.high) = now;
             });
         });
-        ui.add_space(SPACING);
-        let auto = ui.add_enabled(histogram.is_some(), egui::Button::new(t("levels-auto")));
-        if let Some(histogram) = histogram.filter(|_| auto.clicked()) {
-            if l.each {
-                l.rgb = histogram.auto(true);
-            } else {
-                l.all = auto_level(&histogram.merged());
-            }
-        }
     }
 }
 
@@ -471,9 +479,16 @@ fn place(rect: Rect, value: f32) -> f32 {
     rect.left() + HANDLE + value / 255.0 * GRAPH_WIDTH
 }
 
+/// グラフと同じ幅の場所を取る。左右の端は、上下の行の名前とそろう。返す範囲は、つまみの分だけ広い。
+fn across(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
+    let (id, rect) = ui.allocate_space(vec2(GRAPH_WIDTH, height));
+    let rect = rect.expand2(vec2(HANDLE, 0.0));
+    (rect, ui.interact(rect, id, sense))
+}
+
 /// 値ごとの画素の数の山。
 fn graph(ui: &mut Ui, counts: Option<&[u64; 256]>, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, GRAPH_HEIGHT), Sense::hover());
+    let (rect, _) = across(ui, GRAPH_HEIGHT, Sense::hover());
     let inner = rect.shrink2(vec2(HANDLE, 0.0));
     let painter = ui.painter();
     painter.rect_filled(inner, 0.0, ui.visuals().extreme_bg_color);
@@ -495,7 +510,7 @@ fn graph(ui: &mut Ui, counts: Option<&[u64; 256]>, color: Color32) {
 
 /// 黒から白への帯。
 fn gradient(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, 14.0), Sense::hover());
+    let (rect, _) = across(ui, 14.0, Sense::hover());
     let inner = rect.shrink2(vec2(HANDLE, 0.0));
     let mut mesh = egui::Mesh::default();
     for (at, color) in [
@@ -522,8 +537,7 @@ fn handles<const N: usize>(
     values: &mut [f32; N],
     colors: [Color32; N],
 ) -> Option<usize> {
-    let size = vec2(WIDTH, 14.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (rect, response) = across(ui, 14.0, Sense::click_and_drag());
     let (held, last) = (ui.scope_id().with(id), ui.scope_id().with((id, "last")));
     let mut moved = None;
     if let Some(at) = response.interact_pointer_pos() {
