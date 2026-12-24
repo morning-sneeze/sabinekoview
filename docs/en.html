@@ -80,6 +80,8 @@ th { background: var(--side); color: var(--soft); font-weight: 600; font-size: .
 th:first-child, td:first-child { width: 34%; }
 td:first-child { font-weight: 600; }
 .keys th:first-child, .keys td:first-child { width: 60%; font-weight: 400; }
+.os table { table-layout: fixed; }
+.os th:first-child, .os td:first-child { width: 24%; }
 
 .ui { font-weight: 600; }
 .ui i { font-style: normal; font-weight: 400; color: var(--soft); padding: 0 .3em; }
@@ -109,6 +111,7 @@ blockquote strong:first-child { display: block; }
   h2 { font-size: 1.3rem; margin-top: 3rem; }
 }
 @media (max-width: 36rem) {
+  .os th, .os td { padding-inline: .3rem; }
   /* 狭い画面では、表の説明を項目の下に並べる。 */
   main > table thead { display: none; }
   main > table, main > table tbody, main > table tr, main > table td { display: block; width: auto; }
@@ -225,12 +228,12 @@ blockquote strong:first-child { display: block; }
 <li><a href="#launch">Launch options</a></li>
 <li><a href="#saved">Where settings are saved, and uninstalling</a></li>
 <li><a href="#trouble">Troubleshooting</a></li>
-<li><a href="#about">Version and license</a></li>
+<li><a href="#os-differences">Differences between Windows and Linux</a></li>
+<li><a href="#about">About this software</a></li>
 </ol>
 </details>
 </nav>
 <main>
-<p>SabiNekoView is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.</p>
 <blockquote>
 <p><strong>About the keys and mouse actions</strong>
 This page shows the default keys and mouse actions. If you have changed them, see <span class="ui">Other<i>›</i>List of keys and mouse actions</span>.</p>
@@ -350,7 +353,7 @@ The keys and mouse actions for Exit close SabiNekoView. They do not leave full s
 <p>In <span class="ui">View<i>›</i>Fit options</span>, choose whether to fit the whole image, its width, or its height.</p>
 <h3 id="zoom">Zoom and scroll</h3>
 <ul>
-<li>To zoom, use <span class="ui">View<i>›</i>Zoom</span>, or hold down Ctrl and turn the wheel. On a touchpad, pinch with two fingers.</li>
+<li>To zoom, use <span class="ui">View<i>›</i>Zoom</span>, or hold down Ctrl and turn the wheel. On Windows, you can also pinch with two fingers on a touchpad.</li>
 <li>Turn on <span class="ui">Lock zoom</span> to show the next images at the same zoom level.</li>
 <li>When the image is larger than the window, drag it to scroll.</li>
 <li>Turn on <span class="ui">View<i>›</i>Hover scroll</span> to scroll by moving the cursor, without pressing a button.</li>
@@ -582,7 +585,7 @@ The keys and mouse actions for Exit close SabiNekoView. They do not leave full s
 <p><span class="ui">Remove the wallpaper set here</span> removes the wallpaper that you set with SabiNekoView and leaves a solid background color. If another image is used as the wallpaper, it does not change.</p>
 <blockquote>
 <p><strong>On Linux</strong>
-Some desktop environments do not let apps choose the position of the image or remove the wallpaper. In that case, use the settings of your desktop.</p>
+Some desktop environments do not let apps choose the position of the image or remove the wallpaper. In that case, use the settings of your desktop. For details, see <a href="#os-differences">Differences between Windows and Linux</a>.</p>
 </blockquote>
 <h2 id="settings">Settings</h2>
 <p>Choose <span class="ui">Other<i>›</i>Settings</span>. Changes take effect when you click <span class="ui">OK</span> or <span class="ui">Apply</span>. <span class="ui">Apply</span> is available only when there are changes.</p>
@@ -953,7 +956,31 @@ Only the file associations are registered with the OS. After you move the progra
 <p>Right-click the image and turn on <span class="ui">View<i>›</i>Bars<i>›</i>Menu bar</span>.</p>
 <h3>The images are not in the same order as in Explorer</h3>
 <p>If you did not open the file from Explorer, the order selected in <span class="ui">List<i>›</i>Sort files</span> is used. To use the same order as Explorer, choose <span class="ui">List<i>›</i>Sort files<i>›</i>Same as Explorer</span>.</p>
-<h2 id="about">Version and license</h2>
+<h2 id="os-differences">Differences between Windows and Linux</h2>
+<p>These are the main features that work differently, or have different settings, on Windows and Linux.</p>
+<div class="os">
+<table><thead><tr><th>Feature</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
+<tr><td><a href="#sort">Sort order</a></td><td><span class="ui">Same as Explorer</span> is available.</td><td><span class="ui">Same as Explorer</span> is not available.</td></tr>
+<tr><td><a href="#settings-list">Files included in the list</a></td><td>You can choose whether to include hidden files, system files, and protected operating system files.</td><td>You can choose only for hidden files. Names that start with “.” are treated as hidden.</td></tr>
+<tr><td><a href="#files">Deleting files that cannot go to the trash</a></td><td>You can delete them permanently after a confirmation.</td><td>The reason is shown and the files are not deleted.</td></tr>
+<tr><td><a href="#files">Move and copy</a></td><td>The progress is shown if it takes time.</td><td>The progress is not shown.</td></tr>
+<tr><td><a href="#assoc">Unit of file association</a></td><td>Set for each extension.</td><td>Set for each file type. Extensions of the same type change together.</td></tr>
+<tr><td><a href="#assoc">Setting the default app</a></td><td>Choose SabiNekoView in Windows Settings.</td><td>Click <span class="ui">Make default</span>.</td></tr>
+<tr><td><a href="#apps">Opening other apps</a></td><td>You can set <span class="ui">Window</span> and <span class="ui">Action</span>.</td><td><span class="ui">Window</span> and <span class="ui">Action</span> are not available.</td></tr>
+<tr><td><a href="#wallpaper">Setting the wallpaper</a></td><td>You can choose the position of the image.</td><td>Available on Cinnamon, MATE, and desktop environments that let apps set the wallpaper. Some desktop environments do not let you choose the position.</td></tr>
+<tr><td><a href="#wallpaper">Removing the wallpaper</a></td><td>Available.</td><td>Available on Cinnamon and MATE.</td></tr>
+<tr><td><a href="#print">Print</a></td><td>Set the printer, paper, orientation, and number of copies in the print window.</td><td>Set the paper and orientation in the print window, and the printer and number of copies in the next window. If the next window is not available, a PDF is created and opened.</td></tr>
+<tr><td>Title bar color</td><td>On Windows 11, it matches the theme of the app.</td><td>It follows the settings of the desktop environment.</td></tr>
+<tr><td><a href="#zoom">Pinch on a touchpad</a></td><td>Zooms in and out.</td><td>Not available. Hold down Ctrl and turn the wheel instead.</td></tr>
+</tbody></table>
+</div>
+<blockquote>
+<p><strong>Not available on Linux with Wayland</strong>
+Dropping files, the numeric keypad keys, setting the window position at startup, and keeping the window always on top are not available. They are available on X11.</p>
+</blockquote>
+<h2 id="about">About this software</h2>
+<p>SabiNekoView is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.</p>
+<p>SabiNekoView is independently developed software whose controls are modeled on those of the image viewer MassiGra. It is not affiliated with, associated with, or endorsed by the author of MassiGra. Do not send inquiries about SabiNekoView to the author of MassiGra.</p>
 <p>Choose <span class="ui">Other<i>›</i>About</span> to see the version and license of SabiNekoView. It also has links to the third-party software licenses, the web version of this help, and the GitHub repository. Links open in your default browser.</p>
 </main>
 <script>

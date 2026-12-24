@@ -67,6 +67,8 @@ th { background: var(--side); color: var(--soft); font-weight: 600; font-size: .
 th:first-child, td:first-child { width: 34%; }
 td:first-child { font-weight: 600; }
 .keys th:first-child, .keys td:first-child { width: 60%; font-weight: 400; }
+.os table { table-layout: fixed; }
+.os th:first-child, .os td:first-child { width: 24%; }
 
 .ui { font-weight: 600; }
 .ui i { font-style: normal; font-weight: 400; color: var(--soft); padding: 0 .3em; }
@@ -96,6 +98,7 @@ blockquote strong:first-child { display: block; }
   h2 { font-size: 1.3rem; margin-top: 3rem; }
 }
 @media (max-width: 36rem) {
+  .os th, .os td { padding-inline: .3rem; }
   /* 狭い画面では、表の説明を項目の下に並べる。 */
   main > table thead { display: none; }
   main > table, main > table tbody, main > table tr, main > table td { display: block; width: auto; }

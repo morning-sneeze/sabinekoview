@@ -1,5 +1,3 @@
-{app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
-
 > **About the keys and mouse actions**
 > This page shows the default keys and mouse actions. If you have changed them, see {>menu-other>menu-input-list}.
 
@@ -158,7 +156,7 @@ In {>menu-view>menu-view-fit-option}, choose whether to fit the whole image, its
 
 ### Zoom and scroll {#zoom}
 
-- To zoom, use {>menu-view>menu-view-zoom}, or hold down Ctrl and turn the wheel. On a touchpad, pinch with two fingers.
+- To zoom, use {>menu-view>menu-view-zoom}, or hold down Ctrl and turn the wheel. On Windows, you can also pinch with two fingers on a touchpad.
 - Turn on {>menu-view-zoom-lock} to show the next images at the same zoom level.
 - When the image is larger than the window, drag it to scroll.
 - Turn on {>menu-view>menu-view-hover-scroll} to scroll by moving the cursor, without pressing a button.
@@ -470,7 +468,7 @@ The following items depend on the format.
 {>menu-wallpaper-remove} removes the wallpaper that you set with {app} and leaves a solid background color. If another image is used as the wallpaper, it does not change.
 
 > **On Linux**
-> Some desktop environments do not let apps choose the position of the image or remove the wallpaper. In that case, use the settings of your desktop.
+> Some desktop environments do not let apps choose the position of the image or remove the wallpaper. In that case, use the settings of your desktop. For details, see [Differences between Windows and Linux](#os-differences).
 
 ## Settings {#settings}
 
@@ -696,6 +694,36 @@ Right-click the image and turn on {>menu-view>menu-view-bars>menu-view-menu-bar}
 
 If you did not open the file from Explorer, the order selected in {>menu-list>menu-sort} is used. To use the same order as Explorer, choose {>menu-list>menu-sort>menu-sort-explorer}.
 
-## Version and license {#about}
+## Differences between Windows and Linux {#os-differences}
+
+These are the main features that work differently, or have different settings, on Windows and Linux.
+
+<div class="os">
+
+| Feature | Windows | Linux |
+| --- | --- | --- |
+| [Sort order](#sort) | {>menu-sort-explorer} is available. | {>menu-sort-explorer} is not available. |
+| [Files included in the list](#settings-list) | You can choose whether to include hidden files, system files, and protected operating system files. | You can choose only for hidden files. Names that start with “.” are treated as hidden. |
+| [Deleting files that cannot go to the trash](#files) | You can delete them permanently after a confirmation. | The reason is shown and the files are not deleted. |
+| [Move and copy](#files) | The progress is shown if it takes time. | The progress is not shown. |
+| [Unit of file association](#assoc) | Set for each extension. | Set for each file type. Extensions of the same type change together. |
+| [Setting the default app](#assoc) | Choose {app} in Windows Settings. | Click {>assoc-set-default}. |
+| [Opening other apps](#apps) | You can set {>apps-window} and {>apps-verb}. | {>apps-window} and {>apps-verb} are not available. |
+| [Setting the wallpaper](#wallpaper) | You can choose the position of the image. | Available on Cinnamon, MATE, and desktop environments that let apps set the wallpaper. Some desktop environments do not let you choose the position. |
+| [Removing the wallpaper](#wallpaper) | Available. | Available on Cinnamon and MATE. |
+| [Print](#print) | Set the printer, paper, orientation, and number of copies in the print window. | Set the paper and orientation in the print window, and the printer and number of copies in the next window. If the next window is not available, a PDF is created and opened. |
+| Title bar color | On Windows 11, it matches the theme of the app. | It follows the settings of the desktop environment. |
+| [Pinch on a touchpad](#zoom) | Zooms in and out. | Not available. Hold down Ctrl and turn the wheel instead. |
+
+</div>
+
+> **Not available on Linux with Wayland**
+> Dropping files, the numeric keypad keys, setting the window position at startup, and keeping the window always on top are not available. They are available on X11.
+
+## About this software {#about}
+
+{app} is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.
+
+{app} is independently developed software whose controls are modeled on those of the image viewer MassiGra. It is not affiliated with, associated with, or endorsed by the author of MassiGra. Do not send inquiries about {app} to the author of MassiGra.
 
 Choose {>menu-other>menu-other-about} to see the version and license of {app}. It also has links to the third-party software licenses, the web version of this help, and the GitHub repository. Links open in your default browser.
