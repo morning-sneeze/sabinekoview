@@ -49,6 +49,8 @@ pub struct PrintDialog {
     image: Option<Result<Loaded, String>>,
     choice: Choice,
     position: (f32, f32),
+    /// 左の項目をすべて見せるのに要る高さ。
+    controls_height: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,7 @@ impl PrintDialog {
             image: None,
             choice: Choice::new(ctx, printer),
             position: (0.5, 0.5),
+            controls_height: 0.0,
         }
     }
 
@@ -162,16 +165,26 @@ impl PrintDialog {
                 let gaps = 8.0 + ui.spacing().item_spacing.x * 2.0;
                 ui.set_max_width(CONTROLS_WIDTH + gaps + PREVIEW_SIZE.x);
                 let room = ui.ctx().content_rect().height() - 91.0 - DIALOG_MARGINS.y;
-                let height = PREVIEW_SIZE.y.min(room).max(120.0);
+                // 左の項目の高さは、OS とフォントで変わる。切れないよう、中身に合わせて広げる。
+                let height = PREVIEW_SIZE.y.max(self.controls_height);
+                let height = height.min(room).max(120.0);
                 let paper = self.choice.paper(&self.draft);
                 let placed = self.placed(paper.as_ref());
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui(vec2(CONTROLS_WIDTH, height), |ui| {
-                        egui::ScrollArea::vertical()
+                        let shown = egui::ScrollArea::vertical()
                             .max_height(height)
                             .auto_shrink(false)
                             .content_margin(egui::Margin::symmetric(0, SCROLL_BLEED))
-                            .show(ui, |ui| ui.vertical(|ui| self.controls(ui, i18n)));
+                            .show(ui, |ui| {
+                                ui.vertical(|ui| self.controls(ui, i18n)).response.rect
+                            });
+                        let needed = shown.inner.height() + f32::from(SCROLL_BLEED) * 2.0;
+                        let needed = needed.ceil();
+                        if self.controls_height != needed {
+                            self.controls_height = needed;
+                            ui.ctx().request_discard("print controls");
+                        }
                     });
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
