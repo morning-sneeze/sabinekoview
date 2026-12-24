@@ -298,22 +298,23 @@ fn list(ui: &mut egui::Ui, sections: &[Section]) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            // 2つの列で、幅をいっぱいに使う。
-            let column = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
             for (heading, rows) in sections {
-                ui.strong(heading);
-                egui::Grid::new(heading)
-                    .num_columns(2)
-                    .striped(true)
-                    .min_col_width(column)
-                    .max_col_width(column)
-                    .show(ui, |ui| {
-                        for (name, how) in rows {
-                            ui.add(egui::Label::new(name).wrap());
-                            ui.add(egui::Label::new(how).wrap());
-                            ui.end_row();
-                        }
-                    });
+                crate::settings_dialog::section(ui, heading, |ui| {
+                    // 2つの列で、幅をいっぱいに使う。
+                    let column = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                    egui::Grid::new(heading)
+                        .num_columns(2)
+                        .striped(true)
+                        .min_col_width(column)
+                        .max_col_width(column)
+                        .show(ui, |ui| {
+                            for (name, how) in rows {
+                                ui.add(egui::Label::new(name).wrap());
+                                ui.add(egui::Label::new(how).wrap());
+                                ui.end_row();
+                            }
+                        });
+                });
                 ui.add_space(8.0);
             }
         });

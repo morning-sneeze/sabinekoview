@@ -9,7 +9,9 @@ use crate::i18n::I18n;
 use crate::keymap::{self, KeySettings, MAX_KEYS, Shortcut};
 use crate::mouse::{self, BUTTONS, Drag, MouseSettings, Trigger};
 use crate::settings::{InputSettings, ZoomDrag};
-use crate::settings_dialog::{Outcome, buttons, page_spacing, row, steady, tabbed, with_hint};
+use crate::settings_dialog::{
+    Outcome, buttons, page_spacing, row, section, steady, tabbed, with_hint,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +41,7 @@ impl InputTab {
     }
 }
 
-const CONTENT_SIZE: Vec2 = vec2(460.0, 440.0);
+const CONTENT_SIZE: Vec2 = vec2(480.0, 500.0);
 /// 選んだ機能のキーを直す欄の高さ。
 const EDITOR_HEIGHT: f32 = 84.0;
 
@@ -118,22 +120,23 @@ impl InputDialog {
             .max_height(height - EDITOR_HEIGHT)
             .show(ui, |ui| {
                 for group in Group::ALL {
-                    ui.strong(t(group.label()));
-                    for c in COMMANDS.iter().filter(|c| c.group == group) {
-                        let keys = keymap::keys_of(&self.draft.keys, c);
-                        let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
-                        let button = egui::Button::selectable(
-                            self.selected.id == c.id,
-                            command_name(c, i18n),
-                        )
-                        .shortcut_text(keys.join("  "))
-                        .min_size(vec2(ui.available_width(), 0.0));
-                        if with_note(ui.add(button), c, i18n).clicked() {
-                            self.selected = c;
-                            self.capturing = false;
-                            self.notice.clear();
+                    section(ui, &t(group.label()), |ui| {
+                        for c in COMMANDS.iter().filter(|c| c.group == group) {
+                            let keys = keymap::keys_of(&self.draft.keys, c);
+                            let keys: Vec<_> = keys.into_iter().map(Shortcut::label).collect();
+                            let button = egui::Button::selectable(
+                                self.selected.id == c.id,
+                                command_name(c, i18n),
+                            )
+                            .shortcut_text(keys.join("  "))
+                            .min_size(vec2(ui.available_width(), 0.0));
+                            if with_note(ui.add(button), c, i18n).clicked() {
+                                self.selected = c;
+                                self.capturing = false;
+                                self.notice.clear();
+                            }
                         }
-                    }
+                    });
                     ui.add_space(8.0);
                 }
             });
@@ -243,73 +246,76 @@ impl InputDialog {
                 .speed(1.0)
                 .suffix(" %")
         };
-        ui.strong(t("input-wheel"));
-        row(ui, &t("input-wheel-scroll"), |ui| {
-            steady(
-                ui,
-                "2000.0 px",
-                egui::DragValue::new(&mut d.wheel_scroll)
-                    .range(1.0..=2000.0)
-                    .suffix(" px"),
-            );
-        });
-        with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
-            row(ui, &t("input-wheel-sensitivity"), |ui| {
-                steady(ui, "1000 %", percent(&mut d.wheel_sensitivity));
-            });
-        });
-        ui.add_space(8.0);
-        ui.strong(t("input-drag"));
-        row(ui, &t("input-drag-scroll"), |ui| {
-            steady(ui, "1000 %", percent(&mut d.drag_scroll));
-        });
-        row(ui, &t("input-drag-zoom"), |ui| {
-            steady(ui, "1000 %", percent(&mut d.drag_zoom));
-        });
-        row(ui, &t("input-drag-zoom-direction"), |ui| {
-            for (dir, label) in ZoomDrag::ALL {
-                ui.radio_value(&mut d.drag_zoom_direction, dir, t(label));
-            }
-        });
-        with_hint(ui, &t("input-drag-zoom-fast-note"), |ui| {
-            ui.checkbox(&mut d.drag_zoom_fast, t("input-drag-zoom-fast"));
-        });
-        with_hint(ui, &t("input-drag-slack-note"), |ui| {
-            row(ui, &t("input-drag-slack"), |ui| {
+        section(ui, &t("input-wheel"), |ui| {
+            row(ui, &t("input-wheel-scroll"), |ui| {
                 steady(
                     ui,
-                    "100.0 px",
-                    egui::DragValue::new(&mut d.drag_slack)
-                        .range(0.0..=100.0)
-                        .speed(0.1)
+                    "2000.0 px",
+                    egui::DragValue::new(&mut d.wheel_scroll)
+                        .range(1.0..=2000.0)
                         .suffix(" px"),
                 );
             });
-        });
-        ui.add_space(8.0);
-        ui.strong(t("menu-view-hover-scroll"));
-        with_hint(ui, &t("input-hover-margin-note"), |ui| {
-            row(ui, &t("input-hover-margin"), |ui| {
-                steady(
-                    ui,
-                    "50 %",
-                    egui::DragValue::new(&mut d.hover_margin)
-                        .range(0..=50)
-                        .speed(0.2)
-                        .suffix(" %"),
-                );
+            with_hint(ui, &t("input-wheel-sensitivity-note"), |ui| {
+                row(ui, &t("input-wheel-sensitivity"), |ui| {
+                    steady(ui, "1000 %", percent(&mut d.wheel_sensitivity));
+                });
             });
         });
-        with_hint(ui, &t("input-hover-min-note"), |ui| {
-            row(ui, &t("input-hover-min"), |ui| {
-                steady(
-                    ui,
-                    "10.0",
-                    egui::DragValue::new(&mut d.hover_min)
-                        .range(0.0..=10.0)
-                        .speed(0.02)
-                        .max_decimals(1),
-                );
+        ui.add_space(8.0);
+        section(ui, &t("input-drag"), |ui| {
+            row(ui, &t("input-drag-scroll"), |ui| {
+                steady(ui, "1000 %", percent(&mut d.drag_scroll));
+            });
+            row(ui, &t("input-drag-zoom"), |ui| {
+                steady(ui, "1000 %", percent(&mut d.drag_zoom));
+            });
+            row(ui, &t("input-drag-zoom-direction"), |ui| {
+                for (dir, label) in ZoomDrag::ALL {
+                    ui.radio_value(&mut d.drag_zoom_direction, dir, t(label));
+                }
+            });
+            with_hint(ui, &t("input-drag-zoom-fast-note"), |ui| {
+                ui.checkbox(&mut d.drag_zoom_fast, t("input-drag-zoom-fast"));
+            });
+            with_hint(ui, &t("input-drag-slack-note"), |ui| {
+                row(ui, &t("input-drag-slack"), |ui| {
+                    steady(
+                        ui,
+                        "100.0 px",
+                        egui::DragValue::new(&mut d.drag_slack)
+                            .range(0.0..=100.0)
+                            .speed(0.1)
+                            .suffix(" px"),
+                    );
+                });
+            });
+        });
+        ui.add_space(8.0);
+        section(ui, &t("menu-view-hover-scroll"), |ui| {
+            with_hint(ui, &t("input-hover-margin-note"), |ui| {
+                row(ui, &t("input-hover-margin"), |ui| {
+                    steady(
+                        ui,
+                        "50 %",
+                        egui::DragValue::new(&mut d.hover_margin)
+                            .range(0..=50)
+                            .speed(0.2)
+                            .suffix(" %"),
+                    );
+                });
+            });
+            with_hint(ui, &t("input-hover-min-note"), |ui| {
+                row(ui, &t("input-hover-min"), |ui| {
+                    steady(
+                        ui,
+                        "10.0",
+                        egui::DragValue::new(&mut d.hover_min)
+                            .range(0.0..=10.0)
+                            .speed(0.02)
+                            .max_decimals(1),
+                    );
+                });
             });
         });
         ui.add_space(8.0);
@@ -317,11 +323,12 @@ impl InputDialog {
             ui.checkbox(&mut d.gestures, t("input-gestures"));
         });
         ui.add_space(8.0);
-        ui.strong(t("input-click"));
-        ui.checkbox(
-            &mut d.ignore_activating_click,
-            t("input-ignore-activating-click"),
-        );
+        section(ui, &t("input-click"), |ui| {
+            ui.checkbox(
+                &mut d.ignore_activating_click,
+                t("input-ignore-activating-click"),
+            );
+        });
         ui.add_space(8.0);
         if ui.button(t("input-reset-all")).clicked() {
             *d = InputSettings {

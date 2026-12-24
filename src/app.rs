@@ -51,7 +51,7 @@ use crate::select::Unit;
 use crate::settings::{
     self, Corner, EndAction, LanguageSetting, Saver, Settings, ThumbSize, ZoomStepMode,
 };
-use crate::settings_dialog::{SettingsDialog, steady};
+use crate::settings_dialog::{SettingsDialog, indented, steady};
 use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
@@ -4880,16 +4880,18 @@ impl SabiApp {
                             }
                         }
                     });
-                    egui::Grid::new(name).show(ui, |ui| {
-                        for (n, i) in range.enumerate() {
-                            let text = format!(".{}", assoc::EXTENSIONS[i]);
-                            if ui.checkbox(&mut wanted[i], text).changed() {
-                                clicked = Some(i);
+                    indented(ui, |ui| {
+                        egui::Grid::new(name).show(ui, |ui| {
+                            for (n, i) in range.enumerate() {
+                                let text = format!(".{}", assoc::EXTENSIONS[i]);
+                                if ui.checkbox(&mut wanted[i], text).changed() {
+                                    clicked = Some(i);
+                                }
+                                if n % 5 == 4 {
+                                    ui.end_row();
+                                }
                             }
-                            if n % 5 == 4 {
-                                ui.end_row();
-                            }
-                        }
+                        });
                     });
                     ui.add_space(DIALOG_SPACING);
                 }
