@@ -7057,3 +7057,41 @@ bzip2/libbzip2 version 1.1.0 of 6 September 2010
 
 ~~~
 
+
+## Rust Standard Library (MIT License)
+
+実行ファイルには、Rust の標準ライブラリと、標準ライブラリが使用している部品も含まれます。
+
+The program also contains the Rust Standard Library and the components it uses.
+
+- Rust Standard Library (https://github.com/rust-lang/rust)
+- addr2line, gimli, object (https://github.com/gimli-rs)
+- hashbrown (https://github.com/rust-lang/hashbrown)
+- rustc-demangle (https://github.com/rust-lang/rustc-demangle)
+
+~~~text
+Copyright (c) The Rust Project Developers (see https://thanks.rust-lang.org)
+Copyright (c) 2015 The Gimli Developers
+Copyright (c) 2015 The Rust Project Developers
+Copyright (c) 2016-2018 The gimli Developers
+Copyright (c) 2016 Amanieu d'Antras
+Copyright (c) 2014 Alex Crichton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~

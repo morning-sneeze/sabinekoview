@@ -1,11 +1,75 @@
 # SabiNekoView
 
 MassiGra 0.45 の操作方法を参考にした画像ビューアーです。Rust で書いています。
-対象は Windows 10/11 と Linux（X11・Wayland）の 64bit です。
+Windows と Linux で動作します。フォルダーや書庫（zip など）の中の画像を次々に表示でき、簡単な編集もできます。無料で使用できます。
 
 SabiNekoView は、画像ビューアー MassiGra の操作方法を参考にして、独自に開発したソフトウェアです。MassiGra の作者とは関係がなく、提携や承認も受けていません。SabiNekoView に関する問い合わせを、MassiGra の作者に送らないでください。
 
-> 開発中です。段階1（表示の中核）、段階2（リスト、キーとマウス、漫画モードなど）、段階3（ファイルの操作、サムネイルなど）、段階4（書庫としおり）、段階5（編集と保存）、段階6（印刷や壁紙など、OS との連携）ができました。仕上げをしているところです。
+**ダウンロード：[Releases](https://github.com/morning-sneeze/sabinekoview/releases)**　｜　[ヘルプ](https://morning-sneeze.github.io/sabinekoview/)　｜　[English](#english)
+
+## 動作環境
+
+| OS | 条件 |
+| --- | --- |
+| Windows | Windows 10 / 11（64bit の Intel / AMD の CPU）。DirectX 12 を使用します。 |
+| Linux | 64bit（x86_64）で、glibc 2.35 以降のもの。Ubuntu 22.04、Linux Mint 21、Debian 12、Fedora 36 と、それぞれの以降の版が該当します。Vulkan または OpenGL ES のドライバーを使用します。 |
+
+Linux 版の動作を実機で確認しているのは、Linux Mint（X11）です。
+
+## インストールと起動
+
+インストーラーはありません。設定は実行ファイルと同じフォルダーに保存されるため、書き込みのできるフォルダーに置いてください（Windows の `Program Files` は避けてください）。
+
+### Windows
+
+1. [Releases](https://github.com/morning-sneeze/sabinekoview/releases) から `sabinekoview-（バージョン）-windows-x86_64.zip` をダウンロードします。
+2. zip を右クリックして「すべて展開」を選びます。
+3. 展開したフォルダーの `sabinekoview.exe` をダブルクリックします。
+
+### Linux
+
+`sabinekoview-（バージョン）-linux-x86_64.tar.gz` をダウンロードし、展開して起動します。
+
+```sh
+tar -xzf sabinekoview-*-linux-x86_64.tar.gz
+./sabinekoview/sabinekoview
+```
+
+### 「WindowsによってPCが保護されました」と表示された場合
+
+実行ファイルに電子署名を付けていないため、初めて起動するときに、Microsoft Defender SmartScreen の警告が表示されることがあります。警告は、署名がなく、ダウンロードされた回数も少ないファイルに表示されるもので、ウイルスが見つかったという意味ではありません。
+
+1. ダウンロード元が、このリポジトリの Releases であることを確認します。
+2. 必要に応じて、下の方法でファイルの SHA-256 を確認します。
+3. 警告の画面で「詳細情報」をクリックし、「実行」をクリックします。
+
+Windows 11 の「スマート アプリ コントロール」がオンの場合は、署名のないアプリがブロックされ、起動できないことがあります。この機能には、アプリを個別に許可する方法がありません（[Microsoft の説明](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)）。SabiNekoView のためにオフにすることは、おすすめしません。
+
+### ダウンロードしたファイルの確認（SHA-256）
+
+ファイルが公開したものと同じかどうかを確認できます。次のコマンドの結果を、Releases にある `SHA256SUMS.txt` の値と比べてください。大文字と小文字の違いは無視してかまいません。
+
+```powershell
+# Windows（PowerShell）。ダウンロードしたフォルダーで実行します。
+Get-FileHash .\sabinekoview-*-windows-x86_64.zip
+```
+
+```sh
+# Linux。SHA256SUMS.txt も同じフォルダーにダウンロードして実行します。
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+### 新しいバージョンへの更新
+
+SabiNekoView を終了し、新しいバージョンのファイルを、今のフォルダーに上書きします。設定としおりは、そのまま使用できます。
+
+### アンインストール
+
+1. 関連付けをしている場合は、「その他 > 関連付け」で画像と書庫の「すべて外す」をクリックします。
+2. 壁紙を設定している場合は、「その他 > 壁紙にする > 設定した壁紙を外す」を選びます。
+3. SabiNekoView を終了し、フォルダーを削除します。
+
+設定ファイル（`sabinekoview.toml`）としおり（`sabinekoview-bookmarks.toml`）も、同じフォルダーにあります。必要な場合は、削除する前に別の場所にコピーしてください。
 
 ## できること
 
@@ -137,8 +201,17 @@ Linux で動かすには、実行時に Vulkan（または OpenGL ES）のドラ
 （ビルド時には要りません。どれも実行時に読み込むだけで、同梱はしません）。
 Ubuntu / Linux Mint では、ふつうは最初から入っています（`libvulkan1`、`mesa-vulkan-drivers`、`libxkbcommon-x11-0` など）。
 
-CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開すると実行権限の付いた `sabinekoview` ができます。
+Windows 版は Visual C++ 再頒布可能パッケージが無くても起動します（`build.rs` で VC ランタイムを静的にリンクしています）。
 起動に失敗したときは、実行ファイルと同じフォルダーの `sabinekoview-error.log` に理由が書かれます。
+
+### 配布するファイルと公開の手順
+
+配布するファイルは `scripts/package.sh` で作ります。PR ごとの CI でも、公開するときと同じ手順で作り、実行結果の「Artifacts」に置きます。
+
+1. `Cargo.toml` の `version` を上げ、`release-notes/（バージョン）.md` に説明を書き、main に入れる
+2. GitHub の Actions の画面で「Release draft」を選び、「Run workflow」を押す（自動では動きません）
+3. Releases の画面にできた下書きの、文章とファイルを確かめる
+4. 下書きの「Publish release」を押す。このときに初めてタグが付き、公開される
 
 ## 方針
 
@@ -149,6 +222,16 @@ CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開�
 - 画面の文字は `locales/*.ftl`（Fluent）に置き、コードには直接書かない
 - ヘルプの文章は `help/ja.md` と `help/en.md` にある。直したら（キーの既定を変えたときも）`UPDATE_HELP=1 cargo test pages_are_up_to_date` で `docs/` の HTML を作り直す。画面に出る名前は `{>menu-file>menu-file-open}`、最初の割り当ては `{@open}` のように書くと、本当の名前やキーに置き換わる（書き方は `src/help.rs` の `labels`）。`docs/` は GitHub Pages でそのまま公開でき、実行ファイルにも入る
 - フォントは同梱せず、OSのフォントを読む（日本語→中国語→韓国語→その他の順につなぐ）。設定の `font_file` でフォントファイルも指定できる
+
+## English
+
+SabiNekoView is an image viewer for Windows and Linux. Its controls are modeled on those of MassiGra 0.45. It is independently developed software and is not affiliated with, associated with, or endorsed by the author of MassiGra. The user interface is available in Japanese and English.
+
+- Download: [Releases](https://github.com/morning-sneeze/sabinekoview/releases) / Help: [English](https://morning-sneeze.github.io/sabinekoview/en.html)
+- Windows 10 / 11 (64-bit, Intel or AMD), or 64-bit (x86_64) Linux with glibc 2.35 or later
+- No installer. Extract the archive into a folder that you can write to, and run `sabinekoview`. The settings are saved in the same folder.
+- The Windows version is not code-signed, so “Windows protected your PC” may appear. Make sure that you downloaded the file from the Releases page of this repository, and then click “More info” and “Run anyway”. If Smart App Control is on, Windows 11 may block the program.
+- To uninstall, clear the file associations in the app (“Other > File associations”), remove the wallpaper if you set one with the app, and delete the folder.
 
 ## ライセンス
 
