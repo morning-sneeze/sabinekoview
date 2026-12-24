@@ -82,6 +82,7 @@ mod view_order;
 mod wallpaper;
 mod webp_anim;
 mod window_pos;
+mod work_dir;
 
 use std::path::PathBuf;
 
@@ -97,6 +98,8 @@ fn main() -> eframe::Result {
     // `/user=名前` があれば、その名前のフォルダーの中。
     let launch = launch::Options::from_args();
     launch::remember_user(&launch);
+    // 相対パスは、上で完全なパスにしてある。
+    work_dir::leave();
     let settings_path = settings::settings_path(|exe_dir| launch.settings_dir(exe_dir));
     let mut warnings = Vec::new();
     if let Some(name) = &launch.bad_user {
