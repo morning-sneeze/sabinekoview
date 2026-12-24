@@ -567,6 +567,24 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | {=settings-font-family} | メニューや設定の文字に使うフォントです。 |
 | {=settings-font-file} | OS にインストールしていないフォントを使うときに、フォントファイルのパスを指定します。{>settings-font-family}より優先されます。 |
 
+### {=settings-tab-transfer} {#settings-transfer}
+
+設定をファイルに保存して、ほかのパソコンで使ったり、控えとして残したりできます。
+
+| 項目 | 説明 |
+| --- | --- |
+| {=settings-export-button} | 今の設定をファイルに保存します。キーとマウスの設定、登録したアプリとフォルダーも入ります。まだ{>button-apply}をクリックしていない変更は入りません。 |
+| {=settings-import-button} | 書き出したファイルを選ぶと、今の設定がすべて置き換わり、すぐに反映されます。別の場所にある `{id}.toml` も選べます。 |
+| {=settings-restore-button} | 最後に読み込む直前の設定に戻します。一度も読み込んでいないときは選べません。 |
+
+次のものは、書き出したファイルに入りません。読み込んでも、今のまま変わりません。
+
+- しおり
+- 最近開いたファイル、前回の保存先や移動先のフォルダー
+- ウィンドウの位置と大きさ
+
+登録したアプリやフォルダー、フォントが、読み込んだパソコンに無いときは、読み込んだあとに一覧で表示されます。
+
 ## キーとマウスの設定 {#input}
 
 {>menu-other>menu-other-keys}、または{>menu-other>menu-other-mouse}で開きます。
@@ -643,6 +661,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | --- | --- |
 | `{id}.toml` | 設定 |
 | `{id}-bookmarks.toml` | しおり |
+| `{id}-before-import.toml` | [設定を読み込む](#settings-transfer)前の設定の控え |
 
 このフォルダーは、{>menu-other>menu-other-about}の{>about-open-settings-folder}で開けます。
 

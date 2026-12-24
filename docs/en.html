@@ -206,6 +206,7 @@ blockquote strong:first-child { display: block; }
 <li><a href="#settings-edit">Edit and save</a></li>
 <li><a href="#settings-manga">Manga mode</a></li>
 <li><a href="#settings-font">Font</a></li>
+<li><a href="#settings-transfer">Export and import</a></li>
 </ol>
 </li>
 <li><a href="#input">Key and mouse settings</a>
@@ -654,6 +655,20 @@ Some desktop environments do not let apps choose the position of the image or re
 <tr><td>System font</td><td>The font for menus and settings.</td></tr>
 <tr><td>Font file</td><td>The path of a font file, for a font that is not installed in the OS. This is used before <span class="ui">System font</span>.</td></tr>
 </tbody></table>
+<h3 id="settings-transfer">Export and import</h3>
+<p>You can save the settings to a file to use them on another computer or to keep as a backup.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Export settings</td><td>Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. Changes are not included until you click <span class="ui">Apply</span>.</td></tr>
+<tr><td>Import settings</td><td>Choose an exported file to replace all current settings. They take effect immediately. You can also choose <code>sabinekoview.toml</code> from another location.</td></tr>
+<tr><td>Restore the settings before the import</td><td>Goes back to the settings just before the last import. This is not available if you have never imported settings.</td></tr>
+</tbody></table>
+<p>The exported file does not contain the following, and an import does not change them.</p>
+<ul>
+<li>Bookmarks</li>
+<li>Recent files, and the folders you last saved, moved, or copied to</li>
+<li>The position and size of the window</li>
+</ul>
+<p>If registered apps, folders, or fonts are not found on this computer, they are listed after the import.</p>
 <h2 id="input">Key and mouse settings</h2>
 <p>Choose <span class="ui">Other<i>›</i>Keys</span> or <span class="ui">Other<i>›</i>Mouse</span>.</p>
 <h3 id="keys">Keys</h3>
@@ -916,6 +931,7 @@ Some desktop environments do not let apps choose the position of the image or re
 <table><thead><tr><th>File</th><th>Contents</th></tr></thead><tbody>
 <tr><td><code>sabinekoview.toml</code></td><td>Settings</td></tr>
 <tr><td><code>sabinekoview-bookmarks.toml</code></td><td>Bookmarks</td></tr>
+<tr><td><code>sabinekoview-before-import.toml</code></td><td>Backup of the settings before an <a href="#settings-transfer">import</a></td></tr>
 </tbody></table>
 <p>To open this folder, choose <span class="ui">Other<i>›</i>About</span> and click <span class="ui">Open settings folder</span>.</p>
 <blockquote>

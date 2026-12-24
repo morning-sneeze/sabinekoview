@@ -47,6 +47,7 @@ pub enum Topic {
     SettingsEdit,
     SettingsManga,
     SettingsFont,
+    SettingsTransfer,
     Keys,
     Mouse,
     MouseOptions,
@@ -84,6 +85,7 @@ impl Topic {
             Topic::SettingsEdit => "settings-edit",
             Topic::SettingsManga => "settings-manga",
             Topic::SettingsFont => "settings-font",
+            Topic::SettingsTransfer => "settings-transfer",
             Topic::Keys => "keys",
             Topic::Mouse => "mouse",
             Topic::MouseOptions => "mouse-options",
@@ -537,7 +539,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 31] = [
+    const TOPICS: [Topic; 32] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -566,6 +568,7 @@ mod tests {
         Topic::SettingsEdit,
         Topic::SettingsManga,
         Topic::SettingsFont,
+        Topic::SettingsTransfer,
         Topic::Keys,
         Topic::Mouse,
         Topic::MouseOptions,

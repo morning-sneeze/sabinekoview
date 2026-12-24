@@ -581,6 +581,8 @@ impl SabiApp {
                     dialog.set_program(&path);
                 }
             }
+            Some(Purpose::ExportSettings) => self.export_settings(ctx, &path),
+            Some(Purpose::ImportSettings) => self.import_settings(ctx, &path),
             Some(Purpose::Save { .. }) | None => {}
         }
     }

@@ -71,6 +71,7 @@ mod output;
 mod select;
 pub use output::ShownImage;
 mod thumbs;
+mod transfer;
 
 /// 画像に重ねる知らせの文字の色。地は、どの配色でも黒。
 const TOAST_COLOR: Color32 = Color32::from_rgb(0xf0, 0xc0, 0x50);
@@ -570,6 +571,8 @@ pub struct SabiApp {
     /// 画面に出しておく知らせ（読み込みの失敗、設定の警告など）。
     error: Option<String>,
     warnings: Vec<String>,
+    /// そのうち、選んだフォントが使えないことの警告。
+    font_warning: Option<String>,
 
     /// 使っているOSのフォント（バージョン情報に出す）。
     font_families: Vec<String>,
@@ -648,9 +651,7 @@ impl SabiApp {
 
         let mut warnings = warnings;
         warnings.extend(startup.readonly_warning.join().ok().flatten());
-        if let Some(e) = report.user_font_error {
-            warnings.push(e);
-        }
+        warnings.extend(report.user_font_error.clone());
 
         let checker = make_checker(ctx, settings.checker_color1, settings.checker_color2);
         let checker_colors = (settings.checker_color1, settings.checker_color2);
@@ -742,6 +743,7 @@ impl SabiApp {
             checker_colors,
             error: None,
             warnings,
+            font_warning: report.user_font_error,
             font_families: report.used_families,
             all_fonts: None,
             all_fonts_started: false,
@@ -792,11 +794,10 @@ impl SabiApp {
                 Ok((defs, report)) => {
                     ctx.set_fonts(defs);
                     self.font_families = report.used_families;
-                    if let Some(e) = report.user_font_error
-                        && !self.warnings.contains(&e)
-                    {
-                        self.warnings.push(e);
-                    }
+                    // 前に選んでいたフォントの警告は、もう要らない。
+                    let old = std::mem::replace(&mut self.font_warning, report.user_font_error);
+                    self.warnings.retain(|w| Some(w) != old.as_ref());
+                    self.warnings.extend(self.font_warning.clone());
                     self.all_fonts = None;
                 }
                 Err(TryRecvError::Disconnected) => self.all_fonts = None,
@@ -3074,7 +3075,9 @@ impl SabiApp {
             }
             Action::ShowSettings => {
                 if self.settings_dialog.is_none() {
-                    self.settings_dialog = Some(SettingsDialog::new(&self.settings, ctx));
+                    let mut dialog = SettingsDialog::new(&self.settings, ctx);
+                    dialog.has_backup = self.has_settings_backup();
+                    self.settings_dialog = Some(dialog);
                 }
             }
             Action::ShowInput(tab) => match &mut self.input_dialog {
@@ -4962,6 +4965,7 @@ impl SabiApp {
         };
         let outcome = dialog.show(ctx, &self.i18n, &self.settings);
         let new_font = outcome.apply && dialog.apply_to(&mut self.settings);
+        let transfer = dialog.take_transfer_request();
         if let Some(target) = dialog.take_input_target() {
             let input = &self.settings.input;
             let new = || InputDialog::new(input, InputTab::Keys);
@@ -4973,6 +4977,9 @@ impl SabiApp {
         }
         if new_font {
             self.reload_fonts(ctx);
+        }
+        if let Some(request) = transfer {
+            self.transfer_settings(ctx, request);
         }
     }
 

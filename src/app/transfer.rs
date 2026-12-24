@@ -1,0 +1,136 @@
+//! 設定の書き出しと読み込み（設定の画面の「書き出しと読み込み」）。
+
+use super::*;
+use crate::pick::Purpose;
+use crate::settings_dialog::TransferRequest;
+use crate::settings_transfer::{self, Failure};
+
+impl SabiApp {
+    /// 読み込む前の設定の控えがあるか。
+    pub(super) fn has_settings_backup(&self) -> bool {
+        let path = self.settings_path.as_deref();
+        path.is_some_and(|p| settings_transfer::backup_path(p).is_file())
+    }
+
+    pub(super) fn transfer_settings(&mut self, ctx: &egui::Context, request: TransferRequest) {
+        match request {
+            TransferRequest::Export => {
+                self.files.pick(Purpose::ExportSettings, None);
+            }
+            TransferRequest::Import => {
+                self.files.pick(Purpose::ImportSettings, None);
+            }
+            TransferRequest::Restore => {
+                let Some(path) = self.settings_path.as_deref() else {
+                    return;
+                };
+                let path = settings_transfer::backup_path(path);
+                match settings_transfer::read(&path, &self.settings) {
+                    Ok(settings) => {
+                        self.adopt_settings(ctx, settings);
+                        let _ = std::fs::remove_file(&path);
+                        self.report_transfer(ctx, Ok("settings-restored"), true);
+                    }
+                    Err(e) => self.report_transfer(ctx, Err(self.import_error(e)), false),
+                }
+            }
+        }
+    }
+
+    pub(super) fn export_settings(&mut self, ctx: &egui::Context, path: &Path) {
+        let result = settings_transfer::export(&self.settings)
+            .and_then(|text| settings::replace_file(path, &text).map_err(|e| e.to_string()));
+        let result = match result {
+            Ok(()) => Ok("settings-exported"),
+            Err(e) => Err(self
+                .i18n
+                .tr_args("settings-export-error", &[("reason", &e)])),
+        };
+        self.report_transfer(ctx, result, false);
+    }
+
+    pub(super) fn import_settings(&mut self, ctx: &egui::Context, path: &Path) {
+        let new = match settings_transfer::read(path, &self.settings) {
+            Ok(new) => new,
+            Err(e) => {
+                self.report_transfer(ctx, Err(self.import_error(e)), false);
+                return;
+            }
+        };
+        // 控えを残せないときは、元に戻せなくなるので読み込まない。
+        let kept = match self.settings_path.as_deref() {
+            Some(path) => self.settings.save_to(&settings_transfer::backup_path(path)),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        if let Err(e) = kept {
+            let args = [("reason", &*e.to_string())];
+            let text = self.i18n.tr_args("settings-backup-error", &args);
+            self.report_transfer(ctx, Err(text), false);
+            return;
+        }
+        self.adopt_settings(ctx, new);
+        self.report_transfer(ctx, Ok("settings-imported"), true);
+    }
+
+    fn import_error(&self, e: Failure) -> String {
+        match e {
+            Failure::NotSettings => self.i18n.tr("settings-import-not-settings"),
+            Failure::Other(e) => self
+                .i18n
+                .tr_args("settings-import-error", &[("reason", &e)]),
+        }
+    }
+
+    /// 結果を設定の画面に出す。閉じていれば、画像の上に知らせる。設定が替わったら（`replaced`）、
+    /// 画面の値も新しくする。
+    fn report_transfer(
+        &mut self,
+        ctx: &egui::Context,
+        result: Result<&str, String>,
+        replaced: bool,
+    ) {
+        let result = result.map(|key| self.i18n.tr(key));
+        let has_backup = self.has_settings_backup();
+        match &mut self.settings_dialog {
+            Some(dialog) => {
+                if replaced {
+                    dialog.replace(&self.settings, ctx);
+                }
+                dialog.has_backup = has_backup;
+                dialog.show_transfer_result(result);
+            }
+            None => {
+                let (Ok(text) | Err(text)) = result;
+                self.show_toast(ctx, text);
+            }
+        }
+    }
+
+    /// 設定をまるごと入れ替えて、すぐに使い始める。
+    fn adopt_settings(&mut self, ctx: &egui::Context, new: Settings) {
+        let old = std::mem::replace(&mut self.settings, new);
+        let s = &self.settings;
+        self.keymap = Keymap::new(&s.input.keys);
+        self.mouse_map = MouseMap::new(&s.input.mouse);
+        let (language, theme) = (s.language, s.theme);
+        let level = match s.always_on_top {
+            true => egui::WindowLevel::AlwaysOnTop,
+            false => egui::WindowLevel::Normal,
+        };
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(s.show_caption));
+        let new_font = s.font_file != old.font_file || s.font_family != old.font_family;
+        self.apply(ctx, Action::SetLanguage(language));
+        self.apply(ctx, Action::SetTheme(theme));
+        if new_font {
+            self.reload_fonts(ctx);
+        }
+        // 開いたままだと、前の割り当てを「適用」で書き戻してしまう。
+        self.input_dialog = None;
+        self.forget_explorer();
+        self.forget_renamed();
+        self.view.reset();
+        self.want_window_fit = true;
+        self.reload_current(ctx);
+    }
+}

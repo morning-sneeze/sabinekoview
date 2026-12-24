@@ -61,6 +61,7 @@ mod select;
 mod settings;
 mod settings_dialog;
 mod settings_search;
+mod settings_transfer;
 #[cfg(windows)]
 mod shell_ops;
 mod single_instance;

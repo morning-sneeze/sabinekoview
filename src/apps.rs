@@ -115,6 +115,11 @@ impl App {
         (command.trim_matches('"'), "")
     }
 
+    /// 実行ファイル。オプションは含まない。
+    pub fn program(&self) -> &str {
+        self.split_command().0
+    }
+
     /// 表示中のファイルが無いと起動できないか。
     pub fn needs_file(&self) -> bool {
         match self.split_command() {

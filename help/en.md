@@ -567,6 +567,24 @@ These settings are for the file name shown over the image in full screen, or whe
 | {=settings-font-family} | The font for menus and settings. |
 | {=settings-font-file} | The path of a font file, for a font that is not installed in the OS. This is used before {>settings-font-family}. |
 
+### {=settings-tab-transfer} {#settings-transfer}
+
+You can save the settings to a file to use them on another computer or to keep as a backup.
+
+| Item | Description |
+| --- | --- |
+| {=settings-export-button} | Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. Changes are not included until you click {>button-apply}. |
+| {=settings-import-button} | Choose an exported file to replace all current settings. They take effect immediately. You can also choose `{id}.toml` from another location. |
+| {=settings-restore-button} | Goes back to the settings just before the last import. This is not available if you have never imported settings. |
+
+The exported file does not contain the following, and an import does not change them.
+
+- Bookmarks
+- Recent files, and the folders you last saved, moved, or copied to
+- The position and size of the window
+
+If registered apps, folders, or fonts are not found on this computer, they are listed after the import.
+
 ## Key and mouse settings {#input}
 
 Choose {>menu-other>menu-other-keys} or {>menu-other>menu-other-mouse}.
@@ -643,6 +661,7 @@ The settings are saved in the same folder as the program. If you move the whole 
 | --- | --- |
 | `{id}.toml` | Settings |
 | `{id}-bookmarks.toml` | Bookmarks |
+| `{id}-before-import.toml` | Backup of the settings before an [import](#settings-transfer) |
 
 To open this folder, choose {>menu-other>menu-other-about} and click {>about-open-settings-folder}.
 

@@ -17,6 +17,7 @@ use crate::manga::Heights;
 use crate::resample::Method;
 use crate::settings::{Corner, EndAction, SameName, Settings, ZoomStepMode};
 use crate::settings_search::{self, Entry, Found, Scanner, mark_options};
+use crate::settings_transfer::{self, Missing};
 use crate::theme;
 use crate::view;
 
@@ -33,10 +34,11 @@ enum Tab {
     Edit,
     Manga,
     Font,
+    Transfer,
 }
 
 impl Tab {
-    const ALL: [Tab; 10] = [
+    const ALL: [Tab; 11] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Edit,
         Tab::Manga,
         Tab::Font,
+        Tab::Transfer,
     ];
 
     fn key(self) -> &'static str {
@@ -61,6 +64,7 @@ impl Tab {
             Tab::Edit => "settings-tab-edit",
             Tab::Manga => "settings-tab-manga",
             Tab::Font => "settings-tab-font",
+            Tab::Transfer => "settings-tab-transfer",
         }
     }
 
@@ -76,6 +80,7 @@ impl Tab {
             Tab::Edit => Topic::SettingsEdit,
             Tab::Manga => Topic::SettingsManga,
             Tab::Font => Topic::SettingsFont,
+            Tab::Transfer => Topic::SettingsTransfer,
         }
     }
 }
@@ -180,6 +185,28 @@ pub struct SettingsDialog {
     search: Search,
     /// 検索で選んで、目立たせている項目。
     spotlight: Option<Spotlight>,
+    transfer: Transfer,
+    /// 読み込む前の設定の控えがある。
+    pub has_backup: bool,
+}
+
+/// 設定の書き出しと読み込みの頼み。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferRequest {
+    Export,
+    Import,
+    /// 読み込む前の設定に戻す。
+    Restore,
+}
+
+/// 書き出しと読み込みの画面の様子。
+#[derive(Default)]
+struct Transfer {
+    request: Option<TransferRequest>,
+    result: Option<Result<String, String>>,
+    /// 読み込んだ設定にある場所のうち、このPCに無いもの。
+    missing: Vec<Missing>,
+    missing_rx: Option<Receiver<Vec<Missing>>>,
 }
 
 /// 検索で選んだときに開く場所。
@@ -260,6 +287,8 @@ impl SettingsDialog {
             families_rx: Some(rx),
             search: Search::default(),
             spotlight: None,
+            transfer: Transfer::default(),
+            has_backup: false,
         }
     }
 
@@ -274,6 +303,8 @@ impl SettingsDialog {
             families_rx: None,
             search: Search::default(),
             spotlight: None,
+            transfer: Transfer::default(),
+            has_backup: false,
         }
     }
 
@@ -291,6 +322,7 @@ impl SettingsDialog {
             Tab::Edit => self.edit_tab(ui, i18n),
             Tab::Manga => self.manga_tab(ui, i18n),
             Tab::Font => self.font_tab(ui, i18n),
+            Tab::Transfer => self.transfer_tab(ui, i18n),
         }
     }
 
@@ -463,6 +495,31 @@ impl SettingsDialog {
             // 結果は残しておき、別の画面を手前に出す。
             Target::Input(target) => self.search.input = Some(target),
         }
+    }
+
+    /// 設定が入れ替わったので、画面の値も入れ替え、このPCに無いものを裏で調べる。
+    pub fn replace(&mut self, settings: &Settings, ctx: &egui::Context) {
+        let tab = self.tab;
+        *self = Self::new(settings, ctx);
+        self.tab = tab;
+        let (tx, rx) = channel();
+        let (settings, repaint) = (settings.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(settings_transfer::missing(
+                &settings,
+                fonts::system_families,
+            ));
+            repaint.request_repaint();
+        });
+        self.transfer.missing_rx = Some(rx);
+    }
+
+    pub fn show_transfer_result(&mut self, result: Result<String, String>) {
+        self.transfer.result = Some(result);
+    }
+
+    pub fn take_transfer_request(&mut self) -> Option<TransferRequest> {
+        self.transfer.request.take()
     }
 
     /// 入力欄のフォントファイル。
@@ -1052,6 +1109,75 @@ impl SettingsDialog {
             });
         });
     }
+
+    fn transfer_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let t = |k: &str| i18n.tr(k);
+        let mut request = None;
+        section(ui, &t("settings-export"), |ui| {
+            ui.label(t("settings-export-note"));
+            if ui.button(t("settings-export-button")).clicked() {
+                request = Some(TransferRequest::Export);
+            }
+        });
+        ui.add_space(8.0);
+        section(ui, &t("settings-import"), |ui| {
+            ui.label(t("settings-import-note"));
+            ui.horizontal(|ui| {
+                if ui.button(t("settings-import-button")).clicked() {
+                    request = Some(TransferRequest::Import);
+                }
+                let restore = egui::Button::new(t("settings-restore-button"));
+                with_hint(ui, &t("settings-restore-note"), |ui| {
+                    if ui.add_enabled(self.has_backup, restore).clicked() {
+                        request = Some(TransferRequest::Restore);
+                    }
+                });
+            });
+        });
+        let transfer = &mut self.transfer;
+        if request.is_some() {
+            *transfer = Transfer {
+                request,
+                ..Transfer::default()
+            };
+        }
+        if let Some(rx) = &transfer.missing_rx
+            && let Ok(missing) = rx.try_recv()
+        {
+            transfer.missing = missing;
+            transfer.missing_rx = None;
+        }
+        let Some(result) = &transfer.result else {
+            return;
+        };
+        ui.add_space(8.0);
+        match result {
+            Ok(text) => ui.label(text),
+            Err(text) => ui.colored_label(theme::palette().warn, text),
+        };
+        if !transfer.missing.is_empty() {
+            ui.add_space(8.0);
+            ui.colored_label(theme::palette().warn, t("settings-transfer-missing"));
+            for missing in &transfer.missing {
+                ui.label(missing_text(missing, i18n));
+            }
+        }
+    }
+}
+
+/// このPCに無いものの1行。
+fn missing_text(missing: &Missing, i18n: &I18n) -> String {
+    let (key, what) = match missing {
+        Missing::FontFile(path) => ("settings-font-file", path.clone()),
+        Missing::FontFamily(name) => ("settings-font-family", name.clone()),
+        Missing::App { name, program } => ("settings-transfer-app", format!("{name}（{program}）")),
+        Missing::Folder(path) => ("settings-transfer-folder", path.clone()),
+    };
+    let label = i18n.tr(key);
+    i18n.tr_args(
+        "settings-transfer-missing-item",
+        &[("label", &label), ("what", &what)],
+    )
 }
 
 /// 行き先に同じ名前のファイルがあるときに、どうするかを選ぶ欄。
@@ -1539,10 +1665,23 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 13] = [
+        const NOT_ITEMS: [&str; 26] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
+            "settings-export-title",
+            "settings-import-title",
+            "settings-exported",
+            "settings-imported",
+            "settings-restored",
+            "settings-export-error",
+            "settings-import-error",
+            "settings-import-not-settings",
+            "settings-backup-error",
+            "settings-transfer-missing",
+            "settings-transfer-missing-item",
+            "settings-transfer-app",
+            "settings-transfer-folder",
             "settings-zoom-step-example-in",
             "settings-zoom-step-example-out",
             "input-title",
