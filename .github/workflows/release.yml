@@ -1,0 +1,64 @@
+name: Release draft
+
+# 公開の下書きを作る。自動では動かない（GitHub の Actions の画面で「Release draft」を選び「Run workflow」を押す）。
+#
+# 1. PR のときと同じ手順（ci.yml）で、main をビルド、テストして、Windows の zip と Linux の tar.gz を作る。
+# 2. SHA-256 の一覧を付けて、GitHub の Releases に下書きとして置く。
+#
+# 下書きは、リポジトリに書き込める人にしか見えず、タグも付かない。
+# 公開は、Releases の画面で下書きを開き、中身を確かめてから「Publish release」を押したときに行われる。
+# 版は Cargo.toml の version、説明の文章は release-notes/<版>.md から取る。
+# 「-beta.1」のような印の付いた版は、プレリリースにする。
+# もう一度実行すると、同じ版の下書きを、文章もファイルも新しいものに替える。公開済みの版は変えない。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    name: Create the draft
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+      - name: Create or update the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          tag="v$version"
+          notes="release-notes/$version.md"
+          [ -f "$notes" ] || { echo "::error::$notes がない"; exit 1; }
+          cd dist
+          files=("sabinekoview-$version-windows-x86_64.zip" "sabinekoview-$version-linux-x86_64.tar.gz")
+          sha256sum -- "${files[@]}" | tee SHA256SUMS.txt
+          files+=(SHA256SUMS.txt)
+          cd ..
+          pre=false
+          case "$version" in *-*) pre=true ;; esac
+          options=(--repo "$GITHUB_REPOSITORY" --title "SabiNekoView $version" --notes-file "$notes"
+            --target "$GITHUB_SHA" --draft --prerelease="$pre")
+          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$draft" in
+            false) echo "::error::$tag はもう公開されている。Cargo.toml の version を上げる"; exit 1 ;;
+            true)
+              gh release edit "$tag" "${options[@]}"
+              gh release upload "$tag" "${files[@]/#/dist/}" --clobber --repo "$GITHUB_REPOSITORY"
+              ;;
+            *) gh release create "$tag" "${files[@]/#/dist/}" "${options[@]}" ;;
+          esac
+          echo "公開の下書き: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >>"$GITHUB_STEP_SUMMARY"

@@ -18,6 +18,7 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os == "windows" && target_env == "msvc" {
+        static_vcruntime::metabuild();
         let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
         let root = Path::new(&root);
         let manifest = root.join("windows").join("sabinekoview.manifest");
@@ -84,6 +85,10 @@ fn version_info() -> Vec<u8> {
     let number = |name: &str| -> u32 { std::env::var(name).unwrap().parse().unwrap() };
     let ms = number("CARGO_PKG_VERSION_MAJOR") << 16 | number("CARGO_PKG_VERSION_MINOR");
     let ls = number("CARGO_PKG_VERSION_PATCH") << 16;
+    // 数字だけの欄には「-beta.1」を入れられないので、試用版であることは目印（VS_FF_PRERELEASE）で示す。
+    // 「1.0.0-beta.1」の形は、下の文字の欄（プロパティの「製品バージョン」）に出る。
+    let prerelease = !std::env::var("CARGO_PKG_VERSION_PRE").unwrap().is_empty();
+    let flags = if prerelease { 0x2 } else { 0 };
     let mut fixed = Vec::new();
     for value in [
         0xFEEF_04BD, // 目印
@@ -92,8 +97,8 @@ fn version_info() -> Vec<u8> {
         ls,
         ms,
         ls,
-        0x3F,        // 下のフラグのうち有効な範囲
-        0,           // フラグ
+        0x3F, // 下のフラグのうち有効な範囲
+        flags,
         0x0004_0004, // Windows NT 系、32ビット以上
         1,           // アプリケーション
         0,

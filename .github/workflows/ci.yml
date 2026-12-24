@@ -1,7 +1,7 @@
 name: CI
 
 # PR を出すか、PR に変更を足すたびに、Windows と Linux でビルドとテストを行う。
-# 実行ファイルは、その実行結果の画面の「Artifacts」から落とせる。
+# 配布するものと同じ形のファイル（zip と tar.gz）を、その実行結果の画面の「Artifacts」から落とせる。
 # 文書（.md）だけの変更では動かさない。
 # 手でも走らせられる（GitHub の Actions の画面で「CI」を選び「Run workflow」を押す）。
 # 手動だけに戻すときは、下の pull_request の3行を消す（非公開のリポジトリでは無料枠を使うため）。
@@ -10,6 +10,8 @@ on:
     paths-ignore:
       - "**.md"
   workflow_dispatch:
+  # release.yml が、公開するファイルを作るときに使う。
+  workflow_call:
 
 # 公開リポジトリなので、CI に渡す権限はコードを読むことだけにする。
 permissions:
@@ -33,7 +35,7 @@ jobs:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -83,30 +85,22 @@ jobs:
             echo "::error::glibc $need が必要になっている（2.35 以下にしたい）"
             exit 1
           fi
-      # zip に入れると実行権限が落ちるので、Linux は tar.gz にまとめてから上げる。
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p dist
-          tar -czf dist/sabinekoview-linux-x86_64.tar.gz -C target/release sabinekoview -C ../.. LICENSE THIRD-PARTY-LICENSES.md
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Package
         shell: bash
-        run: |
-          mkdir -p dist
-          cp target/release/sabinekoview.exe LICENSE THIRD-PARTY-LICENSES.md dist/
-      - name: Upload release binary
-        uses: actions/upload-artifact@v4
+        run: scripts/package.sh
+      # すでに zip や tar.gz なので、もう一度 zip に入れずに、そのまま上げる。
+      - name: Upload package
+        uses: actions/upload-artifact@v7
         with:
-          name: sabinekoview-${{ runner.os }}
           path: dist/*
+          archive: false
           if-no-files-found: error
 
   deny:
     name: cargo-deny (licenses, bans, sources, advisories)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources advisories

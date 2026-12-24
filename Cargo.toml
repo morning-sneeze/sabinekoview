@@ -1,6 +1,6 @@
 [package]
 name = "sabinekoview"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT"
@@ -73,6 +73,11 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 tempfile = "3"
 # テストで 7z の書庫を作る。
 sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress"] }
+
+[build-dependencies]
+# Windows 版を、Visual C++ 再頒布可能パッケージ（vcruntime140.dll）が無い PC でも起動できるようにする。
+# リンクの指定を出すだけの小さな純Rustのクレート（MIT OR Apache-2.0 OR Zlib）。Linux では何もしない。
+static_vcruntime = "3"
 
 [profile.release]
 # "fat" にすると Windows 版がさらに約2MB減るが、画像の拡大縮小が約16%遅くなる（2026年12月に計測）。
