@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
-/// 何をするか。フォルダーは、移す先・コピーする先。
+/// 何をするか。パスは、行き先のファイル（名前が元と違ってもよい）。
 #[derive(Debug, Clone, Copy)]
 pub enum Operation<'a> {
     Move(&'a Path),
@@ -80,10 +80,21 @@ unsafe fn perform(path: &Path, operation: Operation, owner: isize) -> Result<Out
             op.SetOwnerWindow(HWND(owner as *mut _))?;
         }
         let source = item(path)?;
+        // 行き先の、フォルダーと名前。
+        let place = |to: &Path| -> Result<(IShellItem, HSTRING)> {
+            let dir = item(to.parent().unwrap_or(Path::new("")))?;
+            Ok((dir, HSTRING::from(to.file_name().unwrap_or_default())))
+        };
         let refused = Rc::new(Cell::new(false));
         match operation {
-            Operation::Move(dir) => op.MoveItem(&source, &item(dir)?, PCWSTR::null(), None)?,
-            Operation::Copy(dir) => op.CopyItem(&source, &item(dir)?, PCWSTR::null(), None)?,
+            Operation::Move(to) => {
+                let (dir, name) = place(to)?;
+                op.MoveItem(&source, &dir, &name, None)?;
+            }
+            Operation::Copy(to) => {
+                let (dir, name) = place(to)?;
+                op.CopyItem(&source, &dir, &name, None)?;
+            }
             Operation::Trash => {
                 let sink: IFileOperationProgressSink = TrashOnly(refused.clone()).into();
                 op.DeleteItem(&source, &sink)?;
