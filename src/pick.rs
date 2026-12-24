@@ -118,6 +118,7 @@ impl Picker {
             // 出せなかったときは、下の rfd の画面にする。
             #[cfg(windows)]
             if let Some(Ok(picked)) = request.as_ref().map(save_windows::choose) {
+                crate::work_dir::leave();
                 let _ = tx.send(picked);
                 ctx.request_repaint();
                 return;
@@ -127,6 +128,8 @@ impl Picker {
                 Purpose::Save { .. } | Purpose::ExportSettings { .. } => dialog.save_file(),
                 Purpose::Open | Purpose::Program | Purpose::ImportSettings => dialog.pick_file(),
             };
+            // OS の画面は、選んだ場所を作業フォルダーにすることがある。
+            crate::work_dir::leave();
             let _ = tx.send(picked);
             ctx.request_repaint();
         });
