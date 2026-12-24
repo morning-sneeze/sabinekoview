@@ -474,7 +474,7 @@ The following items depend on the format.
 
 ## Settings {#settings}
 
-Choose {>menu-other>menu-other-settings}. Changes take effect when you click {>button-ok} or {>button-apply}.
+Choose {>menu-other>menu-other-settings}. Changes take effect when you click {>button-ok} or {>button-apply}. {>button-apply} is available only when there are changes.
 
 If you do not know where a setting is, type a word in {>settings-search} at the top left. Click a result to open the page that contains it. The search also covers descriptions, choices, and the key and mouse settings. To start typing right away, press Ctrl+F.
 

@@ -10,6 +10,7 @@ use egui::{Key, Modifiers, Rect, Vec2, vec2};
 
 use crate::bookmarks::Bookmark;
 use crate::dialog;
+use crate::draft;
 use crate::fonts;
 use crate::help::Topic;
 use crate::i18n::I18n;
@@ -584,17 +585,30 @@ impl SettingsDialog {
         }
         macro_rules! sync {
             ($($($f:ident).+),*) => {$(
-                if self.draft.$($f).+ == self.base.$($f).+ && current.$($f).+ != self.base.$($f).+ {
-                    self.draft.$($f).+ = current.$($f).+.clone();
-                    self.base.$($f).+ = current.$($f).+.clone();
-                }
+                draft::follow(
+                    &mut self.draft.$($f).+,
+                    &mut self.base.$($f).+,
+                    &current.$($f).+,
+                );
             )*};
         }
         for_each_field!(sync);
-        if self.font_file() == self.base.font_file && current.font_file != self.base.font_file {
-            self.font_file = path_text(current.font_file.as_ref());
-            self.base.font_file = current.font_file.clone();
+        let mut font_file = self.font_file();
+        let before = font_file.clone();
+        draft::follow(&mut font_file, &mut self.base.font_file, &current.font_file);
+        if font_file != before {
+            self.font_file = path_text(font_file.as_ref());
         }
+    }
+
+    /// 「適用」で変わるものがあるか。
+    fn is_changed(&self) -> bool {
+        macro_rules! changed {
+            ($($($f:ident).+),*) => {
+                false $(|| self.draft.$($f).+ != self.base.$($f).+)*
+            };
+        }
+        self.import.is_some() || self.font_file() != self.base.font_file || for_each_field!(changed)
     }
 
     /// この画面で直した項目だけを `target` に移す。直していない項目は、開いている間に
@@ -665,7 +679,7 @@ impl SettingsDialog {
                 self.cancel_search();
             }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
-            outcome = buttons(ui, i18n);
+            outcome = buttons(ui, i18n, self.is_changed());
         });
         if !open {
             outcome.close = true;
@@ -1481,23 +1495,25 @@ fn kept_names_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("kept-tab-names")
 }
 
-/// 画面の下の「OK」「キャンセル」「適用」。
-pub fn buttons(ui: &mut egui::Ui, i18n: &I18n) -> Outcome {
-    buttons_with_left(ui, i18n, |_| ()).1
+/// 画面の下の「OK」「キャンセル」「適用」。「適用」は、`changed`（変更がある）ときだけ押せる。
+pub fn buttons(ui: &mut egui::Ui, i18n: &I18n, changed: bool) -> Outcome {
+    buttons_with_left(ui, i18n, changed, |_| ()).1
 }
 
 /// [`buttons`] の行の左端に、ダイアログの全体に効くボタンも置く。
 pub fn buttons_with_left<L>(
     ui: &mut egui::Ui,
     i18n: &I18n,
+    changed: bool,
     left: impl FnOnce(&mut egui::Ui) -> L,
 ) -> (L, Outcome) {
-    let button =
-        |ui: &mut egui::Ui, key: &str| dialog::button(ui, true, &i18n.tr(key), "").clicked();
+    let button = |ui: &mut egui::Ui, enabled: bool, key: &str| {
+        dialog::button(ui, enabled, &i18n.tr(key), "").clicked()
+    };
     dialog::footer_with_left(ui, left, |ui| {
-        let ok = button(ui, "button-ok");
-        let cancel = button(ui, "button-cancel");
-        let apply = button(ui, "button-apply");
+        let ok = button(ui, true, "button-ok");
+        let cancel = button(ui, true, "button-cancel");
+        let apply = button(ui, changed, "button-apply");
         Outcome {
             apply: ok || apply,
             close: ok || cancel,
@@ -2038,6 +2054,41 @@ mod tests {
         assert_eq!(target.end_sound, !current.end_sound);
         dialog.sync(&target);
         assert_eq!(dialog.draft.skip_count, 33);
+    }
+
+    /// どのページも、見ただけでは変更にならない。
+    #[test]
+    fn apply_needs_a_change() {
+        let mut d = Drive::new();
+        for tab in Tab::ALL {
+            d.dialog.go(Target::Page(tab, None));
+            d.rest();
+            assert!(!d.dialog.is_changed(), "{tab:?}");
+        }
+        let before = d.current.skip_count;
+        d.dialog.draft.skip_count += 1;
+        assert!(d.dialog.is_changed());
+        d.dialog.draft.skip_count = before;
+        assert!(!d.dialog.is_changed());
+        d.dialog.draft.skip_count += 1;
+        d.rest();
+        d.click(d.named("button-apply"));
+        assert_eq!(d.current.skip_count, before + 1);
+        assert!(!d.dialog.is_changed());
+        // メニューなどで変わっても、この画面の変更にはしない。
+        d.current.center_window = !d.current.center_window;
+        d.rest();
+        assert!(!d.dialog.is_changed());
+        d.dialog.font_file = "  ".into();
+        assert!(!d.dialog.is_changed());
+        d.dialog.font_file = "/a.ttf".into();
+        assert!(d.dialog.is_changed());
+        d.dialog.font_file.clear();
+        let ctx = egui::Context::default();
+        d.dialog.import(d.current.clone(), Vec::new(), &ctx);
+        assert!(d.dialog.is_changed());
+        d.dialog.discard_import();
+        assert!(!d.dialog.is_changed());
     }
 
     #[test]
