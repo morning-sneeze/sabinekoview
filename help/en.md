@@ -578,8 +578,8 @@ You can save the settings to a file to move them to another computer or to use a
 | Item | Description |
 | --- | --- |
 | {=settings-export-button} | Saves the current settings to a file, including the key and mouse settings and the registered apps and folders. If you have bookmarks, you choose whether to include them. Changes are not included until you click {>button-apply}. |
-| {=settings-import-button} | Replaces all current settings with those in the selected file. The change takes effect immediately. You can also select `{id}.toml` from another location. If the file contains bookmarks, you choose whether to import them. They are added to the end of the current list. Bookmarks with a path that is already bookmarked are not added. |
-| {=settings-restore-button} | Restores the settings from just before the last import. Bookmarks added by the import are removed. Bookmarks that you added after the import are not removed. This is available after an import until you exit the app. |
+| {=settings-import-button} | Replaces all current settings with those in the selected file. The imported settings take effect when you click {>button-apply} or {>button-ok}. Click {>button-cancel} to cancel the import. You can also select `{id}.toml` from another location. If the file contains bookmarks, you choose whether to import them. They are added to the end of the current list. Bookmarks with a path that is already bookmarked are not added. |
+| {=settings-restore-button} | Cancels the import and restores the settings from before it. This is available after an import until you click {>button-apply} or {>button-ok}. |
 
 The exported file does not contain the following items, and an import does not change them.
 

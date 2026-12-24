@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Key, Modifiers, Rect, Vec2, vec2};
 
+use crate::bookmarks::Bookmark;
 use crate::dialog;
 use crate::fonts;
 use crate::help::Topic;
@@ -186,8 +187,17 @@ pub struct SettingsDialog {
     /// 検索で選んで、目立たせている項目。
     spotlight: Option<Spotlight>,
     transfer: Transfer,
-    /// 読み込む前の設定に戻せる。
-    pub can_restore: bool,
+    /// ファイルから読み込んで、まだ反映していない設定。画面を閉じると無くなる。
+    import: Option<Import>,
+}
+
+/// 読み込んだだけの設定。「適用」か「OK」で反映する。
+struct Import {
+    settings: Settings,
+    /// 一緒に読み込むしおり。
+    bookmarks: Vec<Bookmark>,
+    /// 読み込む前の画面の値（`draft`、`base`、`font_file`）。
+    before: (Settings, Settings, String),
 }
 
 /// 設定の書き出しと読み込みの頼み。
@@ -195,8 +205,6 @@ pub struct SettingsDialog {
 pub enum TransferRequest {
     Export,
     Import,
-    /// 読み込む前の設定に戻す。
-    Restore,
 }
 
 /// 書き出しと読み込みの画面の様子。
@@ -288,7 +296,7 @@ impl SettingsDialog {
             search: Search::default(),
             spotlight: None,
             transfer: Transfer::default(),
-            can_restore: false,
+            import: None,
         }
     }
 
@@ -304,7 +312,7 @@ impl SettingsDialog {
             search: Search::default(),
             spotlight: None,
             transfer: Transfer::default(),
-            can_restore: false,
+            import: None,
         }
     }
 
@@ -497,21 +505,59 @@ impl SettingsDialog {
         }
     }
 
-    /// 設定が入れ替わったので、画面の値も入れ替え、このPCに無いものを裏で調べる。
-    pub fn replace(&mut self, settings: &Settings, ctx: &egui::Context) {
-        let tab = self.tab;
-        *self = Self::new(settings, ctx);
-        self.tab = tab;
+    /// 読み込んだ設定を画面に入れ、このPCに無いものを裏で調べる。反映は「適用」か「OK」まで待つ。
+    pub fn import(&mut self, settings: Settings, bookmarks: Vec<Bookmark>, ctx: &egui::Context) {
+        let font_file = path_text(settings.font_file.as_ref());
+        let shown = (
+            std::mem::replace(&mut self.draft, settings.clone()),
+            std::mem::replace(&mut self.base, settings.clone()),
+            std::mem::replace(&mut self.font_file, font_file),
+        );
+        // 続けて読み込んだときも、はじめに読み込む前に戻す。
+        let before = self.import.take().map_or(shown, |old| old.before);
         let (tx, rx) = channel();
-        let (settings, repaint) = (settings.clone(), ctx.clone());
+        let (checked, repaint) = (settings.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(settings_transfer::missing(
-                &settings,
-                fonts::system_families,
-            ));
+            let _ = tx.send(settings_transfer::missing(&checked, fonts::system_families));
             repaint.request_repaint();
         });
-        self.transfer.missing_rx = Some(rx);
+        self.import = Some(Import {
+            settings,
+            bookmarks,
+            before,
+        });
+        self.tab = Tab::Transfer;
+        self.spotlight = None;
+        self.cancel_search();
+        self.transfer = Transfer {
+            missing_rx: Some(rx),
+            ..Transfer::default()
+        };
+    }
+
+    /// 読み込んだだけの設定をやめて、画面を読み込む前の値に戻す。
+    fn discard_import(&mut self) {
+        if let Some(import) = self.import.take() {
+            (self.draft, self.base, self.font_file) = import.before;
+            self.transfer = Transfer::default();
+        }
+    }
+
+    /// 読み込んだだけの設定としおり。
+    pub fn imported(&self) -> Option<(&Settings, &[Bookmark])> {
+        let import = self.import.as_ref()?;
+        Some((&import.settings, &import.bookmarks))
+    }
+
+    /// 読み込んだ設定を反映したので、元に戻せなくする。
+    pub fn finish_import(&mut self) {
+        self.import = None;
+    }
+
+    /// 書き出しと読み込みのページに、反映できなかった理由を出す。
+    pub fn show_import_error(&mut self, error: String) {
+        self.go(Target::Page(Tab::Transfer, None));
+        self.show_transfer_result(Err(error));
     }
 
     pub fn show_transfer_result(&mut self, result: Result<String, String>) {
@@ -532,6 +578,10 @@ impl SettingsDialog {
     /// 画面を開いている間に、メニューやキーで変わった設定を取り込む。この画面で直していない
     /// 項目だけを、今の値に合わせる（直している項目は、直した値のままにする）。
     fn sync(&mut self, current: &Settings) {
+        // 読み込んだ設定は、すべての項目を置き換えるので、今の値に合わせない。
+        if self.import.is_some() {
+            return;
+        }
         macro_rules! sync {
             ($($($f:ident).+),*) => {$(
                 if self.draft.$($f).+ == self.base.$($f).+ && current.$($f).+ != self.base.$($f).+ {
@@ -1113,6 +1163,7 @@ impl SettingsDialog {
     fn transfer_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let mut request = None;
+        let mut restored = false;
         section(ui, &t("settings-export"), |ui| {
             ui.label(t("settings-export-note"));
             if ui.button(t("settings-export-button")).clicked() {
@@ -1128,12 +1179,14 @@ impl SettingsDialog {
                 }
                 let restore = egui::Button::new(t("settings-restore-button"));
                 with_hint(ui, &t("settings-restore-note"), |ui| {
-                    if ui.add_enabled(self.can_restore, restore).clicked() {
-                        request = Some(TransferRequest::Restore);
-                    }
+                    restored = ui.add_enabled(self.import.is_some(), restore).clicked();
                 });
             });
         });
+        if restored {
+            self.discard_import();
+            self.show_transfer_result(Ok(t("settings-restored")));
+        }
         let transfer = &mut self.transfer;
         if request.is_some() {
             *transfer = Transfer {
@@ -1686,7 +1739,7 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 31] = [
+        const NOT_ITEMS: [&str; 32] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
@@ -1694,6 +1747,7 @@ mod tests {
             "settings-import-title",
             "settings-exported",
             "settings-imported",
+            "settings-import-applied",
             "settings-imported-bookmarks",
             "settings-export-bookmarks",
             "settings-export-bookmarks-note",
@@ -1953,6 +2007,39 @@ mod tests {
     }
 
     /// 1つの色を変えても、小窓を出したままほかのページへ移っても、ほかの色は変わらない。
+    /// 読み込んだ設定は、画面にだけ入る。反映する前なら、直しかけの値にも戻せる。
+    #[test]
+    fn an_import_waits_for_apply() {
+        let ctx = egui::Context::default();
+        let current = Settings::default();
+        let mut dialog = SettingsDialog::copy_for_search(current.clone());
+        dialog.draft.skip_count = 7;
+        let new = |skip_count| Settings {
+            skip_count,
+            language: crate::settings::LanguageSetting::En,
+            ..Settings::default()
+        };
+        dialog.import(new(33), Vec::new(), &ctx);
+        dialog.import(new(44), Vec::new(), &ctx);
+        dialog.sync(&current);
+        assert_eq!(dialog.draft.skip_count, 44);
+        dialog.discard_import();
+        assert!(dialog.imported().is_none());
+        assert_eq!(dialog.draft.skip_count, 7);
+
+        // 読み込んだあとで直した値は、読み込んだ設定に重ねる。
+        dialog.import(new(33), Vec::new(), &ctx);
+        dialog.draft.end_sound = !current.end_sound;
+        let mut target = dialog.imported().unwrap().0.clone();
+        dialog.apply_to(&mut target);
+        dialog.finish_import();
+        assert_eq!(target.skip_count, 33);
+        assert_eq!(target.language, new(0).language);
+        assert_eq!(target.end_sound, !current.end_sound);
+        dialog.sync(&target);
+        assert_eq!(dialog.draft.skip_count, 33);
+    }
+
     #[test]
     fn colors_change_one_at_a_time() {
         let pages = [Tab::Background, Tab::FileName, Tab::Edit, Tab::Manga];

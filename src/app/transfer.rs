@@ -5,13 +5,6 @@ use crate::pick::Purpose;
 use crate::settings_dialog::TransferRequest;
 use crate::settings_transfer::{self, Failure};
 
-/// 読み込む前の状態。アプリを終了するまで覚えておく。
-pub(super) struct BeforeImport {
-    settings: Settings,
-    /// 読み込みで足したしおり。元に戻すときに外す。
-    added: Vec<PathBuf>,
-}
-
 /// 注意の文の幅。長い文は、ここで折り返す。
 const CHOICE_WIDTH: f32 = 380.0;
 
@@ -98,35 +91,11 @@ impl SabiApp {
                 }
                 Err(e) => {
                     let e = self.export_error(&self.bookmark_read_error(&e));
-                    self.report_transfer(ctx, Err(e), false);
+                    self.report_transfer(ctx, Err(e));
                 }
             },
             TransferRequest::Import => {
                 self.files.pick(Purpose::ImportSettings, None);
-            }
-            TransferRequest::Restore => {
-                let Some(before) = self.before_import.take() else {
-                    return;
-                };
-                let restored = settings_transfer::restore(&before.settings, &self.settings)
-                    .map_err(|e| self.import_error(e))
-                    .and_then(|settings| {
-                        if !before.added.is_empty() {
-                            let removed = self.bookmarks.remove_all(&before.added);
-                            removed.map_err(|e| self.bookmark_error(&e))?;
-                        }
-                        Ok(settings)
-                    });
-                match restored {
-                    Ok(settings) => {
-                        self.adopt_settings(ctx, settings);
-                        self.report_transfer(ctx, Ok(self.i18n.tr("settings-restored")), true);
-                    }
-                    Err(e) => {
-                        self.before_import = Some(before);
-                        self.report_transfer(ctx, Err(e), false);
-                    }
-                }
             }
         }
     }
@@ -180,7 +149,7 @@ impl SabiApp {
             Ok(()) => Ok(self.i18n.tr("settings-exported")),
             Err(e) => Err(self.export_error(&e)),
         };
-        self.report_transfer(ctx, result, false);
+        self.report_transfer(ctx, result);
     }
 
     fn export_error(&self, reason: &str) -> String {
@@ -188,43 +157,77 @@ impl SabiApp {
             .tr_args("settings-export-error", &[("reason", reason)])
     }
 
+    /// 読み込んだ設定を、設定の画面に入れる。「適用」か「OK」までは、何も変えず、保存もしない。
     fn import_settings(&mut self, ctx: &egui::Context, path: &Path, with_bookmarks: bool) {
-        let read = settings_transfer::read(path, &self.settings).and_then(|new| {
-            // 今のしおりは残して、無いものだけを足す。
-            let added = match with_bookmarks {
-                false => Vec::new(),
-                true => match self.bookmarks.latest() {
-                    Ok(old) => bookmarks::absent(&old, &new.bookmarks),
-                    Err(e) => return Err(Failure::Other(self.bookmark_read_error(&e))),
-                },
-            };
-            Ok((new.settings, added))
-        });
-        let (new, added) = match read {
-            Ok(read) => read,
+        match settings_transfer::read(path, &self.settings) {
+            Ok(new) => {
+                let bookmarks = match with_bookmarks {
+                    true => new.bookmarks,
+                    false => Vec::new(),
+                };
+                let dialog = self
+                    .settings_dialog
+                    .get_or_insert_with(|| SettingsDialog::new(&self.settings, ctx));
+                dialog.import(new.settings, bookmarks, ctx);
+                dialog.show_transfer_result(Ok(self.i18n.tr("settings-imported")));
+            }
+            Err(e) => self.report_transfer(ctx, Err(self.import_error(e))),
+        }
+    }
+
+    /// 設定の画面で決まった、読み込んだ設定を使い始める。できなければ、何も変えずに false。
+    pub(super) fn apply_import(&mut self, ctx: &egui::Context) -> bool {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return false;
+        };
+        let Some((settings, bookmarks)) = dialog.imported() else {
+            return false;
+        };
+        let bookmarks = bookmarks.to_vec();
+        let mut new = match settings_transfer::keep_local(settings, &self.settings) {
+            Ok(new) => new,
             Err(e) => {
-                self.report_transfer(ctx, Err(self.import_error(e)), false);
-                return;
+                let error = self.import_error(e);
+                self.show_import_error(error);
+                return false;
             }
         };
-        if !added.is_empty()
-            && let Err(e) = self.bookmarks.append(&added)
-        {
-            let e = Failure::Other(self.bookmark_error(&e));
-            self.report_transfer(ctx, Err(self.import_error(e)), false);
-            return;
+        // 今のしおりは残して、無いものだけを足す。
+        let mut added = 0;
+        if !bookmarks.is_empty() {
+            let result = match self.bookmarks.latest() {
+                Ok(old) => {
+                    added = bookmarks::absent(&old, &bookmarks).len();
+                    let result = self.bookmarks.append(&bookmarks);
+                    result.map_err(|e| self.bookmark_error(&e))
+                }
+                Err(e) => Err(self.bookmark_read_error(&e)),
+            };
+            if let Err(error) = result {
+                self.show_import_error(self.import_error(Failure::Other(error)));
+                return false;
+            }
         }
-        self.before_import = Some(BeforeImport {
-            settings: self.settings.clone(),
-            added: added.iter().map(|b| b.path.clone()).collect(),
-        });
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.apply_to(&mut new);
+            dialog.finish_import();
+        }
         self.adopt_settings(ctx, new);
-        let mut text = self.i18n.tr("settings-imported");
-        if !added.is_empty() {
-            let args = [("count", &*added.len().to_string())];
+        let mut text = self.i18n.tr("settings-import-applied");
+        if added > 0 {
+            let args = [("count", &*added.to_string())];
             text.push_str(&self.i18n.tr_args("settings-imported-bookmarks", &args));
         }
-        self.report_transfer(ctx, Ok(text), true);
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.show_transfer_result(Ok(text));
+        }
+        true
+    }
+
+    fn show_import_error(&mut self, error: String) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.show_import_error(error);
+        }
     }
 
     fn bookmark_read_error(&self, e: &std::io::Error) -> String {
@@ -246,23 +249,10 @@ impl SabiApp {
         }
     }
 
-    /// 結果を設定の画面に出す。閉じていれば、画像の上に知らせる。設定が替わったら（`replaced`）、
-    /// 画面の値も新しくする。
-    fn report_transfer(
-        &mut self,
-        ctx: &egui::Context,
-        result: Result<String, String>,
-        replaced: bool,
-    ) {
-        let can_restore = self.before_import.is_some();
+    /// 結果を設定の画面に出す。閉じていれば、画像の上に知らせる。
+    fn report_transfer(&mut self, ctx: &egui::Context, result: Result<String, String>) {
         match &mut self.settings_dialog {
-            Some(dialog) => {
-                if replaced {
-                    dialog.replace(&self.settings, ctx);
-                }
-                dialog.can_restore = can_restore;
-                dialog.show_transfer_result(result);
-            }
+            Some(dialog) => dialog.show_transfer_result(result),
             None => {
                 let (Ok(text) | Err(text)) = result;
                 self.show_toast(ctx, text);

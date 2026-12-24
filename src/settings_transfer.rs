@@ -106,9 +106,9 @@ pub fn export(settings: &Settings, bookmarks: &[Bookmark]) -> Result<String, Str
     toml::to_string_pretty(&table).map_err(|e| e.to_string())
 }
 
-/// 読み込む前の設定 `old` に戻したもの。このPCだけのものは、`current` のままにする。
-pub fn restore(old: &Settings, current: &Settings) -> Result<Settings, Failure> {
-    let text = export(old, &[]).map_err(Failure::Other)?;
+/// 読み込んだ設定 `new` の、このPCだけのものを、`current` のものにする。
+pub fn keep_local(new: &Settings, current: &Settings) -> Result<Settings, Failure> {
+    let text = export(new, &[]).map_err(Failure::Other)?;
     Ok(import(&text, current)?.settings)
 }
 
@@ -266,16 +266,16 @@ mod tests {
     }
 
     #[test]
-    fn restoring_keeps_local_things() {
+    fn local_things_are_taken_from_the_current_settings() {
         let current = Settings {
             window_width: 900.0,
             skip_count: 5,
             ..Settings::default()
         };
-        let restored = restore(&used(), &current).unwrap();
-        assert_eq!(restored.skip_count, 33);
-        assert_eq!(restored.window_width, 900.0);
-        assert_eq!(restored.history, current.history);
+        let new = keep_local(&used(), &current).unwrap();
+        assert_eq!(new.skip_count, 33);
+        assert_eq!(new.window_width, 900.0);
+        assert_eq!(new.history, current.history);
     }
 
     #[test]
