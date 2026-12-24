@@ -88,10 +88,11 @@ fn show_at(
     let shown = window.show(ctx, add);
     if let (Some(topic), Some(shown)) = (help, shown) {
         let window = shown.response;
-        let edge = frame.stroke.width + f32::from(frame.inner_margin.right);
+        let right = frame.stroke.width + f32::from(frame.inner_margin.right);
+        let top = frame.stroke.width + f32::from(frame.inner_margin.top);
         let gap = button + style.spacing.item_spacing.x;
         let corner = window.rect.right_top();
-        let center = corner + vec2(-edge - button / 2.0 - gap, edge + button / 2.0);
+        let center = corner + vec2(-right - button / 2.0 - gap, top + button / 2.0);
         let rect = Rect::from_center_size(center, Vec2::splat(button));
         let id = window.id.with("help-button");
         let builder = UiBuilder::new().layer_id(window.layer_id).max_rect(rect);

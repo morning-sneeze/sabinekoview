@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Vec2, vec2};
 
+use crate::app::DIALOG_MARGIN;
 use crate::dialog;
 use crate::fonts;
 use crate::help::Topic;
@@ -178,12 +179,12 @@ const LABEL_WIDTH: f32 = 160.0;
 /// 画面の頭の説明と、その下の項目の間。
 const NOTE_GAP: f32 = 4.0;
 /// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
-const DIALOG_FRAME_SIZE: Vec2 = vec2(40.0, 120.0);
+const DIALOG_FRAME_SIZE: Vec2 = vec2(16.0 + DIALOG_MARGIN.x * 2.0, 72.0 + DIALOG_MARGIN.y * 4.0);
 const CONTENT_SIZE: Vec2 = vec2(480.0, 390.0);
 /// タブの高さ、名前の右の余裕、中身との間。
 const TAB_HEIGHT: f32 = 26.0;
 const TAB_EXTRA_WIDTH: f32 = 16.0;
-const TAB_GAP: f32 = 20.0;
+const TAB_GAP: f32 = 32.0;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {

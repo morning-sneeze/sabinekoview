@@ -91,8 +91,9 @@ const CURSOR_HIDE_SECONDS: f32 = 1.5;
 const FULLSCREEN_SETTLE_SECONDS: f64 = 1.0;
 /// 全画面で始めるときの覆いを外す前に、全画面で描いておく回数。
 const COVERED_FRAMES: u32 = 3;
-/// ダイアログの内側の余白と、行どうしの間（論理ピクセル）。
-const DIALOG_MARGIN: i8 = 12;
+/// ダイアログの内側の余白（論理ピクセル）。上下の分は、題名の欄と中身の両方に付く。
+pub const DIALOG_MARGIN: egui::Vec2 = egui::vec2(20.0, 16.0);
+/// ダイアログの行どうしの間（論理ピクセル）。
 const DIALOG_SPACING: f32 = 8.0;
 /// 関連付けのダイアログの幅（論理ピクセル）。
 const ASSOC_DIALOG_WIDTH: f32 = 400.0;
@@ -101,7 +102,7 @@ const ABOUT_DIALOG_WIDTH: f32 = 360.0;
 
 /// ダイアログの枠：テーマの枠に、そろえた内側の余白を付ける。
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    egui::Frame::window(&ctx.global_style()).inner_margin(DIALOG_MARGIN)
+    egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::from(DIALOG_MARGIN))
 }
 /// 設定やウィンドウの状態が変わってから、保存するまでの時間（秒）。
 const SAVE_DELAY_SECONDS: f64 = 0.3;
