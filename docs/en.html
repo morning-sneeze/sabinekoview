@@ -7,660 +7,972 @@
 <style>
 :root {
   color-scheme: light dark;
-  --back: #fbfaf8; --text: #26221e; --soft: #6d645b; --line: #ddd6cd; --link: #9a4a12; --code: #f0ebe4;
+  --back: #fffdfa; --side: #f6f1ea; --text: #2b2527; --soft: #6a5c57; --line: #e2d9cf;
+  --link: #8c4a1f; --chip: #f3ece3; --chip-line: #d9cdc0; --note: #fbf3e6; --bar: #c98a4b;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --back: #1b1917; --text: #e8e3dc; --soft: #a89e93; --line: #3a3530; --link: #f0a064; --code: #2a2623; }
+  :root {
+    --back: #1b1a1a; --side: #242021; --text: #e6ddd5; --soft: #b8aba3; --line: #3d3536;
+    --link: #f0a872; --chip: #322b2c; --chip-line: #574b4a; --note: #2b2421; --bar: #c98a4b;
+  }
 }
 * { box-sizing: border-box; }
+html { scroll-padding-top: 1.5rem; }
 body {
-  margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 70rem;
-  display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 0 3rem;
+  margin: 0; min-height: 100vh;
+  display: grid; grid-template: auto 1fr / 18.5rem minmax(0, 1fr);
   background: var(--back); color: var(--text);
   font: 1rem/1.8 system-ui, "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+  overflow-wrap: anywhere;
 }
-header { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-h1 { font-size: 1.7rem; margin: 0 0 1.5rem; }
-h2 { font-size: 1.35rem; margin: 3rem 0 .75rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
-h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
-h2:target, h3:target { background: var(--code); box-shadow: -.5rem 0 0 var(--code), -.75rem 0 0 var(--link); }
-main { max-width: 44rem; }
-nav { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: .92rem; }
-nav h2 { font-size: .85rem; margin: 0 0 .5rem; border: 0; color: var(--soft); }
+:lang(ja) body { line-break: strict; }
+:lang(en) body { line-height: 1.65; overflow-wrap: break-word; }
+
+header {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: .9rem;
+  padding: 1.1rem 2rem; border-bottom: 1px solid var(--line);
+}
+.icon { width: 2.75rem; height: 2.75rem; flex: none; }
+h1 { font-size: 1.45rem; line-height: 1.3; margin: 0; }
+.other { margin-left: auto; white-space: nowrap; }
+
+a { color: var(--link); text-underline-offset: .2em; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 3px; }
+
+nav {
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+  padding: 1.5rem 1rem 3rem 1.25rem; background: var(--side); border-right: 1px solid var(--line);
+  font-size: .9rem; line-height: 1.5;
+}
+summary { font-weight: 600; color: var(--soft); padding: 0 .75rem .5rem; }
 nav ol { list-style: none; margin: 0; padding: 0; }
-nav a { display: block; padding: .15rem 0; text-decoration: none; }
-a { color: var(--link); }
-nav .sub { padding-left: 1rem; font-size: .95em; }
-nav a:hover { text-decoration: underline; }
-p, ul { margin: .75rem 0; }
+nav ol ol { margin: 0 0 .4rem .75rem; border-left: 1px solid var(--line); padding-left: .25rem; }
+nav a { display: block; padding: .3rem .75rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+nav ol ol a { color: var(--soft); font-size: .95em; }
+nav a:hover { background: var(--chip); }
+nav a[aria-current] { background: var(--chip); color: var(--link); font-weight: 600; box-shadow: inset 3px 0 0 var(--bar); }
+.js nav li:not(.here) > ol { display: none; }
+
+main { width: 100%; max-width: 56rem; padding: 1.5rem 3rem 6rem; }
+h2 { font-size: 1.5rem; line-height: 1.4; margin: 4rem 0 1rem; padding-bottom: .4rem; border-bottom: 2px solid var(--bar); }
+h3 { font-size: 1.15rem; line-height: 1.5; margin: 2.5rem 0 .6rem; }
+h2:target, h3:target { background: var(--note); box-shadow: 0 0 0 .4rem var(--note); }
+p, ul { margin: .8rem 0; }
 ul { padding-left: 1.4rem; }
-li { margin: .3rem 0; }
-table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .95rem; line-height: 1.6; }
-th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
-th { color: var(--soft); font-weight: 600; font-size: .85rem; }
-th:first-child, td:first-child { width: 38%; }
-.keys th:first-child, .keys td:first-child { width: 55%; }
-code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
-@media (max-width: 50rem) {
+li { margin: .35rem 0; }
+nav li { margin: 0; }
+
+table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: .95rem; line-height: 1.65; }
+th, td { text-align: left; vertical-align: top; padding: .55rem .75rem; border-bottom: 1px solid var(--line); }
+th { background: var(--side); color: var(--soft); font-weight: 600; font-size: .85rem; padding-block: .35rem; }
+th:first-child, td:first-child { width: 34%; }
+td:first-child { font-weight: 600; }
+.keys th:first-child, .keys td:first-child { width: 60%; font-weight: 400; }
+
+.ui { font-weight: 600; }
+.ui i { font-style: normal; font-weight: 400; color: var(--soft); padding: 0 .3em; }
+kbd {
+  display: inline-block; padding: 0 .5em; margin: .1em .15em .1em 0; border: 1px solid var(--chip-line); border-bottom-width: 2px;
+  border-radius: 5px; background: var(--chip); font: inherit; font-size: .88em; line-height: 1.6; white-space: nowrap;
+}
+code { background: var(--chip); padding: .1em .35em; border-radius: 4px; font-size: .9em; font-family: Consolas, "DejaVu Sans Mono", monospace; }
+
+blockquote { margin: 1.25rem 0; padding: .75rem 1.1rem; background: var(--note); border-left: 4px solid var(--bar); border-radius: 0 8px 8px 0; }
+blockquote p { margin: 0; }
+blockquote strong:first-child { display: block; }
+
+@media (min-width: 56.01rem) {
+  summary { list-style: none; pointer-events: none; }
+  summary::-webkit-details-marker { display: none; }
+}
+@media (max-width: 56rem) {
   body { display: block; }
-  nav { position: static; max-height: none; margin-bottom: 1rem; }
+  header { padding: .9rem 1.25rem; }
+  .icon { width: 2.25rem; height: 2.25rem; }
+  h1 { font-size: 1.2rem; }
+  nav { position: static; height: auto; padding: .75rem .5rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  summary { padding: .25rem .75rem; cursor: pointer; }
+  nav a { padding-block: .45rem; }
+  main { padding: 1rem 1.25rem 4rem; }
+  h2 { font-size: 1.3rem; margin-top: 3rem; }
+}
+@media (max-width: 36rem) {
+  /* 狭い画面では、表の説明を項目の下に並べる。 */
+  main > table thead { display: none; }
+  main > table, main > table tbody, main > table tr, main > table td { display: block; width: auto; }
+  main > table tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  main > table td, main > table td:first-child { width: auto; padding: 0; border: 0; }
 }
 @media print {
   body { display: block; }
-  nav { display: none; }
+  nav, .other { display: none; }
+  main { max-width: none; padding: 0; }
+  h2, h3 { break-after: avoid; }
+  tr { break-inside: avoid; }
 }
 </style>
 </head>
 <body>
 <header>
+<img class="icon" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cdefs%3E%3ClinearGradient id='sky' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23cfe3f5'/%3E%3Cstop offset='1' stop-color='%2386b4dc'/%3E%3C/linearGradient%3E%3CclipPath id='tile'%3E%3Crect x='8' y='8' width='240' height='240' rx='58'/%3E%3C/clipPath%3E%3CclipPath id='head'%3E%3Cpath d='M-88 -14 L-82 -82 Q-79 -100 -64 -90 L-30 -65 Q0 -72 30 -65 L64 -90 Q79 -100 82 -82 L88 -14 Q98 8 94 28 C86 68 46 78 0 78 C-46 78 -86 68 -94 28 Q-98 8 -88 -14 Z'/%3E%3C/clipPath%3E%3C/defs%3E%3Cg clip-path='url(%23tile)'%3E%3Crect width='256' height='256' fill='url(%23sky)'/%3E%3Cg transform='translate(146 148) rotate(-14) scale(1.08)'%3E%3Cg clip-path='url(%23head)'%3E%3Crect x='-120' y='-120' width='240' height='220' fill='%232b2527'/%3E%3Cpath d='M-6 -120 Q22 -70 4 -44 Q-12 -16 4 12 Q14 40 -4 90 H120 V-120 Z' fill='%238c5736'/%3E%3C/g%3E%3Cpath d='M-80 48 V170 H7 V48 Z' fill='%232b2527'/%3E%3Cpath d='M6 48 Q5 66 -4 90 V170 H80 V48 Z' fill='%238c5736'/%3E%3Ccircle cx='-42' cy='2' r='25' fill='%23d3db62'/%3E%3Ccircle cx='-42' cy='-5' r='16' fill='%23171213'/%3E%3Ccircle cx='-36' cy='-12' r='6' fill='%23fff'/%3E%3Ccircle cx='42' cy='2' r='25' fill='%23d3db62'/%3E%3Ccircle cx='42' cy='-5' r='16' fill='%23171213'/%3E%3Ccircle cx='48' cy='-12' r='6' fill='%23fff'/%3E%3Cpath d='M-8 34 H8 L0 43 Z' fill='%23e9a79a' stroke='%23e9a79a' stroke-width='5' stroke-linejoin='round'/%3E%3Cg id='whiskers' fill='none' stroke='%23fff8ef' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M-30 38 Q-58 31 -86 34'/%3E%3Cpath d='M-30 48 Q-58 46 -86 54'/%3E%3Cpath d='M30 38 Q58 31 86 34'/%3E%3Cpath d='M30 48 Q58 46 86 54'/%3E%3C/g%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <h1>SabiNekoView Help</h1>
-<a id="other" href="ja.html" lang="ja" hidden>日本語</a>
+<a class="other" href="ja.html" lang="ja" hidden>日本語</a>
 </header>
 <nav aria-label="Contents">
-<h2>Contents</h2>
+<details open>
+<summary>Contents</summary>
 <ol>
-<li><a href="#open">Opening images</a></li>
-<li class="sub"><a href="#assoc">File associations</a></li>
-<li><a href="#move">Moving to other images</a></li>
-<li class="sub"><a href="#jump">Jump</a></li>
-<li class="sub"><a href="#slide">Slideshow</a></li>
-<li><a href="#view">Changing how images are shown</a></li>
-<li class="sub"><a href="#theme">Theme</a></li>
-<li><a href="#files">Working with files</a></li>
-<li class="sub"><a href="#transfer">Moving and copying</a></li>
-<li class="sub"><a href="#apps">App settings</a></li>
-<li class="sub"><a href="#bookmarks">Bookmarks</a></li>
-<li><a href="#edit">Editing images</a></li>
-<li class="sub"><a href="#select">Select an area</a></li>
-<li class="sub"><a href="#new">Make a new image</a></li>
-<li class="sub"><a href="#resize">Resize</a></li>
-<li class="sub"><a href="#canvas">Canvas size</a></li>
-<li class="sub"><a href="#rotate">Rotate by angle</a></li>
-<li class="sub"><a href="#levels">Levels</a></li>
-<li class="sub"><a href="#brightness">Brightness</a></li>
-<li class="sub"><a href="#hue">Hue</a></li>
-<li class="sub"><a href="#sharpen">Unsharp mask</a></li>
-<li class="sub"><a href="#blur">Gaussian blur</a></li>
-<li class="sub"><a href="#save">Saving</a></li>
-<li><a href="#wallpaper">Setting the wallpaper</a></li>
-<li><a href="#print">Printing</a></li>
-<li><a href="#settings">Settings</a></li>
-<li class="sub"><a href="#settings-view">View</a></li>
-<li class="sub"><a href="#settings-background">Background</a></li>
-<li class="sub"><a href="#settings-filename">File name</a></li>
-<li class="sub"><a href="#settings-window">Window</a></li>
-<li class="sub"><a href="#settings-move">Moving</a></li>
-<li class="sub"><a href="#settings-list">File list</a></li>
-<li class="sub"><a href="#settings-files">File operations</a></li>
-<li class="sub"><a href="#settings-edit">Edit and save</a></li>
-<li class="sub"><a href="#settings-manga">Manga mode</a></li>
-<li class="sub"><a href="#settings-font">Font</a></li>
-<li><a href="#input">Key and mouse settings</a></li>
-<li class="sub"><a href="#keys">Keys</a></li>
-<li class="sub"><a href="#mouse">Mouse actions</a></li>
-<li class="sub"><a href="#mouse-options">Mouse options</a></li>
-<li><a href="#default-keys">Default keys</a></li>
-<li><a href="#default-mouse">Default mouse actions</a></li>
-<li><a href="#launch">Launch options</a></li>
-<li><a href="#saved">Where the settings are saved</a></li>
-<li><a href="#trouble">If something goes wrong</a></li>
+<li><a href="#basics">Basics</a></li>
+<li><a href="#open">Open images</a>
+<ol>
+<li><a href="#formats">Supported formats</a></li>
+<li><a href="#windows">Open another window</a></li>
+<li><a href="#assoc">File associations</a></li>
 </ol>
+</li>
+<li><a href="#move">Move between images</a>
+<ol>
+<li><a href="#sort">Sort files</a></li>
+<li><a href="#thumbnails">Thumbnails</a></li>
+<li><a href="#jump">Jump</a></li>
+<li><a href="#slide">Slideshow</a></li>
+<li><a href="#bookmarks">Bookmarks</a></li>
+</ol>
+</li>
+<li><a href="#view">Change the view</a>
+<ol>
+<li><a href="#fit">Display size</a></li>
+<li><a href="#zoom">Zoom and scroll</a></li>
+<li><a href="#rotate-view">Rotate options</a></li>
+<li><a href="#quality">Image quality</a></li>
+<li><a href="#manga">Manga mode</a></li>
+<li><a href="#animation">Animation</a></li>
+<li><a href="#info">Image information</a></li>
+<li><a href="#bars">Bars and window</a></li>
+<li><a href="#theme">Theme</a></li>
+</ol>
+</li>
+<li><a href="#files">Work with files</a>
+<ol>
+<li><a href="#transfer">Move and copy</a></li>
+<li><a href="#apps">Open with another app</a></li>
+</ol>
+</li>
+<li><a href="#edit">Edit images</a>
+<ol>
+<li><a href="#image-menu">Commands in the Image menu</a></li>
+<li><a href="#select">Select an area</a></li>
+<li><a href="#new">Create a new image</a></li>
+<li><a href="#resize">Resize</a></li>
+<li><a href="#canvas">Canvas size</a></li>
+<li><a href="#rotate">Rotate by angle</a></li>
+<li><a href="#levels">Levels</a></li>
+<li><a href="#brightness">Brightness</a></li>
+<li><a href="#hue">Hue</a></li>
+<li><a href="#sharpen">Unsharp mask</a></li>
+<li><a href="#blur">Gaussian blur</a></li>
+</ol>
+</li>
+<li><a href="#save">Save images</a></li>
+<li><a href="#print">Print</a></li>
+<li><a href="#wallpaper">Set the wallpaper</a></li>
+<li><a href="#settings">Settings</a>
+<ol>
+<li><a href="#settings-view">View</a></li>
+<li><a href="#settings-background">Background</a></li>
+<li><a href="#settings-filename">File name</a></li>
+<li><a href="#settings-window">Window</a></li>
+<li><a href="#settings-move">Moving</a></li>
+<li><a href="#settings-list">File list</a></li>
+<li><a href="#settings-files">File operations</a></li>
+<li><a href="#settings-edit">Edit and save</a></li>
+<li><a href="#settings-manga">Manga mode</a></li>
+<li><a href="#settings-font">Font</a></li>
+</ol>
+</li>
+<li><a href="#input">Key and mouse settings</a>
+<ol>
+<li><a href="#keys">Keys</a></li>
+<li><a href="#mouse">Mouse actions</a></li>
+<li><a href="#mouse-options">Mouse options</a></li>
+</ol>
+</li>
+<li><a href="#default-keys">Default keys</a></li>
+<li><a href="#default-mouse">Default mouse actions</a>
+<ol>
+<li><a href="#touch">Touch screen</a></li>
+</ol>
+</li>
+<li><a href="#launch">Launch options</a></li>
+<li><a href="#saved">Where settings are saved, and uninstalling</a></li>
+<li><a href="#trouble">Troubleshooting</a></li>
+</ol>
+</details>
 </nav>
 <main>
-<p>SabiNekoView is an image viewer for going through the images in folders and archives with the keyboard and mouse. It runs on Windows and Linux.</p>
-<p>The keys and mouse actions on this page are the ones assigned at first. To see your own assignments after changing them, choose "Other &gt; List of keys and mouse actions".</p>
-<h2 id="open">Opening images</h2>
-<p>You can open images in any of these ways.</p>
+<p>SabiNekoView is an image viewer for going through the images in folders and archives. It runs on Windows and Linux.</p>
+<blockquote>
+<p><strong>About the keys and mouse actions</strong>
+This page shows the default keys and mouse actions. If you have changed them, see <span class="ui">Other<i>›</i>List of keys and mouse actions</span>.</p>
+</blockquote>
+<h2 id="basics">Basics</h2>
+<p>These are the features you will use most, with their default keys and mouse actions. You can also choose all of them from the menus.</p>
+<table><thead><tr><th>To do this</th><th>Use</th></tr></thead><tbody>
+<tr><td>Open an image</td><td><kbd>O</kbd></td></tr>
+<tr><td>Show the next image</td><td><kbd>→</kbd> <kbd>Space</kbd> <kbd>Num0</kbd> <kbd>Wheel down</kbd></td></tr>
+<tr><td>Show the previous image</td><td><kbd>←</kbd> <kbd>BackSpace</kbd> <kbd>Num.</kbd> <kbd>Wheel up</kbd></td></tr>
+<tr><td>Go to the next folder</td><td><kbd>↓</kbd></td></tr>
+<tr><td>Go to the previous folder</td><td><kbd>↑</kbd></td></tr>
+<tr><td>Zoom in</td><td><kbd>+</kbd> <kbd>=</kbd> <kbd>;</kbd></td></tr>
+<tr><td>Zoom out</td><td><kbd>-</kbd></td></tr>
+<tr><td>Zoom smoothly</td><td><kbd>Ctrl + wheel</kbd> <kbd>pinch on a touchpad</kbd></td></tr>
+<tr><td>Fit the image to the window</td><td><kbd>F</kbd></td></tr>
+<tr><td>Show the image at its original size</td><td><kbd>G</kbd></td></tr>
+<tr><td>Turn full screen on or off</td><td><kbd>Enter</kbd> <kbd>Left double click</kbd></td></tr>
+<tr><td>Show thumbnails</td><td><kbd>T</kbd></td></tr>
+<tr><td>Open the menu</td><td><kbd>Application</kbd> <kbd>Shift+F10</kbd> <kbd>Right click</kbd></td></tr>
+<tr><td>Exit</td><td><kbd>Esc</kbd> <kbd>Middle click</kbd></td></tr>
+</tbody></table>
+<blockquote>
+<p><strong>In full screen</strong>
+The keys and mouse actions for Exit close SabiNekoView. They do not leave full screen. To go back to the window, use <span class="ui">Full screen</span> again.</p>
+</blockquote>
+<p>Click the "?" button in a window, such as the settings or the print window, to open the matching section of this page.</p>
+<h2 id="open">Open images</h2>
+<p>Do one of the following:</p>
 <ul>
-<li>Drop an image file, a folder or an archive on the window.</li>
-<li>Choose one with "File &gt; Open".</li>
-<li>Check the formats in "Other &gt; File associations", then right-click an image file and choose the app. If you make it the default app, a double click opens the image.</li>
-<li>Choose "File &gt; Paste image from clipboard" to show a copied image in a new window.</li>
+<li>Drop an image file, a folder, or an archive on the window.</li>
+<li>Choose <span class="ui">File<i>›</i>Open</span> and select an image file or an archive.</li>
+<li>Right-click an image file in your file manager and choose SabiNekoView. This needs a <a href="#assoc">file association</a>.</li>
 </ul>
-<p>After that, the → and ← keys or the wheel move through the images in the same folder. When the contents of the folder change, the list follows by itself.</p>
-<h3>Supported formats</h3>
-<table><thead><tr><th>Kind</th><th>Formats</th></tr></thead><tbody>
+<p>After you open an image, you can go through the other images in the same folder. The list is updated automatically when files are added or removed.</p>
+<p><span class="ui">File<i>›</i>Recent files</span> shows up to 20 files that you opened recently.</p>
+<h3 id="formats">Supported formats</h3>
+<table><thead><tr><th>Type</th><th>Formats</th></tr></thead><tbody>
 <tr><td>Images</td><td>BMP, GIF, JPEG, PNG, APNG, WebP, JPEG XL, SVG</td></tr>
 <tr><td>Archives</td><td>zip (cbz), 7z (cb7), tar (cbt), tar.gz, tar.bz2, tar.xz</td></tr>
 </tbody></table>
-<p>An archive is shown like a folder, without unpacking it. Archives with a password, RAR, and archives inside archives are not supported.</p>
-<h3 id="assoc">File associations</h3>
-<p>"Other &gt; File associations" decides which formats can be opened with SabiNekoView.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Images / Archives</td><td>Checking a format registers it with the OS at once, so that you can choose this app from the right-click menu. Clearing the check removes it at once.</td></tr>
-<tr><td>Switch to this one</td><td>Shown only after the program was moved. Registers the current location.</td></tr>
-<tr><td>Open Windows Settings (Windows)</td><td>Windows decides in its settings which app a double click opens. This opens that screen.</td></tr>
-<tr><td>Make default (Linux)</td><td>Makes a double click open the checked formats with this app.</td></tr>
+<p>You can open an archive like a folder, without extracting it. Password-protected archives, RAR, and archives inside archives are not supported.</p>
+<h3 id="windows">Open another window</h3>
+<p>Choose an item from <span class="ui">File<i>›</i>Open another window</span>. This is useful for comparing two images.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Empty window</td><td>Opens a window with no image.</td></tr>
+<tr><td>Open the current file</td><td>Opens the current file in another window as well.</td></tr>
+<tr><td>Send the image through the clipboard</td><td>Copies the current image to the clipboard and opens it in a new window. If you are editing the image, it is sent as it is now.</td></tr>
 </tbody></table>
-<h2 id="move">Moving to other images</h2>
-<p>These are in the "List" menu.</p>
-<ul>
-<li>Move to the <strong>previous, next, first or last file</strong>. "Skip back" and "Skip forward" pass over a set number of files.</li>
-<li><strong>Previous and next image folder</strong> look for folders and archives with images, across levels. <strong>Previous and next folder at the same level</strong> only go through folders at the same depth.</li>
-<li><strong>Jump</strong> lets you pick a file with a slider or by number.</li>
-<li><strong>Sort files</strong> orders the files by name, date, size or extension, or shuffles them. On Windows, "Same as Explorer" uses the order of the open Explorer window.</li>
-<li><strong>Slideshow</strong> moves to the next image after a set time.</li>
-</ul>
-<p>Recent files and bookmarks are in the "File" menu. A bookmark takes you straight back to a file, even to a page inside an archive.</p>
-<p>"View &gt; Thumbnails" shows the images of the folder as small pictures to choose from.</p>
+<p>To open an image that you copied in another app, choose <span class="ui">File<i>›</i>Paste image from clipboard (new window)</span>.</p>
+<h3 id="assoc">File associations</h3>
+<p>In <span class="ui">Other<i>›</i>File associations</span>, select the file formats that you want to open with SabiNekoView.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Images, Archives</td><td>Selected formats can be opened with SabiNekoView from the right-click menu of a file. Changes take effect immediately.</td></tr>
+<tr><td>Switch to this one</td><td>Appears after you move the program to another location. Click it to register the current location.</td></tr>
+<tr><td>Open Windows Settings (Windows)</td><td>Opens Windows Settings. Choose SabiNekoView as the default app to open files with a double-click.</td></tr>
+<tr><td>Make default (Linux)</td><td>Makes SabiNekoView the default app for the selected formats, so that a double-click opens them.</td></tr>
+</tbody></table>
+<h2 id="move">Move between images</h2>
+<p>Use the <span class="ui">List</span> menu to move between images and folders.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Previous file, Next file</td><td>Shows the previous or next image.</td></tr>
+<tr><td>Skip back, Skip forward</td><td>Moves by a set number of files. You can change the number in the <a href="#settings-move">settings</a>.</td></tr>
+<tr><td>First file, Last file</td><td>Shows the first or last image in the folder.</td></tr>
+<tr><td>Previous image folder, Next image folder</td><td>Moves to a folder or an archive that contains images. Folders without images are skipped, and the search continues in the folders above and below.</td></tr>
+<tr><td>Previous folder at the same level, Next folder at the same level</td><td>Moves to the neighboring folder at the same level. Folders without images are not skipped.</td></tr>
+<tr><td>Parent folder</td><td>Moves to the folder one level up.</td></tr>
+<tr><td>Refresh file list</td><td>Reads the contents of the folder again.</td></tr>
+</tbody></table>
+<h3 id="sort">Sort files</h3>
+<p>In <span class="ui">List<i>›</i>Sort files</span>, choose to sort by name, date modified, file size, or extension, or choose <span class="ui">Shuffle</span>.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Same as Explorer (Windows)</td><td>Uses the same order as the Explorer window that shows the folder. When you open a file from Explorer, this order is used automatically.</td></tr>
+<tr><td>Reverse order</td><td>Reverses the selected order.</td></tr>
+<tr><td>Sort names in natural order</td><td>Sorts the numbers in file names by their value. If this is off, the order is 1.jpg, 10.jpg, 2.jpg.</td></tr>
+</tbody></table>
+<h3 id="thumbnails">Thumbnails</h3>
+<p>Shows small versions of the images in the folder. Click one to open it.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Show as a grid</td><td>Fills the window with thumbnails. Click an image, or select it with the arrow keys and press Enter. Press Esc to go back.</td></tr>
+<tr><td>Show along the bottom</td><td>Shows a row of thumbnails below the image.</td></tr>
+<tr><td>Small, Medium, Large</td><td>Sets the size of the thumbnails.</td></tr>
+</tbody></table>
 <h3 id="jump">Jump</h3>
-<p>Moves to any image in the list.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Number</td><td>Enter a number or move the slider to choose the image.</td></tr>
-<tr><td>Show preview</td><td>Shows a small preview of the image. Turn it off if the images are slow to load.</td></tr>
+<p>In <span class="ui">List<i>›</i>Jump</span>, choose the image to show by its position in the folder.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Number</td><td>Enter a number or move the slider.</td></tr>
+<tr><td>Show preview</td><td>Shows a small version of the image. Turn this off if the images take a long time to load.</td></tr>
 </tbody></table>
 <h3 id="slide">Slideshow</h3>
-<p>Moves to the next image after a set time.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Fullscreen</td><td>Starts in fullscreen.</td></tr>
-<tr><td>Random order</td><td>Shows the images in random order instead of the list order.</td></tr>
-<tr><td>Repeat</td><td>Starts again from the beginning after the last image.</td></tr>
-<tr><td>Also show: Next image folder</td><td>Continues with the next image folder after the last image.</td></tr>
-<tr><td>Only the starting folder and its subfolders</td><td>Keeps the slideshow from going on to folders elsewhere.</td></tr>
-<tr><td>Time per image</td><td>How many seconds each image stays, from 0.1.</td></tr>
-</tbody></table>
-<h2 id="view">Changing how images are shown</h2>
-<p>These are in the "View" menu.</p>
-<ul>
-<li><strong>Display options</strong> choose whether to fit the image to the window, show it at its original size, or fit the window to the image.</li>
-<li><strong>Fit options</strong> choose whether to fit the whole image, its width or its height.</li>
-<li><strong>Rotate options</strong> can also rotate only portrait or only landscape images.</li>
-<li>To <strong>zoom</strong>, you can also hold Ctrl and turn the wheel, or pinch on a touchpad. "Lock zoom" keeps the same ratio for the next images.</li>
-<li>When the image is larger than the window, drag with the left button to scroll. With "Hover scroll", moving the cursor is enough.</li>
-<li><strong>Image quality</strong> chooses how images are enlarged and shrunk. If you are not sure, leave it as it is.</li>
-</ul>
-<h3>Manga mode</h3>
-<p>Shows two images side by side, like an open book. You can read right to left or left to right. Covers and landscape images can be shown alone.</p>
-<p>If the pairs are off by one, use "Forward one page" or "Back one page".</p>
-<h3>Animation</h3>
-<p>GIF, APNG, WebP and JPEG XL animations are played. While paused, you can step through the frames in both directions.</p>
-<h3 id="theme">Theme</h3>
-<p>"Other &gt; Theme" changes the colors of the window. In every theme, text and marks stand out clearly from their background, and selected items have a mark as well as a color.</p>
+<p><span class="ui">List<i>›</i>Slideshow</span> shows the next image after a set time. To stop it, choose <span class="ui">List<i>›</i>Stop the slideshow</span>.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Same as the system</td><td>Switches between "Light" and "Dark" to match the system. If the system setting is unknown, "Dark" is used.</td></tr>
-<tr><td>Light</td><td>Light colors.</td></tr>
-<tr><td>Dark</td><td>Dark gray colors. This is the default.</td></tr>
-<tr><td>SabiNeko</td><td>Dark colors based on the black and brown of a tortoiseshell cat. The cat peeks in when no image is open, and selected items have a paw mark.</td></tr>
-</tbody></table>
-<h2 id="files">Working with files</h2>
-<p>The "File" menu can rename, move, copy and delete the current file.</p>
-<ul>
-<li>You can register up to 10 folders for moving and copying, and assign keys to them.</li>
-<li>"Delete" puts the file in the trash. "Delete permanently" does not, and cannot be undone.</li>
-<li>Files inside an archive can be copied out, but not renamed, moved or deleted.</li>
-<li>"Open with another app" holds up to 9 apps that you use often.</li>
-<li>"Open another window" opens the same file in another window, or sends just the image you see to a new window.</li>
-</ul>
-<h3 id="transfer">Moving and copying</h3>
-<p>Moves the current file to another folder, or makes a copy there.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Destination folder</td><td>Type it, choose it with "Browse", or drop a folder. A relative path starts from the folder of this file.</td></tr>
-<tr><td>Ask before overwriting a file with the same name</td><td>If this is off, files are overwritten without asking.</td></tr>
-<tr><td>Choose from 10 registered folders</td><td>Register up to 10 folders that you use often, and move or copy with the numbered buttons.</td></tr>
-</tbody></table>
-<h3 id="apps">App settings</h3>
-<p>Sets up to 9 apps for the "File &gt; Open with another app" menu.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Menu item name</td><td>The name in the menu. If it is empty, the item is not shown.</td></tr>
-<tr><td>Program</td><td>The app to start. If it is empty, the system association is used. To add options, write it like <code>"C:\app.exe" /option "($f)"</code>. <code>($f)</code> becomes the file path and <code>($d)</code> the folder path.</td></tr>
-<tr><td>Send</td><td>What to pass to the app. Use the file for image editors, and the folder for file managers.</td></tr>
-<tr><td>Window (Windows)</td><td>The size of the window of the app.</td></tr>
-<tr><td>Action (Windows)</td><td>Usually left empty. When using the association, <code>edit</code> may run the Edit action.</td></tr>
-<tr><td>When sending the file path, include the path inside the archive</td><td>While viewing an image in an archive, passes which image it is, not only the archive.</td></tr>
-<tr><td>When sending the folder path, send the path of the archive</td><td>While viewing an archive, passes the archive itself instead of the folder it is in.</td></tr>
-<tr><td>Exit SabiNekoView after starting the app</td><td>Use it to switch over to the other app.</td></tr>
-<tr><td>Show a separator below this item</td><td>Divides the menu into groups.</td></tr>
+<tr><td>Fullscreen</td><td>Starts in full screen. When the slideshow stops, the window returns to its previous state.</td></tr>
+<tr><td>Random order</td><td>Shows the images in random order.</td></tr>
+<tr><td>Repeat</td><td>Starts again from the first image after the last one.</td></tr>
+<tr><td>Also show: Next image folder</td><td>Continues with the next image folder after the last image.</td></tr>
+<tr><td>Only the starting folder and its subfolders</td><td>Continues only with the folder where the slideshow started and the folders inside it.</td></tr>
+<tr><td>Time per image</td><td>Sets how many seconds each image is shown. The minimum is 0.1 seconds.</td></tr>
 </tbody></table>
 <h3 id="bookmarks">Bookmarks</h3>
-<p>"File &gt; Bookmarks" marks images, or pages inside archives, so that you can open them later.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Open</td><td>Opens the image of the selected bookmark. A double click does the same.</td></tr>
-<tr><td>Rename</td><td>Changes the name of the bookmark. The name of the file does not change.</td></tr>
-<tr><td>Remove</td><td>Removes the bookmark. The file is not deleted.</td></tr>
+<p><span class="ui">File<i>›</i>Bookmarks<i>›</i>Add Bookmark</span> adds a bookmark for the current image. You can also bookmark an image inside an archive. To open a bookmark, choose it from <span class="ui">File<i>›</i>Bookmarks</span>. The menu shows the 10 newest bookmarks, and <span class="ui">Show Bookmarks</span> shows all of them.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Open</td><td>Opens the image of the selected bookmark. You can also double-click the bookmark.</td></tr>
+<tr><td>Rename</td><td>Changes the name of the bookmark. The file name does not change.</td></tr>
+<tr><td>Remove</td><td>Removes the bookmark from the list. The file is not deleted.</td></tr>
 </tbody></table>
-<h2 id="edit">Editing images</h2>
-<p>You can turn and flip the current image and save it. The original file does not change until you save.</p>
+<h2 id="view">Change the view</h2>
+<p>The <span class="ui">View</span> menu changes how images are shown. It does not change the image files.</p>
+<h3 id="fit">Display size</h3>
+<p>In <span class="ui">View<i>›</i>Display options</span>, choose the size at which images are shown.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Fit window to image</td><td>Changes the size of the window to match the image.</td></tr>
+<tr><td>Fit image to window</td><td>Enlarges or shrinks the image so that it fits in the window.</td></tr>
+<tr><td>Fit only large images to window</td><td>Shrinks only images that are larger than the window. This is the default.</td></tr>
+<tr><td>Original size</td><td>Shows the image without enlarging or shrinking it.</td></tr>
+</tbody></table>
+<p>In <span class="ui">View<i>›</i>Fit options</span>, choose whether to fit the whole image, its width, or its height.</p>
+<h3 id="zoom">Zoom and scroll</h3>
 <ul>
-<li>The "Image" menu rotates the image left or right and flips it vertically or horizontally.</li>
-<li>"Edit &gt; Undo" goes back to the image before a change, and "Redo" does the change again. You can set the number of steps in the settings.</li>
-<li>While there are changes, the window title shows 〈Changed〉. If you move to another image without saving, you are asked whether to save. You are not asked if the image was only rotated by 90° or flipped (you can change this in the settings).</li>
-<li>An animation becomes a still image of the current frame when you change it.</li>
+<li>To zoom, use <span class="ui">View<i>›</i>Zoom</span>, or hold down Ctrl and turn the wheel. On a touchpad, pinch with two fingers.</li>
+<li>Turn on <span class="ui">Lock zoom</span> to show the next images at the same zoom level.</li>
+<li>When the image is larger than the window, drag it to scroll.</li>
+<li>Turn on <span class="ui">View<i>›</i>Hover scroll</span> to scroll by moving the cursor, without pressing a button.</li>
 </ul>
+<h3 id="rotate-view">Rotate options</h3>
+<p><span class="ui">View<i>›</i>Rotate options</span> shows images rotated. You can also rotate only portrait images or only landscape images. To rotate the image file itself, see <a href="#edit">Edit images</a>.</p>
+<h3 id="quality">Image quality</h3>
+<p><span class="ui">View<i>›</i>Image quality</span> sets how images are enlarged and shrunk. The default settings are suitable for most images.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Smooth when zooming in, Smooth when zooming out</td><td>Makes the image look smooth when you zoom. If this is off, you see the individual pixels.</td></tr>
+<tr><td>Window: shrink with, and so on</td><td>Sets the methods for shrinking and enlarging, separately for the window and full screen. Lanczos3 keeps fine details sharp, and Linear looks softer. Simple does no smoothing.</td></tr>
+<tr><td>Compute in linear light (slower)</td><td>Calculates brightness more accurately. Fine patterns do not become darker when the image is shrunk.</td></tr>
+</tbody></table>
+<h3 id="manga">Manga mode</h3>
+<p>Turn on <span class="ui">View<i>›</i>Manga mode<i>›</i>Manga mode</span> to show two images side by side, like an open book.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Read right to left, Read left to right</td><td>Sets the reading direction. When you read right to left, the left arrow key shows the next images.</td></tr>
+<tr><td>Back one page, Forward one page</td><td>Moves by a single image. Use this when the wrong pages are shown together.</td></tr>
+<tr><td>Show landscape images alone</td><td>Shows landscape images one at a time.</td></tr>
+<tr><td>Show the first image alone</td><td>Shows the first image in the folder by itself, as a cover.</td></tr>
+</tbody></table>
+<h3 id="animation">Animation</h3>
+<p>GIF, APNG, WebP, and JPEG XL animations are played. In <span class="ui">View<i>›</i>Animation</span>, you can pause the animation and step through its frames.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Animate animated images</td><td>If this is off, only the first frame is shown.</td></tr>
+<tr><td>Skip frames to keep time when behind</td><td>Skips frames to keep the playback speed when loading is too slow. If this is off, every frame is shown.</td></tr>
+<tr><td>Start from the first frame on return, Resume where you left off on return</td><td>Sets where the animation starts when you come back from another image.</td></tr>
+</tbody></table>
+<h3 id="info">Image information</h3>
+<p>Turn on <span class="ui">View<i>›</i>Image information</span> to show the format, size, resolution, modified date, and other details to the right of the image. For photos, this includes the camera, lens, exposure, and other Exif information. You can select and copy the values.</p>
+<h3 id="bars">Bars and window</h3>
+<p><span class="ui">View<i>›</i>Bars</span> shows or hides the menu bar, toolbar, status bar, and scroll bars. When the menu bar is hidden, right-click the image to open the same menus.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Show toolbar and status bar by cursor position</td><td>Hides the bars until they are needed. Move the cursor to the top of the image to show the toolbar, and to the bottom to show the status bar. The bars always work this way in full screen.</td></tr>
+<tr><td>When resizing to the image, keep at least the toolbar width</td><td>When the window is resized to match the image, keeps it wide enough to show every toolbar button.</td></tr>
+</tbody></table>
+<p>In <span class="ui">View<i>›</i>Window</span>, you can keep the window on top of other windows or hide the title bar.</p>
+<p>The title bar shows these states together with the file name.</p>
+<table><thead><tr><th>Label</th><th>State</th></tr></thead><tbody>
+<tr><td>〈Zoom〉</td><td>The image is shown at a zoom level that you set.</td></tr>
+<tr><td>〈Fit〉</td><td>The image is enlarged or shrunk to fit the window.</td></tr>
+<tr><td>〈Spread〉</td><td>Two images are shown side by side.</td></tr>
+<tr><td>〈Changed〉</td><td>The image has unsaved changes.</td></tr>
+<tr><td>〈Auto〉</td><td>The slideshow is running.</td></tr>
+<tr><td>〈Anim〉</td><td>The image is animated.</td></tr>
+<tr><td>〈Alpha〉</td><td>The image has transparent areas.</td></tr>
+<tr><td>〈Archive〉</td><td>The image is inside an archive.</td></tr>
+</tbody></table>
+<h3 id="theme">Theme</h3>
+<p><span class="ui">Other<i>›</i>Theme</span> sets the colors of the window.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Same as the system</td><td>Uses <span class="ui">Light</span> or <span class="ui">Dark</span> to match the OS setting. If the OS setting is not available, <span class="ui">Dark</span> is used.</td></tr>
+<tr><td>Light</td><td>Light colors.</td></tr>
+<tr><td>Dark</td><td>Dark gray colors. This is the default.</td></tr>
+<tr><td>SabiNeko</td><td>Dark colors based on the black and brown of a tortoiseshell cat. A cat appears when no image is open, and selected items have a paw mark.</td></tr>
+</tbody></table>
+<p>To change the display language, choose Japanese or English in <span class="ui">Other<i>›</i>Language</span>.</p>
+<h2 id="files">Work with files</h2>
+<p>Use the <span class="ui">File</span> menu to rename, move, copy, or delete the current file.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Rename</td><td>Changes the file name and the extension. Changing the extension does not convert the image to another format.</td></tr>
+<tr><td>Move, Copy</td><td>Moves or copies the file to another folder.</td></tr>
+<tr><td>Delete</td><td>Moves the file to the trash.</td></tr>
+<tr><td>Reload</td><td>Reads the file again.</td></tr>
+</tbody></table>
+<p>You can copy files out of an archive. You cannot rename, move, or delete files inside an archive.</p>
+<blockquote>
+<p><strong>Delete without using the trash</strong>
+<kbd>Shift+Delete</kbd> deletes the file permanently, without moving it to the trash. You cannot restore the file.</p>
+</blockquote>
+<p>To copy the file name or the folder path, use <span class="ui">Edit<i>›</i>Copy name to clipboard</span>.</p>
+<h3 id="transfer">Move and copy</h3>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Destination folder</td><td>Enter a path, click <span class="ui">Browse</span>, or drop a folder. A relative path starts from the folder of the current file.</td></tr>
+<tr><td>Ask before overwriting a file with the same name</td><td>If this is off, files are overwritten without confirmation.</td></tr>
+<tr><td>Choose from 10 registered folders</td><td>You can register up to 10 folders and move or copy files with the numbered buttons. You can also assign <a href="#keys">keys</a> for moving and copying to these folders.</td></tr>
+</tbody></table>
+<h3 id="apps">Open with another app</h3>
+<p><span class="ui">File<i>›</i>Open with another app</span> opens the current file in another app. In <span class="ui">App settings</span>, you can register up to 9 apps for this menu.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Menu item name</td><td>The name shown in the menu. If it is empty, the app is not shown.</td></tr>
+<tr><td>Program</td><td>The app to start. If it is empty, the file association of the OS is used. To add options, enter them like this: <code>"C:\app.exe" /option "($f)"</code>. <code>($f)</code> is replaced with the file path, and <code>($d)</code> with the folder path.</td></tr>
+<tr><td>Send</td><td>What to pass to the app. Choose the file for image editors, and the folder for file managers.</td></tr>
+<tr><td>Window (Windows)</td><td>The state of the app's window when it starts.</td></tr>
+<tr><td>Action (Windows)</td><td>Usually, leave this empty. When the file association is used, <code>edit</code> may open the file in an editing app.</td></tr>
+<tr><td>When sending the file path, include the path inside the archive</td><td>When the image is inside an archive, passes the path of the archive followed by the path of the file inside it.</td></tr>
+<tr><td>When sending the folder path, send the path of the archive</td><td>When the image is inside an archive, passes the path of the archive instead of the folder that contains it.</td></tr>
+<tr><td>Exit SabiNekoView after starting the app</td><td>Closes SabiNekoView after the other app starts.</td></tr>
+<tr><td>Show a separator below this item</td><td>Divides the menu with a line.</td></tr>
+</tbody></table>
+<h2 id="edit">Edit images</h2>
+<p>You can edit the current image and save it. The original file does not change until you save.</p>
+<ul>
+<li>To undo a change, choose <span class="ui">Edit<i>›</i>Undo</span>. To apply it again, choose <span class="ui">Edit<i>›</i>Redo</span>.</li>
+<li>When there are unsaved changes, the title bar shows 〈Changed〉. If you move to another image, you are asked whether to save them. You are not asked if the image was only rotated by 90° or flipped. You can change this in the <a href="#settings-edit">settings</a>.</li>
+<li>If you edit an animation, it becomes a still image of the current frame.</li>
+</ul>
+<h3 id="image-menu">Commands in the Image menu</h3>
+<p>These commands in the <span class="ui">Image</span> menu take effect immediately.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Rotate left, Rotate right</td><td>Rotates the image by 90°.</td></tr>
+<tr><td>Flip vertically, Flip horizontally</td><td>Flips the image.</td></tr>
+<tr><td>Auto contrast</td><td>Increases the contrast by making the darkest part close to black and the brightest part close to white.</td></tr>
+<tr><td>Auto levels</td><td>Adjusts red, green, and blue separately. This also corrects color casts.</td></tr>
+<tr><td>Invert colors</td><td>Inverts the brightness and the colors.</td></tr>
+<tr><td>Grayscale</td><td>Makes the image black and white.</td></tr>
+</tbody></table>
+<p>If an area is selected, color adjustments, sharpening, and blurring change only that area.</p>
 <h3 id="select">Select an area</h3>
-<p>Turn on "Edit &gt; Selection mode" and drag over the image to select an area. Drag inside the area to move it, and drag the white handles on its corners and edges to resize it. You can also grab an edge anywhere between the handles. Press outside the area to clear it. Choose "Selection mode" again to go back to normal.</p>
+<p>Turn on <span class="ui">Edit<i>›</i>Selection mode</span> and drag over the image. You cannot select an area in full screen.</p>
 <ul>
-<li>"Cut" copies the selected area to the clipboard and makes it transparent (or fills it with a color).</li>
-<li>"Copy" copies the selected area to the clipboard, or the whole image when nothing is selected.</li>
-<li>"Paste" puts the image on the clipboard at the top left of the selected area. Anything outside the area is dropped. When nothing is selected, it becomes a new image.</li>
-<li>"Crop to selection" keeps only the selected area.</li>
-<li>With a "Selection unit", the position and size of the area are multiples of that unit. "Custom" lets you set the units of the start point and the size separately.</li>
+<li>To move the area, drag inside it.</li>
+<li>To resize the area, drag its corners or edges.</li>
+<li>To clear the selection, click outside the area.</li>
+<li>To finish, choose <span class="ui">Selection mode</span> again.</li>
 </ul>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Left – right / Top – bottom</td><td>Positions of the edges. The top left pixel of the image is 0.</td></tr>
-<tr><td>Width × height</td><td>Size of the area. The top left corner stays in place.</td></tr>
+<tr><td>Cut</td><td>Moves the selected area to the clipboard. The area becomes transparent.</td></tr>
+<tr><td>Copy</td><td>Copies the selected area to the clipboard. If nothing is selected, the whole image is copied.</td></tr>
+<tr><td>Paste</td><td>Pastes the image on the clipboard at the top left of the selected area. Parts outside the area are not pasted. If nothing is selected, the image opens as a new image.</td></tr>
+<tr><td>Crop to selection</td><td>Keeps the selected area and removes everything around it.</td></tr>
 </tbody></table>
-<h3 id="new">Make a new image</h3>
-<p>"Edit &gt; New image" makes a blank image with the size and background you choose. "Paste as new image" opens the image on the clipboard. Neither becomes a file until you save it.</p>
-<h3 id="resize">Resize</h3>
-<p>"Image &gt; Resize" changes the number of pixels, or the resolution used for printing.</p>
+<p><span class="ui">Edit<i>›</i>Set selection by numbers</span> sets the area with numbers.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Resize the image</td><td>When off, only the resolution (the size when printed) changes and the pixels stay as they are.</td></tr>
-<tr><td>Ratio</td><td>The size relative to the current image (100%).</td></tr>
-<tr><td>Keep the aspect ratio</td><td>Changing the width also changes the height, and the other way around.</td></tr>
-<tr><td>Shrinking method / Enlarging method</td><td>Lanczos3 is a good choice for most images. Simple suits pixel art enlarged by a whole number.</td></tr>
-<tr><td>Calculate brightness accurately</td><td>Prevents fine patterns and night scenes from getting darker when shrunk.</td></tr>
-<tr><td>Sharpen slightly after shrinking</td><td>Restores the slight blur caused by shrinking.</td></tr>
-<tr><td>Resolution</td><td>The number of pixels per inch (or per cm). It decides the printed size when printing by the resolution of the image.</td></tr>
+<tr><td>Left – right, Top – bottom</td><td>The positions of the edges in pixels. The top left of the image is 0.</td></tr>
+<tr><td>Width × height</td><td>The size of the area. The top left corner does not move.</td></tr>
+</tbody></table>
+<p>If you choose a unit in <span class="ui">Edit<i>›</i>Selection unit</span>, the position and size of the area are multiples of that unit. With <span class="ui">Custom</span>, you can set separate units for the position and the size.</p>
+<h3 id="new">Create a new image</h3>
+<p><span class="ui">Edit<i>›</i>New image</span> creates an image with the size and background that you choose. <span class="ui">Edit<i>›</i>Paste as new image</span> opens the image on the clipboard as a new image. No file is created until you save.</p>
+<h3 id="resize">Resize</h3>
+<p><span class="ui">Image<i>›</i>Resize</span> changes the number of pixels or the resolution.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Resize the image</td><td>If this is off, only the resolution (the printed size) changes. The number of pixels stays the same.</td></tr>
+<tr><td>Ratio</td><td>The size compared with the current image, which is 100%.</td></tr>
+<tr><td>Keep the aspect ratio</td><td>When you change the width or the height, the other changes automatically.</td></tr>
+<tr><td>Shrinking method, Enlarging method</td><td>Lanczos3 is suitable for most images. To enlarge pixel art to 2 or 3 times its size, use Simple.</td></tr>
+<tr><td>Calculate brightness accurately</td><td>Prevents fine patterns and night scenes from becoming darker when they are shrunk.</td></tr>
+<tr><td>Sharpen slightly after shrinking</td><td>Corrects the slight blur caused by shrinking.</td></tr>
+<tr><td>Resolution</td><td>The number of pixels per inch or per cm. This changes the size when you print by the image's DPI.</td></tr>
 </tbody></table>
 <h3 id="canvas">Canvas size</h3>
-<p>"Image &gt; Canvas size" adds a margin around the image or cuts it off. The image itself is not resized.</p>
+<p><span class="ui">Image<i>›</i>Canvas size</span> adds margins around the image or cuts off its edges. The image itself is not enlarged or shrunk.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Anchor</td><td>Where the current image is placed. In the middle, the margin is the same on all sides.</td></tr>
-<tr><td>Background</td><td>The color of the added area.</td></tr>
+<tr><td>Anchor</td><td>Where the original image is placed. In the center, the margins are the same on opposite sides.</td></tr>
+<tr><td>Background</td><td>The color of the margins.</td></tr>
 </tbody></table>
 <h3 id="rotate">Rotate by angle</h3>
-<p>"Image &gt; Rotate by angle" rotates the image by any angle. A positive angle is clockwise, a negative one counterclockwise. The image grows so that no corner is cut off, and the added area gets the background color.</p>
+<p><span class="ui">Image<i>›</i>Rotate by angle</span> rotates the image by the angle that you enter. Positive values rotate clockwise, and negative values rotate counterclockwise. The image becomes larger so that its corners are not cut off, and the added area is filled with the color set in <span class="ui">Background</span>.</p>
 <h3 id="levels">Levels</h3>
-<p>"Image &gt; Levels" changes the range of brightness in the image. The graph shows how many pixels have each value, from dark (left) to bright (right).</p>
-<p>You can watch the image while you make this and the following adjustments. If an area is selected, only that area changes, and the graph shows that area.</p>
+<p><span class="ui">Image<i>›</i>Levels</span> adjusts the range between dark and bright. The graph shows the number of pixels at each brightness, from dark (left) to bright (right).</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Input</td><td>Move the triangles below the graph or type the values. Everything darker than the left one becomes black, and everything brighter than the right one becomes white. Moving the middle one (gamma) to the left brightens the midtones.</td></tr>
-<tr><td>Output</td><td>The values the darkest and brightest parts get. Swapping them inverts light and dark.</td></tr>
-<tr><td>RGB separately</td><td>Sets red, green and blue separately, for example to remove a color cast.</td></tr>
-<tr><td>Auto</td><td>Stretches the used range to the full range. "Auto contrast" and "Auto levels" (red, green and blue separately) do this directly from the menu.</td></tr>
-<tr><td>Preview</td><td>When off, the original image is shown.</td></tr>
-<tr><td>Compare</td><td>How the image before and after the change is shown. "Divider" shows the image before the change to the left of a line, and the image after it to the right. Drag the line to move it. "Side by side" shows both images next to each other at the current zoom. Drag either image to see the parts that do not fit; both move together, and zoom together too.</td></tr>
+<tr><td>Input</td><td>Move the triangles below the graph, or enter numbers. Parts darker than the left triangle become black, and parts brighter than the right triangle become white. Move the middle triangle (gamma) to the left to brighten the midtones.</td></tr>
+<tr><td>Output</td><td>The values that the darkest and brightest parts get. Swap the two values to invert the brightness.</td></tr>
+<tr><td>RGB separately</td><td>Adjusts red, green, and blue separately. Use this to correct the color cast of a photo.</td></tr>
+<tr><td>Auto</td><td>Sets the <span class="ui">Input</span> values to match the brightness range used in the image.</td></tr>
 </tbody></table>
-<p>The buttons marked "&lt;&lt;" return only that item to the initial value written on the button. "Reset" returns all items.</p>
-<h3 id="brightness">Brightness</h3>
-<p>"Image &gt; Brightness" changes the brightness and the contrast, from -255 to 255. The brightness is added to the pixel values as it is. A contrast of -255 makes everything gray, and 255 leaves only black and white. Gamma changes only the midtones and leaves black and white as they are.</p>
-<h3 id="hue">Hue</h3>
-<p>"Image &gt; Hue" changes the hue and the saturation.</p>
+<p>The windows for levels, brightness, hue, unsharp mask, and Gaussian blur have these items for checking the result while you adjust it.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Use a single hue</td><td>Gives the whole image the same hue, for example for a sepia photo.</td></tr>
-<tr><td>Gray from</td><td>How the brightness is calculated when the saturation is lowered or a single hue is used. "Luminance" is a good choice for most images.</td></tr>
+<tr><td>Preview</td><td>Shows the result on the image. If this is off, the original image is shown.</td></tr>
+<tr><td>Compare</td><td><span class="ui">Divider</span> shows the image before the change to the left of a line and the image after the change to the right. Drag the line to move it. <span class="ui">Side by side</span> shows both images next to each other at the current zoom level. They scroll and zoom together.</td></tr>
+<tr><td>"&lt;&lt;" buttons</td><td>Resets only that value. To reset all values, click <span class="ui">Reset</span>.</td></tr>
+</tbody></table>
+<h3 id="brightness">Brightness</h3>
+<p><span class="ui">Image<i>›</i>Brightness</span> adjusts the brightness, contrast, and gamma.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Brightness</td><td>Adds this number to the value of every pixel, from -255 to 255.</td></tr>
+<tr><td>Contrast</td><td>Changes the difference between dark and bright. At -255 everything is gray, and at 255 only black and white remain.</td></tr>
+<tr><td>Gamma</td><td>Changes only the midtones. Black and white stay the same.</td></tr>
+</tbody></table>
+<h3 id="hue">Hue</h3>
+<p><span class="ui">Image<i>›</i>Hue</span> adjusts the hue, saturation, and lightness.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Use a single hue</td><td>Gives the whole image a single hue, like a sepia photo.</td></tr>
+<tr><td>Gray from</td><td>How brightness is calculated when you lower the saturation or use a single hue. <span class="ui">Luminance</span> is suitable for most images.</td></tr>
 </tbody></table>
 <h3 id="sharpen">Unsharp mask</h3>
-<p>The "Image &gt; Sharpen / Blur" menu has sharpening and blurring with fixed strengths. "Unsharp mask" lets you set the details of the sharpening.</p>
-<p>It is best to check the effect with the image shown at 100%.</p>
+<p>In the <span class="ui">Image<i>›</i>Sharpen / Blur</span> menu, <span class="ui">Sharpen (weak)</span> and <span class="ui">Sharpen (strong)</span> sharpen the edges by a fixed amount. To adjust the amount yourself, choose <span class="ui">Unsharp mask</span>. The result is easier to check when the image is shown at 100%.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
-<tr><td>Radius</td><td>How wide the emphasized band around the edges is.</td></tr>
-<tr><td>Amount</td><td>The strength. If it is too large, edges get white or black borders.</td></tr>
-<tr><td>Threshold</td><td>With a larger value, only parts where the color changes strongly are sharpened. It keeps noise from standing out.</td></tr>
+<tr><td>Radius</td><td>The width of the edges to sharpen.</td></tr>
+<tr><td>Amount</td><td>How strongly the edges are sharpened. If the value is too large, white or black borders appear along the edges.</td></tr>
+<tr><td>Threshold</td><td>With a larger value, only parts where the color changes strongly are sharpened. This keeps noise in photos from standing out.</td></tr>
 </tbody></table>
 <h3 id="blur">Gaussian blur</h3>
-<p>"Image &gt; Sharpen / Blur &gt; Gaussian blur" blurs the image.</p>
+<p><span class="ui">Image<i>›</i>Sharpen / Blur<i>›</i>Gaussian blur</span> blurs the image. The same menu has blurs with a fixed strength and <span class="ui">Soft focus</span>.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
 <tr><td>Radius</td><td>A larger value makes the blur stronger.</td></tr>
-<tr><td>Transparency</td><td>How much of the original image remains. A larger value makes the blur fainter.</td></tr>
+<tr><td>Transparency</td><td>How much of the original image remains. A larger value makes the blur weaker.</td></tr>
 </tbody></table>
-<h3 id="save">Saving</h3>
-<p>"File &gt; Save" replaces the original file with the current image. "File &gt; Save as" lets you choose the format and quality and saves another file.</p>
-<p>Images in archives, animations, two-page spreads, JPEG XL and SVG can't be overwritten, so "Save" also saves them as another file.</p>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Format</td><td>JPEG is good for photos, and PNG or WebP for drawings and screenshots. If you type the extension of another format when you choose the place, that format is used.</td></tr>
-<tr><td>Quality</td><td>The quality of a JPEG. Higher values look better and make larger files.</td></tr>
-<tr><td>Compression level</td><td>How small a PNG file is made. The quality is the same.</td></tr>
-<tr><td>Transparent areas</td><td>Keeps the transparent areas or fills them with a color. JPEG and BMP can't keep them, so they are filled.</td></tr>
-<tr><td>Keep the photo information (Exif) and comments</td><td>Whether to keep when and where a photo was taken. Turn it off for images that you put on the internet.</td></tr>
-<tr><td>Keep the modified date of the file</td><td>Gives the new file the same modified date as the original file.</td></tr>
-</tbody></table>
-<h2 id="wallpaper">Setting the wallpaper</h2>
-<p>"Other &gt; Set as wallpaper" makes the current image your wallpaper. On Linux, some desktops do not let the app choose the placement. In that case, change it in the desktop settings.</p>
-<p>The wallpaper image is kept in the same folder as the settings file. "Remove the wallpaper set here" removes the wallpaper, leaves only the background color, and deletes this image. If the current wallpaper is another image, it stays as it is and only the leftover image is deleted. On Linux, some desktops do not let the app remove the wallpaper. In that case, change it in the desktop settings.</p>
-<h2 id="print">Printing</h2>
-<p>"File &gt; Print" prints the current image, with a preview. One image is printed on each sheet.</p>
+<h2 id="save">Save images</h2>
 <ul>
-<li>For the <strong>image size</strong>, you can fill the area inside the margins, follow the DPI of the image, or set the size yourself. An image without a DPI value is treated as 72.</li>
-<li>For the <strong>position</strong>, drag the image in the preview.</li>
-<li>Anything outside the margins is not printed.</li>
-<li>On Windows, "Choose printer and paper" changes the printer, the paper and the orientation. These go back to the original ones when you close the app.</li>
-<li>On Linux, choose the paper and orientation and press "Next". A window for the printer and copies opens. If that window is not available, the page is opened as a PDF.</li>
+<li><span class="ui">File<i>›</i>Save</span> replaces the original file with the current image.</li>
+<li><span class="ui">File<i>›</i>Save as</span> saves the image as another file, in the format and quality that you choose.</li>
 </ul>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Fill the area inside the margins</td><td>The largest size that fits inside the margins.</td></tr>
-<tr><td>Follow the image's DPI</td><td>The size given by the resolution written in the image file, or 72 if there is none.</td></tr>
-<tr><td>Set the size</td><td>Set the width and height, for example to print a photo at a certain size. If "Keep the aspect ratio" is off, the image is stretched.</td></tr>
-<tr><td>Rotate the image to match the paper</td><td>Turns the image by 90 degrees, for example to print a landscape image large on portrait paper.</td></tr>
-<tr><td>Margins</td><td>The space from the edges of the paper. Anything outside is not printed.</td></tr>
-<tr><td>Center</td><td>You can drag the image in the preview. This moves it back to the center.</td></tr>
+<p>You can save as BMP, GIF, JPEG, PNG, or WebP (lossless). Images inside archives, animations, images shown side by side, JPEG XL, and SVG cannot be overwritten, so they are saved as another file.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Format</td><td>JPEG is suitable for photos, and PNG or WebP for illustrations and screenshots. GIF can have up to 256 colors.</td></tr>
+<tr><td>Transparent areas</td><td>Keeps transparent areas or fills them with a color. In JPEG and BMP, they are always filled.</td></tr>
+<tr><td>Keep the photo information (Exif) and comments</td><td>Keeps information such as when and where a photo was taken. We recommend turning this off for images that you publish on the internet.</td></tr>
+<tr><td>Keep the modified date of the file</td><td>Gives the saved file the same modified date as the original file.</td></tr>
 </tbody></table>
+<p>The following items depend on the format.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Quality (JPEG)</td><td>Higher values look better and make larger files.</td></tr>
+<tr><td>Color detail (JPEG)</td><td>4:4:4 keeps the full color detail. 4:2:0 makes smaller files, but the edges of red text and similar parts may look blurry.</td></tr>
+<tr><td>Progressive (JPEG)</td><td>On slow connections, the whole image appears first and then becomes sharper. The quality is the same.</td></tr>
+<tr><td>Compression level, Filter (PNG)</td><td>Changes the file size and the time it takes to save. The quality is the same.</td></tr>
+<tr><td>Hide steps between colors (dithering) (GIF)</td><td>Scatters small dots so that color transitions look smoother when the number of colors is reduced.</td></tr>
+<tr><td>Store the rows from the top (top-down) (BMP)</td><td>Usually, leave this off. Some apps cannot open files saved this way.</td></tr>
+</tbody></table>
+<h2 id="print">Print</h2>
+<p><span class="ui">File<i>›</i>Print</span> prints the current image and shows a preview. Each sheet contains one image.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Choose printer and paper (Windows)</td><td>Sets the printer, paper, and orientation. These settings are reset when you close SabiNekoView.</td></tr>
+<tr><td>Paper, Orientation (Linux)</td><td>Sets the paper and orientation. Choose the printer and the number of copies in the window that appears after you click <span class="ui">Next</span>. If that window is not available, a PDF is created and opened.</td></tr>
+<tr><td>Fill the area inside the margins</td><td>Prints the image at the largest size that fits inside the margins.</td></tr>
+<tr><td>Follow the image's DPI</td><td>Uses the resolution recorded in the image file. If there is none, 72 dpi is used.</td></tr>
+<tr><td>Set the size</td><td>Sets the width and height. If <span class="ui">Keep the aspect ratio</span> is off, the image can be stretched.</td></tr>
+<tr><td>Rotate the image to match the paper</td><td>Rotates the image by 90° when its orientation differs from the paper.</td></tr>
+<tr><td>Margins</td><td>The space from the edges of the paper. Parts of the image in the margins are not printed.</td></tr>
+<tr><td>Center</td><td>Drag the image in the preview to change its position. Click this button to move it back to the center.</td></tr>
+</tbody></table>
+<h2 id="wallpaper">Set the wallpaper</h2>
+<p><span class="ui">Other<i>›</i>Set as wallpaper</span> uses the current image as the desktop wallpaper.</p>
+<p><span class="ui">Remove the wallpaper set here</span> removes the wallpaper that you set with SabiNekoView and leaves a solid background color. If another image is used as the wallpaper, it does not change.</p>
+<blockquote>
+<p><strong>On Linux</strong>
+Some desktop environments do not let apps choose the position of the image or remove the wallpaper. In that case, use the settings of your desktop.</p>
+</blockquote>
 <h2 id="settings">Settings</h2>
-<p>Choose "Other &gt; Settings". Changes are used when you press "OK" or "Apply".</p>
+<p>Choose <span class="ui">Other<i>›</i>Settings</span>. Changes take effect when you click <span class="ui">OK</span> or <span class="ui">Apply</span>.</p>
 <h3 id="settings-view">View</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Zoom in/out steps</td><td>How much one zoom in or out changes the size. "Follow preset zoom levels" suits most uses. With "Change by a fixed amount", you set the steps below 100% and above.</td></tr>
-<tr><td>Enlarge small images only up to 200%</td><td>Keeps small images from being enlarged too much to fit the window.</td></tr>
-<tr><td>At 400% and above, enlarge with sharp pixels (no smoothing)</td><td>For pixel art, or to check single pixels.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Zoom in/out steps</td><td>How much the zoom level changes each time you zoom in or out. <span class="ui">Follow preset zoom levels</span> goes through fixed levels such as 25%, 50%, and 100%. With <span class="ui">Change by a fixed amount</span>, you set the amount yourself.</td></tr>
+<tr><td>Enlarge small images only up to 200%</td><td>Prevents small images from being enlarged too much when they are fitted to the window.</td></tr>
+<tr><td>At 400% and above, enlarge with sharp pixels (no smoothing)</td><td>Use this to view pixel art or to check individual pixels.</td></tr>
 </tbody></table>
 <h3 id="settings-background">Background</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Checkerboard (off: solid color 1)</td><td>Shows a checkerboard behind the transparent parts of images. If it is off, only color 1 is used.</td></tr>
-<tr><td>Square size</td><td>How fine the pattern is.</td></tr>
-<tr><td>Color 1 / Color 2</td><td>The colors of the pattern. Change them if they are hard to tell from the image.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Checkerboard (off: solid color 1)</td><td>Shows a checkerboard in the transparent areas of images. If this is off, only <span class="ui">Color 1</span> is used.</td></tr>
+<tr><td>Square size</td><td>The size of the squares.</td></tr>
+<tr><td>Color 1, Color 2</td><td>The colors of the checkerboard. Change them if they are hard to tell apart from the image.</td></tr>
 </tbody></table>
 <h3 id="settings-filename">File name</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Position</td><td>Where to show the file name over the image in fullscreen, or while the title bar is hidden. "View &gt; Window" chooses whether to show it.</td></tr>
-<tr><td>Text size / Text color</td><td>How the text looks.</td></tr>
-<tr><td>Draw a background behind the text / Background color</td><td>Use it if the text is hard to read over the image. The color can be translucent.</td></tr>
+<p>These settings are for the file name shown over the image in full screen, or when the title bar is hidden. To show or hide the file name, use <span class="ui">View<i>›</i>Window</span>.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Position</td><td>Where the file name is shown.</td></tr>
+<tr><td>Text size, Text color</td><td>The size and color of the text.</td></tr>
+<tr><td>Draw a background behind the text, Background color</td><td>Use these if the text is hard to read over the image. The background can be translucent.</td></tr>
 </tbody></table>
 <h3 id="settings-window">Window</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Window position at startup</td><td>The position and size of the window at the next start. A window outside the screen is moved inside.</td></tr>
-<tr><td>Single window (open files in the running window)</td><td>Keeps windows from piling up each time you open a file. To compare images, use "File &gt; Open another window".</td></tr>
-<tr><td>Bring the window to the front when it opens a file / Bring the window to the front when a file is dropped</td><td>Turn these off to change the image while you keep working in another app.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Window position at startup</td><td>The position and size of the window the next time you start the app. If the window would be outside the screen, it is moved inside.</td></tr>
+<tr><td>Single window (open files in the running window)</td><td>Prevents a new window from opening for every file. Even when this is on, you can open another window with <span class="ui">File<i>›</i>Open another window</span>.</td></tr>
+<tr><td>Bring the window to the front when it opens a file, Bring the window to the front when a file is dropped</td><td>Turn these off to change the image while you continue to work in another app.</td></tr>
 </tbody></table>
 <h3 id="settings-move">Moving</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Files to skip</td><td>How many files "Skip back" and "Skip forward" move.</td></tr>
-<tr><td>When going past the last or first file</td><td>What happens at the ends of the list. To keep going, you can move on to the next folder.</td></tr>
-<tr><td>Play a sound</td><td>Plays a sound at the ends of the list.</td></tr>
-<tr><td>Show the first file after moving to (off: the last file)</td><td>Whether to show the first or the last image after moving to a folder, for each way of moving.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Files to skip</td><td>The number of files that <span class="ui">Skip back</span> and <span class="ui">Skip forward</span> move.</td></tr>
+<tr><td>When going past the last or first file</td><td>What happens when you try to move past the first or last file. You can also continue with the next folder.</td></tr>
+<tr><td>Play a sound</td><td>Plays a sound when you reach the first or last file.</td></tr>
+<tr><td>Show the first file after moving to (off: the last file)</td><td>Whether the first or the last image is shown after you move to a folder. You can set this for each way of moving.</td></tr>
 </tbody></table>
 <h3 id="settings-list">File list</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Use Explorer's order when opened from Explorer (Windows)</td><td>Keeps the order that you saw in Explorer.</td></tr>
-<tr><td>Follow changes in the folder</td><td>Reads the list again when files are added or removed. Turn it off if you cannot eject a USB drive.</td></tr>
-<tr><td>When the shown file disappears</td><td>What happens when, for example, another app deletes the file you are viewing.</td></tr>
-<tr><td>Also list</td><td>Also lists files that are normally hidden.</td></tr>
-<tr><td>At startup, open the file shown last time</td><td>Use it to continue where you left off.</td></tr>
-<tr><td>Save recent files</td><td>If this is off, the files you viewed are not remembered after you close the app.</td></tr>
-<tr><td>Also remember the file you were viewing when moving between folders</td><td>Lets you return to a file from the history even after going through many folders.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Use Explorer's order when opened from Explorer (Windows)</td><td>Moves through the images in the same order that you saw in Explorer.</td></tr>
+<tr><td>Follow changes in the folder</td><td>Reads the list again when files are added to or removed from the folder. Turn this off if you cannot remove a USB drive.</td></tr>
+<tr><td>When the shown file disappears</td><td>What happens when the current file is deleted, for example by another app.</td></tr>
+<tr><td>Also list</td><td>Includes files that are usually hidden.</td></tr>
+<tr><td>At startup, open the file shown last time</td><td>Use this to continue where you left off.</td></tr>
+<tr><td>Save recent files</td><td>If this is off, the list of recent files is not kept when you close the app.</td></tr>
+<tr><td>Also remember the file you were viewing when moving between folders</td><td>Lets you return to the files that you were viewing, even after moving through several folders.</td></tr>
 </tbody></table>
 <h3 id="settings-files">File operations</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>When you use "Delete"</td><td>A file in the trash can be restored. "Delete permanently" cannot be undone, whichever you choose here.</td></tr>
-<tr><td>Ask before deleting</td><td>Turning these off saves time when you sort out many files.</td></tr>
-<tr><td>When moving, ask before overwriting a file with the same name / When copying, ask before overwriting a file with the same name</td><td>If these are off, files with the same name are overwritten without asking.</td></tr>
-<tr><td>Show the next file after deleting or moving</td><td>Lets you go on sorting while you view the images.</td></tr>
-<tr><td>Sort again after renaming</td><td>If this is off, the file stays where it was until the list is refreshed.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>When you use "Delete"</td><td>You can restore files from the trash. You cannot restore files that were deleted permanently.</td></tr>
+<tr><td>Ask before deleting</td><td>Turn these off to save steps when you sort many files.</td></tr>
+<tr><td>When moving, ask before overwriting a file with the same name, When copying, ask before overwriting a file with the same name</td><td>If these are off, files with the same name are overwritten without confirmation.</td></tr>
+<tr><td>Show the next file after deleting or moving</td><td>Lets you continue sorting while you view the images. If this is off, the image that you deleted or moved stays on the screen.</td></tr>
+<tr><td>Sort again after renaming</td><td>If this is off, the file keeps its position until the list is refreshed.</td></tr>
 </tbody></table>
 <h3 id="settings-edit">Edit and save</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Ask before overwriting</td><td>Asks before the original file is overwritten. If this is off, it is overwritten at once.</td></tr>
-<tr><td>Always show the save options</td><td>Lets you choose the quality and so on each time you overwrite.</td></tr>
-<tr><td>Start from the last folder</td><td>"Save as" starts from the folder used last time. Useful when you collect images in one folder.</td></tr>
-<tr><td>Ask whether to save</td><td>If this is off, unsaved changes are discarded without asking.</td></tr>
-<tr><td>Area that was cut out</td><td>Whether "Cut" leaves the area transparent or filled with a color.</td></tr>
-<tr><td>Make a new image when nothing is selected</td><td>When off, "Paste" without a selection puts the image at the top left of the current image.</td></tr>
-<tr><td>Number of steps / Memory limit</td><td>When either limit is reached, the oldest steps are dropped.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Ask before overwriting</td><td>If this is off, <span class="ui">Save</span> saves without confirmation.</td></tr>
+<tr><td>Always show the save options</td><td>Lets you choose the quality and other options each time you save. If this is off, the previous options are used.</td></tr>
+<tr><td>Start from the last folder</td><td><span class="ui">Save as</span> starts in the folder where you last saved. If this is off, it starts in the folder of the current image.</td></tr>
+<tr><td>Ask whether to save</td><td>If this is off, unsaved changes are discarded without confirmation.</td></tr>
+<tr><td>Don't ask if the image was only rotated by 90° or flipped</td><td>Does not ask whether to save when the image was only rotated or flipped.</td></tr>
+<tr><td>Area that was cut out</td><td>Makes the area transparent or fills it with a color.</td></tr>
+<tr><td>Make a new image when nothing is selected</td><td>If this is off and nothing is selected, the image is pasted at the top left of the current image.</td></tr>
+<tr><td>Number of steps, Memory limit</td><td>How many changes you can undo. When either limit is reached, the oldest changes can no longer be undone.</td></tr>
 </tbody></table>
 <h3 id="settings-manga">Manga mode</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Apply the rotation option to each page before joining</td><td>If this is off, the two pages are joined first and then rotated.</td></tr>
-<tr><td>When page heights differ</td><td>How to match the heights of the two pages. Filling keeps their sizes, and matching leaves no gap.</td></tr>
-<tr><td>When reading right to left</td><td>Makes the toolbar buttons and the slider of "Jump" follow the reading direction.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Apply the rotation option to each page before joining</td><td>The order used with the <a href="#rotate-view">rotate options</a>. If this is off, the two images are joined first and then rotated.</td></tr>
+<tr><td>When page heights differ</td><td>How to join two images with different heights. Filling keeps the size of the images, and matching makes their heights the same.</td></tr>
+<tr><td>When reading right to left</td><td>Makes the toolbar buttons and the slider in the jump window follow the reading direction.</td></tr>
 </tbody></table>
 <h3 id="settings-font">Font</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>System font</td><td>The font for menus and settings. It does not change the images.</td></tr>
-<tr><td>Font file</td><td>The path of a font file that is not installed in the OS. It is used before the system font.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>System font</td><td>The font for menus and settings.</td></tr>
+<tr><td>Font file</td><td>The path of a font file, for a font that is not installed in the OS. This is used before <span class="ui">System font</span>.</td></tr>
 </tbody></table>
 <h2 id="input">Key and mouse settings</h2>
-<p>Choose "Other &gt; Keys" or "Other &gt; Mouse".</p>
+<p>Choose <span class="ui">Other<i>›</i>Keys</span> or <span class="ui">Other<i>›</i>Mouse</span>.</p>
 <h3 id="keys">Keys</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Add a key</td><td>Select a function in the list, press this, and then press the key to assign. If another function uses the key, it is moved here.</td></tr>
-<tr><td>Buttons with key names</td><td>"Remove" removes the key. "Move to the front (shown in menus)" chooses the key shown in menus.</td></tr>
-<tr><td>Reset / Reset all</td><td>Returns the selected function, or all of them, to the first assignment.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Add a key</td><td>Select a command in the list, click this button, and then press the key that you want to assign. If the key is used by another command, it moves to the selected one.</td></tr>
+<tr><td>Buttons with key names</td><td>Click one to remove the key or to choose the key shown in the menus.</td></tr>
+<tr><td>Reset, Reset all</td><td>Restores the default keys of the selected command or of all commands.</td></tr>
 </tbody></table>
 <h3 id="mouse">Mouse actions</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>While holding</td><td>Actions while you hold the button chosen here can have other functions.</td></tr>
-<tr><td>Clicks and wheel</td><td>Choose the function for each action from the menu.</td></tr>
-<tr><td>Drag</td><td>What dragging with the button does: scroll, zoom or move the window.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>While holding</td><td>Assigns other commands to actions made while you hold down the selected button.</td></tr>
+<tr><td>Clicks and wheel</td><td>Sets the command for each action.</td></tr>
+<tr><td>Drag</td><td>Sets what happens when you move the mouse while holding the button: scroll, zoom, or move the window.</td></tr>
 </tbody></table>
 <h3 id="mouse-options">Mouse options</h3>
-<table><thead><tr><th>Item</th><th>What it does</th></tr></thead><tbody>
-<tr><td>Sensitivity</td><td>With a lower value, you have to turn the wheel more. Lower it if the images change too fast.</td></tr>
-<tr><td>Zoom speed / Direction to enlarge</td><td>The speed of zooming by dragging, and the direction that enlarges.</td></tr>
-<tr><td>Use low quality while zooming</td><td>Use it if zooming large images is slow.</td></tr>
-<tr><td>Distance before dragging</td><td>Raise it if your clicks turn into drags.</td></tr>
-<tr><td>Edge margin / Minimum movement</td><td>For hover scroll: where the edge of the image comes into view, and the least movement when it is slow.</td></tr>
-<tr><td>Use touch screen gestures</td><td>Turn it off if touching the screen moves things by accident.</td></tr>
-<tr><td>Ignore the click that activates the window</td><td>Keeps the image from changing when you click to come back from another app.</td></tr>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Scroll amount</td><td>How far the image scrolls when you turn the wheel or drag.</td></tr>
+<tr><td>Sensitivity</td><td>With a lower value, you need to turn the wheel further. Adjust this if several images go by at once.</td></tr>
+<tr><td>Zoom speed, Direction to enlarge</td><td>The speed of zooming by dragging, and the direction that enlarges the image.</td></tr>
+<tr><td>Use low quality while zooming</td><td>Use this if zooming large images is slow.</td></tr>
+<tr><td>Distance before dragging</td><td>Increase this if your clicks are treated as drags.</td></tr>
+<tr><td>Edge margin</td><td>For hover scroll. When the cursor is this close to the edge of the window, the image is scrolled to its edge.</td></tr>
+<tr><td>Minimum movement</td><td>Increase this if hover scroll is too slow.</td></tr>
+<tr><td>Use touch screen gestures</td><td>If this is off, touching the screen does not change the image or zoom.</td></tr>
+<tr><td>Ignore the click that activates the window</td><td>Prevents the image from changing when you click the window to switch to SabiNekoView from another app.</td></tr>
 </tbody></table>
 <h2 id="default-keys">Default keys</h2>
-<p>Change them with "Other &gt; Keys". <code>Num</code> means the numeric keypad with NumLock on.</p>
+<p>You can change them in <span class="ui">Other<i>›</i>Keys</span>. Names that start with <code>Num</code> are keys on the numeric keypad, which work when NumLock is on. On Linux with Wayland, the numeric keypad keys are not available.</p>
 <h3>File</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Open</td><td>O</td></tr>
-<tr><td>Reload</td><td>Shift+R</td></tr>
-<tr><td>Save</td><td>Ctrl+S</td></tr>
-<tr><td>Save as</td><td>S</td></tr>
-<tr><td>Rename</td><td>F2</td></tr>
-<tr><td>Move</td><td>F7</td></tr>
-<tr><td>Copy</td><td>F8</td></tr>
-<tr><td>Delete</td><td>Delete</td></tr>
-<tr><td>Delete permanently (skip the trash)</td><td>Shift+Delete</td></tr>
-<tr><td>Print</td><td>Ctrl+P</td></tr>
-<tr><td>Add Bookmark</td><td>B</td></tr>
-<tr><td>Show Bookmarks</td><td>Shift+B</td></tr>
-<tr><td>Exit</td><td>Esc</td></tr>
+<tr><td>Open</td><td><kbd>O</kbd></td></tr>
+<tr><td>Reload</td><td><kbd>Shift+R</kbd></td></tr>
+<tr><td>Save</td><td><kbd>Ctrl+S</kbd></td></tr>
+<tr><td>Save as</td><td><kbd>S</kbd></td></tr>
+<tr><td>Rename</td><td><kbd>F2</kbd></td></tr>
+<tr><td>Move</td><td><kbd>F7</kbd></td></tr>
+<tr><td>Copy</td><td><kbd>F8</kbd></td></tr>
+<tr><td>Delete</td><td><kbd>Delete</kbd></td></tr>
+<tr><td>Delete permanently (skip the trash)</td><td><kbd>Shift+Delete</kbd></td></tr>
+<tr><td>Print</td><td><kbd>Ctrl+P</kbd></td></tr>
+<tr><td>Add Bookmark</td><td><kbd>B</kbd></td></tr>
+<tr><td>Show Bookmarks</td><td><kbd>Shift+B</kbd></td></tr>
+<tr><td>Exit</td><td><kbd>Esc</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Open with another app</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Open with app 1</td><td>Ctrl+1</td></tr>
-<tr><td>Open with app 2</td><td>Ctrl+2</td></tr>
-<tr><td>Open with app 3</td><td>Ctrl+3</td></tr>
-<tr><td>Open with app 4</td><td>Ctrl+4</td></tr>
-<tr><td>Open with app 5</td><td>Ctrl+5</td></tr>
-<tr><td>Open with app 6</td><td>Ctrl+6</td></tr>
-<tr><td>Open with app 7</td><td>Ctrl+7</td></tr>
-<tr><td>Open with app 8</td><td>Ctrl+8</td></tr>
-<tr><td>Open with app 9</td><td>Ctrl+9</td></tr>
+<tr><td>Open with app 1</td><td><kbd>Ctrl+1</kbd></td></tr>
+<tr><td>Open with app 2</td><td><kbd>Ctrl+2</kbd></td></tr>
+<tr><td>Open with app 3</td><td><kbd>Ctrl+3</kbd></td></tr>
+<tr><td>Open with app 4</td><td><kbd>Ctrl+4</kbd></td></tr>
+<tr><td>Open with app 5</td><td><kbd>Ctrl+5</kbd></td></tr>
+<tr><td>Open with app 6</td><td><kbd>Ctrl+6</kbd></td></tr>
+<tr><td>Open with app 7</td><td><kbd>Ctrl+7</kbd></td></tr>
+<tr><td>Open with app 8</td><td><kbd>Ctrl+8</kbd></td></tr>
+<tr><td>Open with app 9</td><td><kbd>Ctrl+9</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Edit</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Undo</td><td>Ctrl+Z</td></tr>
-<tr><td>Redo</td><td>Ctrl+Y / Ctrl+Shift+Z</td></tr>
-<tr><td>Selection mode</td><td>Ctrl+Space</td></tr>
-<tr><td>Cut</td><td>Ctrl+X</td></tr>
-<tr><td>Copy</td><td>Ctrl+C</td></tr>
-<tr><td>Paste</td><td>Ctrl+V</td></tr>
-<tr><td>Close image</td><td>D</td></tr>
-<tr><td>File name</td><td>Ctrl+N</td></tr>
-<tr><td>Full path</td><td>Ctrl+Shift+N</td></tr>
-<tr><td>Folder name</td><td>Alt+N</td></tr>
-<tr><td>Folder path</td><td>Shift+Alt+N</td></tr>
+<tr><td>Undo</td><td><kbd>Ctrl+Z</kbd></td></tr>
+<tr><td>Redo</td><td><kbd>Ctrl+Y</kbd> <kbd>Ctrl+Shift+Z</kbd></td></tr>
+<tr><td>Selection mode</td><td><kbd>Ctrl+Space</kbd></td></tr>
+<tr><td>Cut</td><td><kbd>Ctrl+X</kbd></td></tr>
+<tr><td>Copy</td><td><kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Paste</td><td><kbd>Ctrl+V</kbd></td></tr>
+<tr><td>Close image</td><td><kbd>D</kbd></td></tr>
+<tr><td>File name</td><td><kbd>Ctrl+N</kbd></td></tr>
+<tr><td>Full path</td><td><kbd>Ctrl+Shift+N</kbd></td></tr>
+<tr><td>Folder name</td><td><kbd>Alt+N</kbd></td></tr>
+<tr><td>Folder path</td><td><kbd>Shift+Alt+N</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Image</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Rotate left</td><td>L</td></tr>
-<tr><td>Rotate right</td><td>R</td></tr>
-<tr><td>Flip vertically</td><td>V</td></tr>
-<tr><td>Flip horizontally</td><td>H</td></tr>
-<tr><td>Resize...</td><td>Ctrl+R</td></tr>
-<tr><td>Levels</td><td>Ctrl+L</td></tr>
-<tr><td>Brightness</td><td>Ctrl+B</td></tr>
+<tr><td>Rotate left</td><td><kbd>L</kbd></td></tr>
+<tr><td>Rotate right</td><td><kbd>R</kbd></td></tr>
+<tr><td>Flip vertically</td><td><kbd>V</kbd></td></tr>
+<tr><td>Flip horizontally</td><td><kbd>H</kbd></td></tr>
+<tr><td>Resize...</td><td><kbd>Ctrl+R</kbd></td></tr>
+<tr><td>Levels</td><td><kbd>Ctrl+L</kbd></td></tr>
+<tr><td>Brightness</td><td><kbd>Ctrl+B</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>List</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Previous file</td><td>BackSpace / Num.</td></tr>
-<tr><td>Next file</td><td>Space / Num0</td></tr>
-<tr><td>Skip back</td><td>Ctrl+PageUp</td></tr>
-<tr><td>Skip forward</td><td>Ctrl+PageDown</td></tr>
-<tr><td>First file</td><td>Ctrl+Home</td></tr>
-<tr><td>Last file</td><td>Ctrl+End</td></tr>
-<tr><td>Jump to a random file</td><td>Ctrl+M</td></tr>
-<tr><td>Previous image folder</td><td>↑</td></tr>
-<tr><td>Next image folder</td><td>↓</td></tr>
-<tr><td>Previous folder at the same level</td><td>Ctrl+↑</td></tr>
-<tr><td>Next folder at the same level</td><td>Ctrl+↓</td></tr>
-<tr><td>Parent folder</td><td>Ctrl+BackSpace</td></tr>
-<tr><td>Jump</td><td>J</td></tr>
-<tr><td>Slideshow</td><td>A</td></tr>
-<tr><td>Slideshow (without the dialog)</td><td>Shift+A</td></tr>
-<tr><td>Refresh file list</td><td>F5</td></tr>
+<tr><td>Previous file</td><td><kbd>BackSpace</kbd> <kbd>Num.</kbd></td></tr>
+<tr><td>Next file</td><td><kbd>Space</kbd> <kbd>Num0</kbd></td></tr>
+<tr><td>Skip back</td><td><kbd>Ctrl+PageUp</kbd></td></tr>
+<tr><td>Skip forward</td><td><kbd>Ctrl+PageDown</kbd></td></tr>
+<tr><td>First file</td><td><kbd>Ctrl+Home</kbd></td></tr>
+<tr><td>Last file</td><td><kbd>Ctrl+End</kbd></td></tr>
+<tr><td>Jump to a random file</td><td><kbd>Ctrl+M</kbd></td></tr>
+<tr><td>Previous image folder</td><td><kbd>↑</kbd></td></tr>
+<tr><td>Next image folder</td><td><kbd>↓</kbd></td></tr>
+<tr><td>Previous folder at the same level</td><td><kbd>Ctrl+↑</kbd></td></tr>
+<tr><td>Next folder at the same level</td><td><kbd>Ctrl+↓</kbd></td></tr>
+<tr><td>Parent folder</td><td><kbd>Ctrl+BackSpace</kbd></td></tr>
+<tr><td>Jump</td><td><kbd>J</kbd></td></tr>
+<tr><td>Slideshow</td><td><kbd>A</kbd></td></tr>
+<tr><td>Slideshow (without the dialog)</td><td><kbd>Shift+A</kbd></td></tr>
+<tr><td>Refresh file list</td><td><kbd>F5</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>View</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Full screen</td><td>Enter</td></tr>
-<tr><td>Zoom in</td><td>+ / = / ;</td></tr>
-<tr><td>Zoom out</td><td>-</td></tr>
-<tr><td>Zoom (set ratio)</td><td>Shift+Z</td></tr>
-<tr><td>Lock zoom</td><td>Shift+L</td></tr>
-<tr><td>Original size</td><td>G</td></tr>
-<tr><td>Fit to window</td><td>F</td></tr>
-<tr><td>Hover scroll</td><td>Ctrl+H</td></tr>
-<tr><td>Image information</td><td>I</td></tr>
-<tr><td>Show as a grid</td><td>T</td></tr>
-<tr><td>Show along the bottom</td><td>Shift+T</td></tr>
+<tr><td>Full screen</td><td><kbd>Enter</kbd></td></tr>
+<tr><td>Zoom in</td><td><kbd>+</kbd> <kbd>=</kbd> <kbd>;</kbd></td></tr>
+<tr><td>Zoom out</td><td><kbd>-</kbd></td></tr>
+<tr><td>Zoom (set ratio)</td><td><kbd>Shift+Z</kbd></td></tr>
+<tr><td>Lock zoom</td><td><kbd>Shift+L</kbd></td></tr>
+<tr><td>Original size</td><td><kbd>G</kbd></td></tr>
+<tr><td>Fit to window</td><td><kbd>F</kbd></td></tr>
+<tr><td>Hover scroll</td><td><kbd>Ctrl+H</kbd></td></tr>
+<tr><td>Image information</td><td><kbd>I</kbd></td></tr>
+<tr><td>Show as a grid</td><td><kbd>T</kbd></td></tr>
+<tr><td>Show along the bottom</td><td><kbd>Shift+T</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Window</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Minimize</td><td>M</td></tr>
-<tr><td>Caption (title bar)</td><td>Ctrl+Shift+C</td></tr>
-<tr><td>Menu bar</td><td>Ctrl+Shift+M</td></tr>
-<tr><td>Toolbar</td><td>Ctrl+Shift+T</td></tr>
-<tr><td>Status bar</td><td>Ctrl+Shift+S</td></tr>
-<tr><td>Scroll bars</td><td>Ctrl+Shift+L</td></tr>
+<tr><td>Minimize</td><td><kbd>M</kbd></td></tr>
+<tr><td>Caption (title bar)</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+<tr><td>Menu bar</td><td><kbd>Ctrl+Shift+M</kbd></td></tr>
+<tr><td>Toolbar</td><td><kbd>Ctrl+Shift+T</kbd></td></tr>
+<tr><td>Status bar</td><td><kbd>Ctrl+Shift+S</kbd></td></tr>
+<tr><td>Scroll bars</td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Manga mode</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Manga mode</td><td>Ctrl+G</td></tr>
-<tr><td>Previous file (next when reading manga right to left)</td><td>←</td></tr>
-<tr><td>Next file (previous when reading manga right to left)</td><td>→</td></tr>
+<tr><td>Manga mode</td><td><kbd>Ctrl+G</kbd></td></tr>
+<tr><td>Previous file (next when reading manga right to left)</td><td><kbd>←</kbd></td></tr>
+<tr><td>Next file (previous when reading manga right to left)</td><td><kbd>→</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Animation</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Pause</td><td>/</td></tr>
-<tr><td>Next frame</td><td>.</td></tr>
-<tr><td>Previous frame</td><td>,</td></tr>
+<tr><td>Pause</td><td><kbd>/</kbd></td></tr>
+<tr><td>Next frame</td><td><kbd>.</kbd></td></tr>
+<tr><td>Previous frame</td><td><kbd>,</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Other</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Settings</td><td>P</td></tr>
-<tr><td>Help</td><td>F1</td></tr>
+<tr><td>Settings</td><td><kbd>P</kbd></td></tr>
+<tr><td>Help</td><td><kbd>F1</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Scroll</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Scroll left (a little)</td><td>Shift+←</td></tr>
-<tr><td>Scroll right (a little)</td><td>Shift+→</td></tr>
-<tr><td>Scroll up (a little)</td><td>Shift+↑</td></tr>
-<tr><td>Scroll down (a little)</td><td>Shift+↓</td></tr>
-<tr><td>Scroll left (half a screen)</td><td>Shift+PageUp</td></tr>
-<tr><td>Scroll right (half a screen)</td><td>Shift+PageDown</td></tr>
-<tr><td>Scroll up (half a screen)</td><td>PageUp</td></tr>
-<tr><td>Scroll down (half a screen)</td><td>PageDown</td></tr>
-<tr><td>Scroll left (to the edge)</td><td>Shift+Home</td></tr>
-<tr><td>Scroll right (to the edge)</td><td>Shift+End</td></tr>
-<tr><td>Scroll up (to the edge)</td><td>Home</td></tr>
-<tr><td>Scroll down (to the edge)</td><td>End</td></tr>
+<tr><td>Scroll left (a little)</td><td><kbd>Shift+←</kbd></td></tr>
+<tr><td>Scroll right (a little)</td><td><kbd>Shift+→</kbd></td></tr>
+<tr><td>Scroll up (a little)</td><td><kbd>Shift+↑</kbd></td></tr>
+<tr><td>Scroll down (a little)</td><td><kbd>Shift+↓</kbd></td></tr>
+<tr><td>Scroll left (half a screen)</td><td><kbd>Shift+PageUp</kbd></td></tr>
+<tr><td>Scroll right (half a screen)</td><td><kbd>Shift+PageDown</kbd></td></tr>
+<tr><td>Scroll up (half a screen)</td><td><kbd>PageUp</kbd></td></tr>
+<tr><td>Scroll down (half a screen)</td><td><kbd>PageDown</kbd></td></tr>
+<tr><td>Scroll left (to the edge)</td><td><kbd>Shift+Home</kbd></td></tr>
+<tr><td>Scroll right (to the edge)</td><td><kbd>Shift+End</kbd></td></tr>
+<tr><td>Scroll up (to the edge)</td><td><kbd>Home</kbd></td></tr>
+<tr><td>Scroll down (to the edge)</td><td><kbd>End</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Scroll to a position</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Top left</td><td>Num7</td></tr>
-<tr><td>Top center</td><td>Num8</td></tr>
-<tr><td>Top right</td><td>Num9</td></tr>
-<tr><td>Middle left</td><td>Num4</td></tr>
-<tr><td>Middle center</td><td>Num5</td></tr>
-<tr><td>Middle right</td><td>Num6</td></tr>
-<tr><td>Bottom left</td><td>Num1</td></tr>
-<tr><td>Bottom center</td><td>Num2</td></tr>
-<tr><td>Bottom right</td><td>Num3</td></tr>
+<tr><td>Top left</td><td><kbd>Num7</kbd></td></tr>
+<tr><td>Top center</td><td><kbd>Num8</kbd></td></tr>
+<tr><td>Top right</td><td><kbd>Num9</kbd></td></tr>
+<tr><td>Middle left</td><td><kbd>Num4</kbd></td></tr>
+<tr><td>Middle center</td><td><kbd>Num5</kbd></td></tr>
+<tr><td>Middle right</td><td><kbd>Num6</kbd></td></tr>
+<tr><td>Bottom left</td><td><kbd>Num1</kbd></td></tr>
+<tr><td>Bottom center</td><td><kbd>Num2</kbd></td></tr>
+<tr><td>Bottom right</td><td><kbd>Num3</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Show a menu</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Context menu</td><td>Application / Shift+F10</td></tr>
-<tr><td>Open with another app</td><td>X</td></tr>
-<tr><td>Display options</td><td>Y</td></tr>
-<tr><td>Set as wallpaper</td><td>W</td></tr>
+<tr><td>Context menu</td><td><kbd>Application</kbd> <kbd>Shift+F10</kbd></td></tr>
+<tr><td>Open with another app</td><td><kbd>X</kbd></td></tr>
+<tr><td>Display options</td><td><kbd>Y</kbd></td></tr>
+<tr><td>Set as wallpaper</td><td><kbd>W</kbd></td></tr>
 </tbody></table>
 </div>
 <h2 id="default-mouse">Default mouse actions</h2>
-<p>Change them with "Other &gt; Mouse".</p>
+<p>You can change them in <span class="ui">Other<i>›</i>Mouse</span>.</p>
 <h3>Clicks and wheel</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Full screen</td><td>Left double click</td></tr>
-<tr><td>Context menu</td><td>Right click</td></tr>
-<tr><td>Exit</td><td>Middle click</td></tr>
-<tr><td>Exit</td><td>Middle double click</td></tr>
-<tr><td>Original size / fit to window</td><td>X2 click</td></tr>
-<tr><td>Original size / fit to window</td><td>X2 double click</td></tr>
-<tr><td>Previous file</td><td>Wheel up</td></tr>
-<tr><td>Next file</td><td>Wheel down</td></tr>
+<tr><td>Full screen</td><td><kbd>Left double click</kbd></td></tr>
+<tr><td>Context menu</td><td><kbd>Right click</kbd></td></tr>
+<tr><td>Exit</td><td><kbd>Middle click</kbd></td></tr>
+<tr><td>Exit</td><td><kbd>Middle double click</kbd></td></tr>
+<tr><td>Original size / fit to window</td><td><kbd>X2 click</kbd></td></tr>
+<tr><td>Original size / fit to window</td><td><kbd>X2 double click</kbd></td></tr>
+<tr><td>Previous file</td><td><kbd>Wheel up</kbd></td></tr>
+<tr><td>Next file</td><td><kbd>Wheel down</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>While holding the button: Left</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Scroll</td><td>Drag</td></tr>
-<tr><td>Scroll up (by the wheel amount)</td><td>Wheel up</td></tr>
-<tr><td>Scroll down (by the wheel amount)</td><td>Wheel down</td></tr>
+<tr><td>Scroll</td><td><kbd>Drag</kbd></td></tr>
+<tr><td>Scroll up (by the wheel amount)</td><td><kbd>Wheel up</kbd></td></tr>
+<tr><td>Scroll down (by the wheel amount)</td><td><kbd>Wheel down</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>While holding the button: Right</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Scroll left (by the wheel amount)</td><td>Wheel up</td></tr>
-<tr><td>Scroll right (by the wheel amount)</td><td>Wheel down</td></tr>
+<tr><td>Scroll left (by the wheel amount)</td><td><kbd>Wheel up</kbd></td></tr>
+<tr><td>Scroll right (by the wheel amount)</td><td><kbd>Wheel down</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>While holding the button: X1</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Zoom</td><td>Drag</td></tr>
+<tr><td>Zoom</td><td><kbd>Drag</kbd></td></tr>
 </tbody></table>
 </div>
 <h3>Always available</h3>
 <div class="keys">
 <table><thead><tr><th>Command</th><th>How</th></tr></thead><tbody>
-<tr><td>Zoom</td><td>Ctrl + wheel / pinch on a touchpad</td></tr>
+<tr><td>Zoom</td><td><kbd>Ctrl + wheel</kbd> <kbd>pinch on a touchpad</kbd></td></tr>
 </tbody></table>
 </div>
-<p>On a touch screen, swipe left or right to change files, use two fingers to zoom and scroll, and press and hold for the menu.</p>
+<h3 id="touch">Touch screen</h3>
+<table><thead><tr><th>Action</th><th>Result</th></tr></thead><tbody>
+<tr><td>Swipe left or right</td><td>Shows the previous or next image</td></tr>
+<tr><td>Use two fingers</td><td>Zooms and scrolls</td></tr>
+<tr><td>Press and hold</td><td>Opens the menu</td></tr>
+</tbody></table>
 <h2 id="launch">Launch options</h2>
-<p>You can add these when starting the app from a shortcut or a command, together with the path of a file.</p>
-<table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>
-<tr><td><code>/slide</code></td><td>Starts the slideshow at once</td></tr>
-<tr><td><code>/getclip</code></td><td>Opens the image on the clipboard in a new window</td></tr>
-<tr><td><code>/blank</code></td><td>Starts without opening anything</td></tr>
-<tr><td><code>/newwnd</code></td><td>Opens another window even if the settings keep a single one</td></tr>
-<tr><td><code>/user=name</code></td><td>Starts with separate settings for that name</td></tr>
+<p>Use these options when you start the app from a shortcut or the command line. You can combine them with the path of a file.</p>
+<table><thead><tr><th>Option</th><th>Description</th></tr></thead><tbody>
+<tr><td><code>/slide</code></td><td>Starts the slideshow immediately.</td></tr>
+<tr><td><code>/getclip</code></td><td>Opens the image on the clipboard in a new window.</td></tr>
+<tr><td><code>/blank</code></td><td>Starts without opening anything.</td></tr>
+<tr><td><code>/newwnd</code></td><td>Opens a new window even if the app is set to use a single window.</td></tr>
+<tr><td><code>/user=name</code></td><td>Uses separate settings for each name. The settings and bookmarks are saved in <code>user/name/</code> in the same folder as the program.</td></tr>
 </tbody></table>
 <p>Example: <code>sabinekoview /slide "C:\Photos"</code></p>
-<p>With <code>/user=name</code>, the settings and bookmarks are saved in <code>user/name/</code> in the folder of the program. Use it to keep different settings for different purposes.</p>
-<h2 id="saved">Where the settings are saved</h2>
-<p>The settings are saved in <code>sabinekoview.toml</code> in the folder of the program, and the bookmarks in <code>sabinekoview-bookmarks.toml</code>. Nothing is saved in the registry or in other folders, so you can move the whole folder and keep using it.</p>
-<p>The one exception is the file association, which is registered with the OS. After moving the program, open "Other &gt; File associations" and press "Switch to this one". Before you stop using the app, press "Clear all" there for both images and archives.</p>
-<h2 id="trouble">If something goes wrong</h2>
-<p><strong>The settings are not saved</strong></p>
-<p>The settings cannot be saved if the folder of the program is not writable. Keep the program in a folder you can write to, not in <code>Program Files</code> for example.</p>
-<p><strong>You want the original settings back</strong></p>
-<p>Close the app, then move <code>sabinekoview.toml</code> somewhere else or delete it.</p>
-<p><strong>The app does not start</strong></p>
+<h2 id="saved">Where settings are saved, and uninstalling</h2>
+<p>The settings are saved in the same folder as the program. If you move the whole folder to another location, the app keeps the same settings.</p>
+<table><thead><tr><th>File</th><th>Contents</th></tr></thead><tbody>
+<tr><td><code>sabinekoview.toml</code></td><td>Settings</td></tr>
+<tr><td><code>sabinekoview-bookmarks.toml</code></td><td>Bookmarks</td></tr>
+</tbody></table>
+<p>To open this folder, choose <span class="ui">Other<i>›</i>About</span> and click <span class="ui">Open settings folder</span>.</p>
+<blockquote>
+<p><strong>If you use file associations</strong>
+Only the file associations are registered with the OS. After you move the program, open <span class="ui">Other<i>›</i>File associations</span> and click <span class="ui">Switch to this one</span>.</p>
+</blockquote>
+<p>To uninstall the app, click <span class="ui">Clear all</span> for both images and archives in <span class="ui">Other<i>›</i>File associations</span>, and then delete the folder.</p>
+<h2 id="trouble">Troubleshooting</h2>
+<h3>The settings are not saved</h3>
+<p>The settings cannot be saved if the folder of the program is not writable. Avoid folders such as <code>Program Files</code>, and keep the program in a folder that you can write to.</p>
+<h3>You want to restore the default settings</h3>
+<p>Close SabiNekoView, and then move <code>sabinekoview.toml</code> to another location or delete it.</p>
+<h3>The app does not start</h3>
 <p>If there is a file named <code>sabinekoview-error.log</code> in the folder of the program, it contains the reason.</p>
-<p><strong>The order of the images differs from Explorer</strong></p>
-<p>When you open a file from Explorer, the app uses the order of that window. Otherwise, choose "List &gt; Sort files &gt; Same as Explorer".</p>
+<h3>The menu bar is not shown</h3>
+<p>Right-click the image and turn on <span class="ui">View<i>›</i>Bars<i>›</i>Menu bar</span>.</p>
+<h3>The images are not in the same order as in Explorer</h3>
+<p>If you did not open the file from Explorer, the order selected in <span class="ui">List<i>›</i>Sort files</span> is used. To use the same order as Explorer, choose <span class="ui">List<i>›</i>Sort files<i>›</i>Same as Explorer</span>.</p>
 </main>
-<script>document.getElementById("other").hidden = !location.protocol.startsWith("http");</script>
+<script>
+(function () {
+  // もう一方の言語へのリンクは、公開したページでだけ出す。
+  document.querySelector(".other").hidden = !location.protocol.startsWith("http");
+
+  // タブのアイコンは、見出しの絵と同じものを使う。
+  var icon = document.createElement("link");
+  icon.rel = "icon";
+  icon.href = document.querySelector(".icon").src;
+  document.head.append(icon);
+
+  // 狭い画面では、目次を畳んでおき、選んだら閉じる。
+  var toc = document.querySelector("nav details");
+  var narrow = matchMedia("(max-width: 56rem)");
+  function fold() { toc.open = !narrow.matches; }
+  narrow.addEventListener("change", fold);
+  fold();
+  toc.addEventListener("click", function (e) {
+    if (narrow.matches && e.target.closest("a")) toc.open = false;
+  });
+
+  // 今読んでいる所を、目次で示す。小さい見出しは、その章にいる間だけ並べる。
+  document.documentElement.classList.add("js");
+  var links = Array.from(toc.querySelectorAll("a"));
+  var heads = links.map(function (a) { return document.getElementById(a.hash.slice(1)); });
+  var current = -1, waiting = false;
+  function follow() {
+    waiting = false;
+    var i = 0;
+    while (i + 1 < heads.length && heads[i + 1].getBoundingClientRect().top < 120) i++;
+    var end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    var target = heads.findIndex(function (h) { return "#" + h.id === location.hash; });
+    // ページの終わりでは、上まで動かせない見出しがある。
+    if (end && target > i) i = target;
+    if (i === current) return;
+    if (current >= 0) {
+      links[current].removeAttribute("aria-current");
+      links[current].closest("details > ol > li").classList.remove("here");
+    }
+    current = i;
+    links[i].setAttribute("aria-current", "true");
+    links[i].closest("details > ol > li").classList.add("here");
+    // 目次の見えていない所にあれば、目次だけを動かす。
+    var nav = document.querySelector("nav");
+    var a = links[i].getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (a.top < n.top + 40 || a.bottom > n.bottom - 40) {
+      nav.scrollTop += a.top - n.top - n.height / 2;
+    }
+  }
+  function later() {
+    if (!waiting) requestAnimationFrame(follow);
+    waiting = true;
+  }
+  addEventListener("scroll", later, { passive: true });
+  addEventListener("resize", later);
+  addEventListener("hashchange", later);
+  follow();
+})();
+</script>
 </body>
 </html>

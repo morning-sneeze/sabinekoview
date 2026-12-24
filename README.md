@@ -143,7 +143,7 @@ CI で作った Linux 版は `sabinekoview-linux-x86_64.tar.gz` です。展開�
 - GUI は winit + wgpu + egui（eframe 経由）。配色はどのOSでも同じ。色は `src/theme.rs` にまとめてあり、文字と印の見やすさ（WCAG 2.2 の AA）をテストで確かめる
 - アプリ名は `src/app_info.rs` の1か所にまとめてある
 - 画面の文字は `locales/*.ftl`（Fluent）に置き、コードには直接書かない
-- ヘルプの文章は `help/ja.md` と `help/en.md` にある。直したら（キーの既定を変えたときも）`UPDATE_HELP=1 cargo test pages_are_up_to_date` で `docs/` の HTML を作り直す。`docs/` は GitHub Pages でそのまま公開でき、実行ファイルにも入る
+- ヘルプの文章は `help/ja.md` と `help/en.md` にある。直したら（キーの既定を変えたときも）`UPDATE_HELP=1 cargo test pages_are_up_to_date` で `docs/` の HTML を作り直す。画面に出る名前は `{>menu-file>menu-file-open}`、最初の割り当ては `{@open}` のように書くと、本当の名前やキーに置き換わる（書き方は `src/help.rs` の `labels`）。`docs/` は GitHub Pages でそのまま公開でき、実行ファイルにも入る
 - フォントは同梱せず、OSのフォントを読む（日本語→中国語→韓国語→その他の順につなぐ）。設定の `font_file` でフォントファイルも指定できる
 
 ## ライセンス
