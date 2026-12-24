@@ -1,8 +1,7 @@
 //! 設定としおりの書き出しと読み込み。書き出すファイルの形は、設定ファイルにしおりを足したもの。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use serde::{Serialize, de::DeserializeOwned};
 use toml::{Table, Value};
 
 use crate::app_info;
@@ -36,16 +35,12 @@ const MAX_FILE_SIZE: u64 = 16 * 1024 * 1024;
 
 /// しおりの項目の名前。しおりのファイルと同じ形で入れる。
 const BOOKMARKS: &str = "bookmark";
-/// 控えだけに入れる、読み込みで足したしおりの場所。
-const ADDED_BOOKMARKS: &str = "added_bookmarks";
 
 /// 読み込んだもの。
 #[derive(Debug, PartialEq)]
 pub struct Contents {
     pub settings: Settings,
     pub bookmarks: Vec<Bookmark>,
-    /// 控えのとき、読み込みで足したしおり。元に戻すときに外す。
-    pub added_bookmarks: Vec<PathBuf>,
 }
 
 /// 読み込めなかった理由。
@@ -68,11 +63,6 @@ pub enum Missing {
 /// 書き出すファイルの、はじめに入れておく名前。
 pub fn file_name() -> String {
     format!("{}-settings.toml", app_info::APP_ID)
-}
-
-/// 読み込む前の設定を控えておくファイル。
-pub fn backup_path(settings_path: &Path) -> PathBuf {
-    settings_path.with_file_name(format!("{}-before-import.toml", app_info::APP_ID))
 }
 
 fn table_of(settings: &Settings) -> Result<Table, String> {
@@ -109,31 +99,17 @@ pub fn export(settings: &Settings, bookmarks: &[Bookmark]) -> Result<String, Str
     for path in LOCAL {
         take(&mut table, path);
     }
-    write(table, BOOKMARKS, bookmarks)
-}
-
-/// 読み込む前の控えの中身。`added` は、これから足すしおり。
-pub fn backup(settings: &Settings, added: &[Bookmark]) -> Result<String, String> {
-    let added: Vec<_> = added.iter().map(|b| &b.path).collect();
-    write(table_of(settings)?, ADDED_BOOKMARKS, &added)
-}
-
-fn write<T: Serialize>(mut table: Table, key: &str, items: &[T]) -> Result<String, String> {
-    if !items.is_empty() {
-        let items = Value::try_from(items).map_err(|e| e.to_string())?;
-        table.insert(key.to_owned(), items);
+    if !bookmarks.is_empty() {
+        let bookmarks = Value::try_from(bookmarks).map_err(|e| e.to_string())?;
+        table.insert(BOOKMARKS.to_owned(), bookmarks);
     }
     toml::to_string_pretty(&table).map_err(|e| e.to_string())
 }
 
-/// 項目を取り出して読む。無ければ空にする。
-fn take_list<T: DeserializeOwned>(table: &mut Table, key: &str) -> Result<Vec<T>, Failure> {
-    match table.remove(key) {
-        Some(value) => value
-            .try_into()
-            .map_err(|e: toml::de::Error| Failure::Other(e.message().to_owned())),
-        None => Ok(Vec::new()),
-    }
+/// 読み込む前の設定 `old` に戻したもの。このPCだけのものは、`current` のままにする。
+pub fn restore(old: &Settings, current: &Settings) -> Result<Settings, Failure> {
+    let text = export(old, &[]).map_err(Failure::Other)?;
+    Ok(import(&text, current)?.settings)
 }
 
 /// 書き出したファイルか、設定ファイルそのものを読む。このPCだけのものは、`current` のままにする。
@@ -145,8 +121,12 @@ pub fn import(text: &str, current: &Settings) -> Result<Contents, Failure> {
     if !table.keys().any(|k| known.contains_key(k)) {
         return Err(Failure::NotSettings);
     }
-    let bookmarks = take_list(&mut table, BOOKMARKS)?;
-    let added_bookmarks = take_list(&mut table, ADDED_BOOKMARKS)?;
+    let bookmarks = match table.remove(BOOKMARKS) {
+        Some(value) => value
+            .try_into()
+            .map_err(|e: toml::de::Error| Failure::Other(e.message().to_owned()))?,
+        None => Vec::new(),
+    };
     let mut now = table_of(current).map_err(Failure::Other)?;
     for path in LOCAL {
         take(&mut table, path);
@@ -160,7 +140,6 @@ pub fn import(text: &str, current: &Settings) -> Result<Contents, Failure> {
     Ok(Contents {
         settings,
         bookmarks,
-        added_bookmarks,
     })
 }
 
@@ -283,7 +262,20 @@ mod tests {
         let text = toml::to_string(&s).unwrap();
         let read = import(&text, &s).unwrap();
         assert_eq!(read.settings, s);
-        assert!(read.bookmarks.is_empty() && read.added_bookmarks.is_empty());
+        assert!(read.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn restoring_keeps_local_things() {
+        let current = Settings {
+            window_width: 900.0,
+            skip_count: 5,
+            ..Settings::default()
+        };
+        let restored = restore(&used(), &current).unwrap();
+        assert_eq!(restored.skip_count, 33);
+        assert_eq!(restored.window_width, 900.0);
+        assert_eq!(restored.history, current.history);
     }
 
     #[test]
@@ -296,11 +288,6 @@ mod tests {
         let read = import(&export(&s, &bookmarks).unwrap(), &s).unwrap();
         assert_eq!(read.settings, s);
         assert_eq!(read.bookmarks, bookmarks);
-        // 控えには、外すものだけを書く。
-        let read = import(&backup(&s, &bookmarks).unwrap(), &s).unwrap();
-        assert_eq!(read.settings, s);
-        assert!(read.bookmarks.is_empty());
-        assert_eq!(read.added_bookmarks, [PathBuf::from("/a.zip/2.png")]);
         // しおりのファイルそのものは、設定ではない。
         let only = "[[bookmark]]\nname = \"a\"\npath = \"/a.png\"\n";
         assert_eq!(import(only, &s), Err(Failure::NotSettings));

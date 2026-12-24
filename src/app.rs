@@ -544,6 +544,7 @@ pub struct SabiApp {
     bookmarks_dialog: Option<BookmarksDialog>,
     /// 設定と一緒に、しおりも書き出すか、読み込むかを選ぶダイアログ。
     bookmarks_choice: Option<transfer::BookmarksChoice>,
+    before_import: Option<transfer::BeforeImport>,
     /// しおりを読む前か、ウィンドウが手前に無い（手前に来たら、読み直す）。
     bookmarks_stale: bool,
     /// 前・次のフォルダーなどを探している最中。
@@ -726,6 +727,7 @@ impl SabiApp {
             jump_dialog: None,
             bookmarks_dialog: None,
             bookmarks_choice: None,
+            before_import: None,
             bookmarks_stale: true,
             folder_search: None,
             opening: None,
@@ -3080,7 +3082,7 @@ impl SabiApp {
             Action::ShowSettings => {
                 if self.settings_dialog.is_none() {
                     let mut dialog = SettingsDialog::new(&self.settings, ctx);
-                    dialog.has_backup = self.has_settings_backup();
+                    dialog.can_restore = self.before_import.is_some();
                     self.settings_dialog = Some(dialog);
                 }
             }

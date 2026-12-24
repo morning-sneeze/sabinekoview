@@ -663,7 +663,7 @@ blockquote strong:first-child { display: block; }
 <table><thead><tr><th>項目</th><th>説明</th></tr></thead><tbody>
 <tr><td>設定を書き出す</td><td>現在の設定をファイルに保存します。キーとマウスの設定、登録したアプリとフォルダーも含まれます。しおりがある場合は、しおりを含めるかどうかを選択します。<span class="ui">適用</span>をクリックする前の変更は含まれません。</td></tr>
 <tr><td>設定を読み込む</td><td>現在の設定をすべて、選択したファイルの設定に置き換え、すぐに反映します。別の場所にある <code>sabinekoview.toml</code> も選択できます。ファイルにしおりが含まれる場合は、しおりを読み込むかどうかを選択します。しおりは現在の一覧の末尾に追加されます。同じパスのしおりがすでにある場合は追加されません。</td></tr>
-<tr><td>読み込む前の設定に戻す</td><td>最後に読み込む直前の設定に戻します。読み込みで追加されたしおりは削除されます。読み込み後に自分で追加したしおりは削除されません。一度も読み込んでいない場合は選択できません。</td></tr>
+<tr><td>読み込む前の設定に戻す</td><td>最後に読み込む直前の設定に戻します。読み込みで追加されたしおりは削除されます。読み込み後に自分で追加したしおりは削除されません。設定を読み込んだ後、アプリを終了するまで使用できます。</td></tr>
 </tbody></table>
 <p>次の項目は、書き出したファイルに含まれません。読み込んでも変更されません。</p>
 <ul>
@@ -934,7 +934,6 @@ blockquote strong:first-child { display: block; }
 <table><thead><tr><th>ファイル</th><th>内容</th></tr></thead><tbody>
 <tr><td><code>sabinekoview.toml</code></td><td>設定</td></tr>
 <tr><td><code>sabinekoview-bookmarks.toml</code></td><td>しおり</td></tr>
-<tr><td><code>sabinekoview-before-import.toml</code></td><td><a href="#settings-transfer">設定を読み込む</a>前の設定のバックアップ</td></tr>
 </tbody></table>
 <p>このフォルダーは、<span class="ui">その他<i>›</i>バージョン情報</span>の<span class="ui">設定のフォルダーを開く</span>で開けます。</p>
 <blockquote>

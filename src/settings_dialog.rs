@@ -186,8 +186,8 @@ pub struct SettingsDialog {
     /// 検索で選んで、目立たせている項目。
     spotlight: Option<Spotlight>,
     transfer: Transfer,
-    /// 読み込む前の設定の控えがある。
-    pub has_backup: bool,
+    /// 読み込む前の設定に戻せる。
+    pub can_restore: bool,
 }
 
 /// 設定の書き出しと読み込みの頼み。
@@ -288,7 +288,7 @@ impl SettingsDialog {
             search: Search::default(),
             spotlight: None,
             transfer: Transfer::default(),
-            has_backup: false,
+            can_restore: false,
         }
     }
 
@@ -304,7 +304,7 @@ impl SettingsDialog {
             search: Search::default(),
             spotlight: None,
             transfer: Transfer::default(),
-            has_backup: false,
+            can_restore: false,
         }
     }
 
@@ -1128,7 +1128,7 @@ impl SettingsDialog {
                 }
                 let restore = egui::Button::new(t("settings-restore-button"));
                 with_hint(ui, &t("settings-restore-note"), |ui| {
-                    if ui.add_enabled(self.has_backup, restore).clicked() {
+                    if ui.add_enabled(self.can_restore, restore).clicked() {
                         request = Some(TransferRequest::Restore);
                     }
                 });
@@ -1686,7 +1686,7 @@ mod tests {
     #[test]
     fn every_setting_can_be_found() {
         // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
-        const NOT_ITEMS: [&str; 32] = [
+        const NOT_ITEMS: [&str; 31] = [
             "settings-title",
             "settings-search",
             "settings-search-none",
@@ -1704,7 +1704,6 @@ mod tests {
             "settings-export-error",
             "settings-import-error",
             "settings-import-not-settings",
-            "settings-backup-error",
             "settings-transfer-missing",
             "settings-transfer-missing-item",
             "settings-transfer-app",

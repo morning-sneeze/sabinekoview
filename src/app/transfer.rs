@@ -5,6 +5,13 @@ use crate::pick::Purpose;
 use crate::settings_dialog::TransferRequest;
 use crate::settings_transfer::{self, Failure};
 
+/// 読み込む前の状態。アプリを終了するまで覚えておく。
+pub(super) struct BeforeImport {
+    settings: Settings,
+    /// 読み込みで足したしおり。元に戻すときに外す。
+    added: Vec<PathBuf>,
+}
+
 /// 注意の文の幅。長い文は、ここで折り返す。
 const CHOICE_WIDTH: f32 = 380.0;
 
@@ -78,12 +85,6 @@ impl BookmarksChoice {
 }
 
 impl SabiApp {
-    /// 読み込む前の設定の控えがあるか。
-    pub(super) fn has_settings_backup(&self) -> bool {
-        let path = self.settings_path.as_deref();
-        path.is_some_and(|p| settings_transfer::backup_path(p).is_file())
-    }
-
     pub(super) fn transfer_settings(&mut self, ctx: &egui::Context, request: TransferRequest) {
         match request {
             TransferRequest::Export => match self.bookmarks.latest() {
@@ -104,24 +105,27 @@ impl SabiApp {
                 self.files.pick(Purpose::ImportSettings, None);
             }
             TransferRequest::Restore => {
-                let Some(path) = self.settings_path.as_deref() else {
+                let Some(before) = self.before_import.take() else {
                     return;
                 };
-                let path = settings_transfer::backup_path(path);
-                let restored = settings_transfer::read(&path, &self.settings).and_then(|old| {
-                    if !old.added_bookmarks.is_empty() {
-                        let removed = self.bookmarks.remove_all(&old.added_bookmarks);
-                        removed.map_err(|e| Failure::Other(self.bookmark_error(&e)))?;
-                    }
-                    Ok(old.settings)
-                });
+                let restored = settings_transfer::restore(&before.settings, &self.settings)
+                    .map_err(|e| self.import_error(e))
+                    .and_then(|settings| {
+                        if !before.added.is_empty() {
+                            let removed = self.bookmarks.remove_all(&before.added);
+                            removed.map_err(|e| self.bookmark_error(&e))?;
+                        }
+                        Ok(settings)
+                    });
                 match restored {
                     Ok(settings) => {
                         self.adopt_settings(ctx, settings);
-                        let _ = std::fs::remove_file(&path);
                         self.report_transfer(ctx, Ok(self.i18n.tr("settings-restored")), true);
                     }
-                    Err(e) => self.report_transfer(ctx, Err(self.import_error(e)), false),
+                    Err(e) => {
+                        self.before_import = Some(before);
+                        self.report_transfer(ctx, Err(e), false);
+                    }
                 }
             }
         }
@@ -203,20 +207,6 @@ impl SabiApp {
                 return;
             }
         };
-        // 控えを残せないときは、元に戻せなくなるので読み込まない。
-        let kept = match self.settings_path.as_deref() {
-            Some(path) => settings_transfer::backup(&self.settings, &added).and_then(|text| {
-                settings::replace_file(&settings_transfer::backup_path(path), &text)
-                    .map_err(|e| e.to_string())
-            }),
-            None => Err(std::io::Error::from(std::io::ErrorKind::NotFound).to_string()),
-        };
-        if let Err(e) = kept {
-            let args = [("reason", &*e)];
-            let text = self.i18n.tr_args("settings-backup-error", &args);
-            self.report_transfer(ctx, Err(text), false);
-            return;
-        }
         if !added.is_empty()
             && let Err(e) = self.bookmarks.append(&added)
         {
@@ -224,6 +214,10 @@ impl SabiApp {
             self.report_transfer(ctx, Err(self.import_error(e)), false);
             return;
         }
+        self.before_import = Some(BeforeImport {
+            settings: self.settings.clone(),
+            added: added.iter().map(|b| b.path.clone()).collect(),
+        });
         self.adopt_settings(ctx, new);
         let mut text = self.i18n.tr("settings-imported");
         if !added.is_empty() {
@@ -260,13 +254,13 @@ impl SabiApp {
         result: Result<String, String>,
         replaced: bool,
     ) {
-        let has_backup = self.has_settings_backup();
+        let can_restore = self.before_import.is_some();
         match &mut self.settings_dialog {
             Some(dialog) => {
                 if replaced {
                     dialog.replace(&self.settings, ctx);
                 }
-                dialog.has_backup = has_backup;
+                dialog.can_restore = can_restore;
                 dialog.show_transfer_result(result);
             }
             None => {
