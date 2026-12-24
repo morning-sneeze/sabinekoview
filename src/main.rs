@@ -60,6 +60,7 @@ mod scrollbar;
 mod select;
 mod settings;
 mod settings_dialog;
+mod settings_search;
 #[cfg(windows)]
 mod shell_ops;
 mod single_instance;

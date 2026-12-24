@@ -6,15 +6,17 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use egui::{Vec2, vec2};
+use egui::{Key, Modifiers, Rect, Vec2, vec2};
 
 use crate::dialog;
 use crate::fonts;
 use crate::help::Topic;
 use crate::i18n::I18n;
+use crate::input_dialog::{self, InputTarget};
 use crate::manga::Heights;
 use crate::resample::Method;
 use crate::settings::{Corner, EndAction, SameName, Settings, ZoomStepMode};
+use crate::settings_search::{self, Entry, Found, Scanner, mark_options};
 use crate::theme;
 use crate::view;
 
@@ -150,6 +152,9 @@ macro_rules! for_each_field {
             save.confirm_unsaved,
             save.ignore_turns,
             save.keep_folder,
+            edit.cut_transparent,
+            edit.cut_color,
+            edit.paste_as_new,
             edit.undo_steps,
             edit.undo_memory,
             manga.rotate_first,
@@ -172,6 +177,41 @@ pub struct SettingsDialog {
     font_file: String,
     families: Vec<String>,
     families_rx: Option<Receiver<Vec<String>>>,
+    search: Search,
+    /// 検索で選んで、目立たせている項目。
+    spotlight: Option<Spotlight>,
+}
+
+/// 検索で選んだときに開く場所。
+#[derive(Clone, Copy)]
+enum Target {
+    /// この画面の項目。場所は、右の中身の左上から測る。
+    Page(Tab, Option<Rect>),
+    /// 「キーとマウスの設定」の画面。
+    Input(InputTarget),
+}
+
+/// 設定の検索。
+#[derive(Default)]
+struct Search {
+    query: String,
+    /// 右に結果を出している（選ぶと、言葉を残したまま中身に戻る）。
+    open: bool,
+    /// 探せるもの。結果を出すたびに集め直す（言語や、選んでいる値で変わる）。
+    entries: Vec<Entry<Target>>,
+    /// 結果のうち、Enter で開くもの。
+    cursor: usize,
+    /// 選んだ行を、見える所までスクロールする。
+    follow: bool,
+    /// 開いてほしい、「キーとマウスの設定」の場所。
+    input: Option<InputTarget>,
+}
+
+/// 目立たせている項目。
+struct Spotlight {
+    rect: Rect,
+    /// 出し始めた時刻。まだ出していなければ None。
+    since: Option<f64>,
 }
 
 const LABEL_WIDTH: f32 = 160.0;
@@ -196,6 +236,11 @@ const PAGE_SPACING: f32 = 7.0;
 const PAGE_ROW_HEIGHT: f32 = 22.0;
 /// ボタンや丸の線は、決まった場所より少し外にも描かれる。スクロールの端で切れないよう空ける幅。
 pub const SCROLL_BLEED: i8 = 2;
+/// 検索で選んだ項目を目立たせる時間と、そのうち薄れていく時間（秒）。
+const SPOTLIGHT_SECONDS: f64 = 2.4;
+const SPOTLIGHT_FADE: f64 = 0.8;
+/// 目立たせる地の濃さ。使えない項目の薄い文字も読めるようにする。
+const SPOTLIGHT_ALPHA: f32 = 0.7;
 
 impl SettingsDialog {
     pub fn new(settings: &Settings, ctx: &egui::Context) -> Self {
@@ -213,6 +258,210 @@ impl SettingsDialog {
             font_file: path_text(settings.font_file.as_ref()),
             families: Vec::new(),
             families_rx: Some(rx),
+            search: Search::default(),
+            spotlight: None,
+        }
+    }
+
+    /// 検索のために中身を描く、写しの画面。
+    fn copy_for_search(draft: Settings) -> Self {
+        Self {
+            base: draft.clone(),
+            draft,
+            tab: Tab::View,
+            font_file: String::new(),
+            families: Vec::new(),
+            families_rx: None,
+            search: Search::default(),
+            spotlight: None,
+        }
+    }
+
+    /// 1つの画面の中身。
+    fn page(&mut self, ui: &mut egui::Ui, i18n: &I18n, tab: Tab, current: &Settings) {
+        page_spacing(ui);
+        match tab {
+            Tab::View => self.view_tab(ui, i18n),
+            Tab::Background => self.background_tab(ui, i18n),
+            Tab::FileName => self.filename_tab(ui, i18n),
+            Tab::Window => self.window_tab(ui, i18n, current),
+            Tab::Move => self.move_tab(ui, i18n),
+            Tab::List => self.list_tab(ui, i18n),
+            Tab::Files => self.files_tab(ui, i18n),
+            Tab::Edit => self.edit_tab(ui, i18n),
+            Tab::Manga => self.manga_tab(ui, i18n),
+            Tab::Font => self.font_tab(ui, i18n),
+        }
+    }
+
+    /// 探せるものを、この画面と「キーとマウスの設定」から集める。
+    fn entries(&self, ctx: &egui::Context, i18n: &I18n, current: &Settings) -> Vec<Entry<Target>> {
+        let scanner = Scanner::new(ctx);
+        let mut entries = Vec::new();
+        for tab in Tab::ALL {
+            let page = i18n.tr(tab.key());
+            let mut copy = Self::copy_for_search(self.draft.clone());
+            let (mut found, notes) =
+                scanner.scan(CONTENT_SIZE.x, |ui| copy.page(ui, i18n, tab, current));
+            if tab == Tab::Manga {
+                self.add_hidden_manga_items(&scanner, i18n, current, &mut found);
+            }
+            let target = Target::Page(tab, None);
+            entries.push(Entry::new(
+                target,
+                page.clone(),
+                String::new(),
+                &notes,
+                &page,
+            ));
+            entries.extend(found.into_iter().map(|f| {
+                let target = Target::Page(tab, Some(f.rect));
+                Entry::new(target, f.name, f.heading, &f.extra, &page)
+            }));
+        }
+        let input = input_dialog::entries(&scanner, i18n, &current.input);
+        entries.extend(input.into_iter().map(|e| {
+            let mut entry = e.map(Target::Input);
+            entry.elsewhere = true;
+            entry
+        }));
+        entries
+    }
+
+    /// 選んだ合わせ方によって出し入れする項目も、探せるようにする。今は出ていないものは、
+    /// 見出しのまとまりを見せる。
+    fn add_hidden_manga_items(
+        &self,
+        scanner: &Scanner,
+        i18n: &I18n,
+        current: &Settings,
+        found: &mut Vec<Found>,
+    ) {
+        for (heights, _) in Heights::ALL {
+            let mut copy = Self::copy_for_search(self.draft.clone());
+            copy.draft.manga.heights = heights;
+            let (other, _) = scanner.scan(CONTENT_SIZE.x, |ui| {
+                copy.page(ui, i18n, Tab::Manga, current);
+            });
+            for mut item in other {
+                let same = |f: &Found| f.name == item.name && f.heading == item.heading;
+                if found.iter().any(same) {
+                    continue;
+                }
+                if let Some(rect) = settings_search::heading_rect(found, &item.heading) {
+                    item.rect = rect;
+                }
+                found.push(item);
+            }
+        }
+    }
+
+    /// 検索をやめる。検索していなければ false。
+    pub fn cancel_search(&mut self) -> bool {
+        let searching = !self.search.query.is_empty();
+        self.search.query.clear();
+        self.search.open = false;
+        searching
+    }
+
+    /// 検索で「キーとマウスの設定」の項目を選んだら、その場所。
+    pub fn take_input_target(&mut self) -> Option<InputTarget> {
+        self.search.input.take()
+    }
+
+    /// 左の一覧の上の、検索の欄。
+    fn search_box(&mut self, ui: &mut egui::Ui, i18n: &I18n, current: &Settings) {
+        let id = ui.scope_id().with("settings-search");
+        // 上下のキーは、入力欄より先に取る。
+        if self.search.open && ui.memory(|m| m.has_focus(id)) {
+            let hits = settings_search::words(&self.search.query);
+            let last = settings_search::search(&self.search.entries, &hits)
+                .len()
+                .saturating_sub(1);
+            let pressed = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+            let before = self.search.cursor;
+            if pressed(Key::ArrowDown) {
+                self.search.cursor = (before + 1).min(last);
+            }
+            if pressed(Key::ArrowUp) {
+                self.search.cursor = before.saturating_sub(1);
+            }
+            self.search.follow |= self.search.cursor != before;
+        }
+        let edit = egui::TextEdit::singleline(&mut self.search.query)
+            .id(id)
+            .hint_text(i18n.tr("settings-search"))
+            .desired_width(f32::INFINITY);
+        let response = ui.add(edit);
+        let find = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
+        // 「キーとマウスの設定」が手前にあるときは、何もしない。
+        let on_top = ui.memory(|m| m.areas().top_layer_id(ui.layer_id().order));
+        if on_top == Some(ui.layer_id()) && ui.input_mut(|i| i.consume_shortcut(&find)) {
+            response.request_focus();
+        }
+        let search = &mut self.search;
+        if response.changed() {
+            search.cursor = 0;
+        }
+        if response.changed() || response.gained_focus() || response.clicked() {
+            let open = !settings_search::words(&search.query).is_empty();
+            let opened = open && !search.open;
+            search.open = open;
+            if opened {
+                self.search.entries = self.entries(ui.ctx(), i18n, current);
+            }
+        }
+        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if enter && self.search.open {
+            let words = settings_search::words(&self.search.query);
+            let hits = settings_search::search(&self.search.entries, &words);
+            if let Some(target) = hits.get(self.search.cursor).map(|e| e.target) {
+                self.go(target);
+            }
+        }
+    }
+
+    /// 検索の結果。
+    fn results(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        let words = settings_search::words(&self.search.query);
+        let hits = settings_search::search(&self.search.entries, &words);
+        if hits.is_empty() {
+            ui.weak(i18n.tr("settings-search-none"));
+            return;
+        }
+        let follow = std::mem::take(&mut self.search.follow);
+        let mut chosen = None;
+        for (i, hit) in hits.iter().enumerate() {
+            if hit.elsewhere && (i == 0 || !hits[i - 1].elsewhere) {
+                if i > 0 {
+                    ui.add_space(8.0);
+                }
+                ui.strong(i18n.tr("input-title"));
+            }
+            let selected = i == self.search.cursor;
+            let response = settings_search::result_row(ui, hit, selected);
+            if selected && follow {
+                response.scroll_to_me(None);
+            }
+            if response.clicked() {
+                chosen = Some(hit.target);
+            }
+        }
+        if let Some(target) = chosen {
+            self.go(target);
+        }
+    }
+
+    /// 検索で選んだ項目を開く。
+    fn go(&mut self, target: Target) {
+        match target {
+            Target::Page(tab, rect) => {
+                self.search.open = false;
+                self.tab = tab;
+                self.spotlight = rect.map(|rect| Spotlight { rect, since: None });
+            }
+            // 結果は残しておき、別の画面を手前に出す。
+            Target::Input(target) => self.search.input = Some(target),
         }
     }
 
@@ -278,25 +527,36 @@ impl SettingsDialog {
         let t = |k: &str| i18n.tr(k);
 
         let mut outcome = Outcome::default();
-        let open = dialog::show_tabbed(ctx, i18n, t("settings-title"), self.tab.topic(), |ui| {
+        let topic = self.tab.topic();
+        let open = dialog::show_tabbed(ctx, i18n, t("settings-title"), topic, |ui| {
             let tabs = Tab::ALL.map(|tab| (tab, t(tab.key())));
-            let mut tab = self.tab;
-            tabbed(ui, &tabs, &mut tab, CONTENT_SIZE, |ui, tab, _| {
-                page_spacing(ui);
-                match tab {
-                    Tab::View => self.view_tab(ui, i18n),
-                    Tab::Background => self.background_tab(ui, i18n),
-                    Tab::FileName => self.filename_tab(ui, i18n),
-                    Tab::Window => self.window_tab(ui, i18n, current),
-                    Tab::Move => self.move_tab(ui, i18n),
-                    Tab::List => self.list_tab(ui, i18n),
-                    Tab::Files => self.files_tab(ui, i18n),
-                    Tab::Edit => self.edit_tab(ui, i18n),
-                    Tab::Manga => self.manga_tab(ui, i18n),
-                    Tab::Font => self.font_tab(ui, i18n),
-                }
-            });
-            self.tab = tab;
+            let clicked = tabbed_with(
+                ui,
+                &tabs,
+                CONTENT_SIZE,
+                self,
+                |this, ui| {
+                    this.search_box(ui, i18n, current);
+                    // 検索の結果を出している間は、一覧のどれも選んでいない見た目にする。
+                    (!this.search.open).then_some(this.tab)
+                },
+                |this, ui, tab, _| match tab {
+                    Some(tab) => {
+                        let light = this.spotlight.as_mut();
+                        let on = light.is_none_or(|light| spotlight(ui, light));
+                        if !on {
+                            this.spotlight = None;
+                        }
+                        this.page(ui, i18n, tab, current);
+                    }
+                    None => this.results(ui, i18n),
+                },
+            );
+            if let Some(tab) = clicked {
+                self.tab = tab;
+                self.spotlight = None;
+                self.cancel_search();
+            }
             dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
             outcome = buttons(ui, i18n);
         });
@@ -378,7 +638,7 @@ impl SettingsDialog {
     fn background_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
-        ui.label(t("settings-background-note"));
+        settings_search::note(ui, t("settings-background-note"));
         ui.add_space(NOTE_GAP);
         ui.checkbox(&mut d.checker_tile, t("settings-checker-tile"));
         ui.add_enabled_ui(d.checker_tile, |ui| {
@@ -414,21 +674,24 @@ impl SettingsDialog {
     fn filename_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let d = &mut self.draft;
-        ui.label(t("settings-filename-note"));
+        settings_search::note(ui, t("settings-filename-note"));
         ui.add_space(NOTE_GAP);
         row(ui, &t("settings-filename-corner"), |ui| {
-            egui::ComboBox::from_id_salt("filename-corner")
+            let corners = [
+                Corner::TopLeft,
+                Corner::TopRight,
+                Corner::BottomLeft,
+                Corner::BottomRight,
+            ];
+            let shown = egui::ComboBox::from_id_salt("filename-corner")
                 .selected_text(t(corner_key(d.filename_corner)))
                 .show_ui(ui, |ui| {
-                    for c in [
-                        Corner::TopLeft,
-                        Corner::TopRight,
-                        Corner::BottomLeft,
-                        Corner::BottomRight,
-                    ] {
+                    for c in corners {
                         ui.selectable_value(&mut d.filename_corner, c, t(corner_key(c)));
                     }
                 });
+            let texts = corners.map(|c| t(corner_key(c)));
+            mark_options(ui, shown.response.rect, texts);
         });
         row(ui, &t("settings-filename-size"), |ui| {
             steady(
@@ -762,12 +1025,13 @@ impl SettingsDialog {
     fn font_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
         let auto = t("settings-font-auto");
-        ui.label(t("settings-font-note"));
+        settings_search::note(ui, t("settings-font-note"));
         ui.add_space(NOTE_GAP);
         row(ui, &t("settings-font-family"), |ui| {
             let d = &mut self.draft;
             let selected = d.font_family.clone().unwrap_or_else(|| auto.clone());
-            egui::ComboBox::from_id_salt("font-family")
+            // 選択肢はフォントの名前なので、検索には入れない。
+            let shown = egui::ComboBox::from_id_salt("font-family")
                 .selected_text(selected)
                 .width(240.0)
                 .height(320.0)
@@ -780,6 +1044,7 @@ impl SettingsDialog {
                         ui.selectable_value(&mut d.font_family, Some(name.clone()), name);
                     }
                 });
+            mark_options(ui, shown.response.rect, [auto]);
         });
         with_hint(ui, &t("settings-font-file-note"), |ui| {
             row(ui, &t("settings-font-file"), |ui| {
@@ -791,7 +1056,7 @@ impl SettingsDialog {
 
 /// 行き先に同じ名前のファイルがあるときに、どうするかを選ぶ欄。
 pub fn same_name_box(ui: &mut egui::Ui, i18n: &I18n, id: &str, value: &mut SameName) {
-    egui::ComboBox::from_id_salt(id)
+    let shown = egui::ComboBox::from_id_salt(id)
         .selected_text(i18n.tr(value.key()))
         .width(SAME_NAME_WIDTH)
         .show_ui(ui, |ui| {
@@ -803,17 +1068,21 @@ pub fn same_name_box(ui: &mut egui::Ui, i18n: &I18n, id: &str, value: &mut SameN
                 }
             }
         });
+    let texts = SameName::ALL.map(|s| i18n.tr(s.key()));
+    mark_options(ui, shown.response.rect, texts);
 }
 
 /// 拡大縮小の方式を選ぶ欄。
 pub fn method_box(ui: &mut egui::Ui, id: &str, method: &mut Method) {
-    egui::ComboBox::from_id_salt(id)
+    let shown = egui::ComboBox::from_id_salt(id)
         .selected_text(method.label())
         .show_ui(ui, |ui| {
             for m in Method::ALL {
                 ui.selectable_value(method, m, m.label());
             }
         });
+    let texts = Method::ALL.map(|m| m.label().to_string());
+    mark_options(ui, shown.response.rect, texts);
 }
 
 /// 100% から縮小・拡大を3回ずつ押したときの倍率（例として見せる）。
@@ -855,6 +1124,7 @@ fn corner_key(c: Corner) -> &'static str {
 /// 使えなくなっている項目の上でも出す。
 pub fn with_hint<R>(ui: &mut egui::Ui, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let inner = ui.scope(add);
+    settings_search::mark_hint(ui, hint, inner.response.rect);
     let id = inner.response.id.with("hint");
     ui.interact(inner.response.rect, id, egui::Sense::hover())
         .on_hover_text(hint)
@@ -872,6 +1142,28 @@ pub fn tabbed<T: Copy + PartialEq>(
     size: Vec2,
     add: impl FnOnce(&mut egui::Ui, T, f32),
 ) -> bool {
+    let before = *current;
+    // 一覧で選んだタブの中身を、同じ回のうちに出す。
+    let page = |_: &mut (), ui: &mut egui::Ui, tab: Option<T>, height: f32| {
+        if let Some(tab) = tab {
+            add(ui, tab, height);
+        }
+    };
+    let clicked = tabbed_with(ui, tabs, size, &mut (), |_, _| Some(before), page);
+    *current = clicked.unwrap_or(before);
+    *current != before
+}
+
+/// [`tabbed`] と同じで、一覧の上に `top` を置く。`top` は選んでいるタブを返す。None なら、右には
+/// タブのものでない中身を出す。押したタブを返す。`state` は両方に渡す。
+fn tabbed_with<T: Copy + PartialEq, S>(
+    ui: &mut egui::Ui,
+    tabs: &[(T, String)],
+    size: Vec2,
+    state: &mut S,
+    top: impl FnOnce(&mut S, &mut egui::Ui) -> Option<T>,
+    add: impl FnOnce(&mut S, &mut egui::Ui, Option<T>, f32),
+) -> Option<T> {
     // 一番長い名前が入る幅にする。
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text_width = |text: &String| {
@@ -900,41 +1192,79 @@ pub fn tabbed<T: Copy + PartialEq>(
     let page = right.min + vec2(TAB_GAP + PAGE_LEFT, PAGE_TOP);
     let right = egui::Rect::from_min_size(page, vec2(width, height));
 
-    let before = *current;
+    let mut clicked = None;
     // 中身がはみ出しても画面の大きさに影響しないよう、場所を決めてから描く。
     let bleed = f32::from(SCROLL_BLEED);
     let place = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect.expand(bleed));
     let mut ui_left = ui.new_child(place(left).id_salt("tabs"));
+    let shown = {
+        // 線が切れないよう空けた分を、内側に戻す。
+        let margin = egui::Margin::same(SCROLL_BLEED);
+        let frame = egui::Frame::NONE.inner_margin(margin);
+        frame.show(&mut ui_left, |ui| top(state, ui)).inner
+    };
     egui::ScrollArea::vertical()
         .content_margin(SCROLL_BLEED)
         .auto_shrink(false)
         .show(&mut ui_left, |ui| {
             for (tab, label) in tabs {
                 // 空の shortcut_text で、文字を左に寄せる。
-                let button = egui::Button::selectable(*tab == *current, label)
+                let button = egui::Button::selectable(Some(*tab) == shown, label)
                     .shortcut_text("")
                     .min_size(vec2(side, TAB_HEIGHT));
                 let response = ui.add(button);
-                if *tab == *current {
+                if Some(*tab) == shown {
                     theme::mark_selected(ui.painter(), response.rect);
                 }
                 if response.clicked() {
-                    *current = *tab;
+                    clicked = Some(*tab);
                 }
             }
         });
+    let shown = clicked.or(shown);
     // スクロールの位置は、タブごとに覚える。
-    let shown = tabs.iter().position(|(tab, _)| *tab == *current);
-    let id = ("page", shown);
+    let place_in_list = tabs.iter().position(|(tab, _)| Some(*tab) == shown);
+    let id = ("page", place_in_list);
     let mut ui_right = ui.new_child(place(right).id_salt(id));
     egui::ScrollArea::both()
         .content_margin(SCROLL_BLEED)
         .auto_shrink(false)
         .show(&mut ui_right, |ui| {
             ui.set_max_width(width);
-            add(ui, *current, height);
+            add(state, ui, shown, height);
         });
-    *current != before
+    clicked
+}
+
+/// 検索で選んだ項目の行に、薄れていく地を敷き、見える所までスクロールする。中身を並べる前に呼ぶ。
+/// 終わっていれば false。
+fn spotlight(ui: &egui::Ui, light: &mut Spotlight) -> bool {
+    let origin = ui.cursor().min.to_vec2();
+    let rect = light.rect.translate(origin);
+    let now = ui.input(|i| i.time);
+    let since = *light.since.get_or_insert_with(|| {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        now
+    });
+    let left = SPOTLIGHT_SECONDS - (now - since);
+    if left <= 0.0 {
+        return false;
+    }
+    let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
+    let color = ui.visuals().selection.bg_fill;
+    let color = color.gamma_multiply(SPOTLIGHT_ALPHA * (left / SPOTLIGHT_FADE).min(1.0) as f32);
+    ui.painter().rect_filled(
+        row.expand2(vec2(0.0, 3.0)),
+        ui.visuals().widgets.hovered.corner_radius,
+        color,
+    );
+    if left > SPOTLIGHT_FADE {
+        let wait = std::time::Duration::from_secs_f64(left - SPOTLIGHT_FADE);
+        ui.ctx().request_repaint_after(wait);
+    } else {
+        ui.ctx().request_repaint();
+    }
+    true
 }
 
 /// 右の中身の行の間を、表より広くする。設定の項目を並べる画面の最初に呼ぶ。
@@ -946,8 +1276,9 @@ pub fn page_spacing(ui: &mut egui::Ui) {
 
 /// 見出しと、その下に1段下げて並べる項目。
 pub fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.strong(title);
-    indented(ui, add);
+    let heading = ui.strong(title).rect;
+    let body = ui.scope(|ui| indented(ui, add)).response.rect;
+    settings_search::mark_section(ui, title, heading, body);
 }
 
 /// 見出しに属するものを、1段下げて置く。
@@ -1145,5 +1476,145 @@ mod tests {
         current.zoom_step_below = 20;
         dialog.sync(&current);
         assert_eq!(dialog.draft.zoom_step_below, 5);
+    }
+
+    fn each_page(mut check: impl FnMut(&Scanner, &str, &dyn Fn() -> SettingsDialog, Tab)) {
+        let scanner = Scanner::new(&egui::Context::default());
+        for tab in Tab::ALL {
+            for (heights, _) in Heights::ALL {
+                // 合わせ方で中身が変わるのは、漫画モードだけ。
+                if tab != Tab::Manga && heights != Settings::default().manga.heights {
+                    continue;
+                }
+                let make = || {
+                    let mut draft = Settings::default();
+                    draft.manga.heights = heights;
+                    draft.zoom_step_mode = ZoomStepMode::Fixed;
+                    draft.start_custom = true;
+                    SettingsDialog::copy_for_search(draft)
+                };
+                check(&scanner, tab.key(), &make, tab);
+            }
+        }
+    }
+
+    /// 画面のどのチェックと丸も、変えたら「適用」で設定に移る。
+    #[test]
+    fn every_switch_is_applied() {
+        let i18n = I18n::new(crate::i18n::Language::Ja);
+        let current = Settings::default();
+        let mut clicked = 0;
+        each_page(|scanner, page, make, tab| {
+            let switches = scanner.switches(CONTENT_SIZE.x, |ui| {
+                make().page(ui, &i18n, tab, &current);
+            });
+            for (name, rect) in switches {
+                let mut dialog = make();
+                let mut target = dialog.draft.clone();
+                scanner.click(CONTENT_SIZE.x, rect, |ui| {
+                    dialog.page(ui, &i18n, tab, &current);
+                });
+                clicked += usize::from(dialog.draft != target);
+                dialog.apply_to(&mut target);
+                assert!(dialog.draft == target, "{page}: {name}");
+            }
+        });
+        assert!(clicked > 40, "{clicked}");
+    }
+
+    /// 選択肢の一覧は、開かないと選択肢が描かれないので、検索に伝えておく。
+    #[test]
+    fn every_choice_can_be_searched() {
+        let i18n = I18n::new(crate::i18n::Language::Ja);
+        let current = Settings::default();
+        each_page(|scanner, page, make, tab| {
+            let silent = scanner.silent_boxes(CONTENT_SIZE.x, |ui| {
+                make().page(ui, &i18n, tab, &current);
+            });
+            assert_eq!(silent, 0, "{page}");
+        });
+    }
+
+    /// 設定の画面のために用意した言葉は、どれも検索で見つかる。
+    #[test]
+    fn every_setting_can_be_found() {
+        // 項目ではないもの、例として値を入れて出すもの、別の画面で使うもの。
+        const NOT_ITEMS: [&str; 13] = [
+            "settings-title",
+            "settings-search",
+            "settings-search-none",
+            "settings-zoom-step-example-in",
+            "settings-zoom-step-example-out",
+            "input-title",
+            "input-key-add",
+            "input-key-press",
+            "input-key-first",
+            "input-key-remove",
+            "input-key-taken",
+            "input-reset-one",
+            "input-none",
+        ];
+        // Windows にだけ出す項目。
+        const WINDOWS: [&str; 4] = [
+            "settings-explorer-order",
+            "settings-explorer-order-note",
+            "settings-list-system",
+            "settings-list-protected",
+        ];
+        let sources = [
+            (crate::i18n::Language::Ja, include_str!("../locales/ja.ftl")),
+            (crate::i18n::Language::En, include_str!("../locales/en.ftl")),
+        ];
+        for (language, source) in sources {
+            let i18n = I18n::new(language);
+            let ctx = egui::Context::default();
+            let current = Settings::default();
+            let entries =
+                SettingsDialog::copy_for_search(current.clone()).entries(&ctx, &i18n, &current);
+            for line in source.lines() {
+                let Some((key, _)) = line.split_once(" = ") else {
+                    continue;
+                };
+                let ours = key.starts_with("settings-") || key.starts_with("input-");
+                let elsewhere = !cfg!(windows) && WINDOWS.contains(&key);
+                if !ours || NOT_ITEMS.contains(&key) || elsewhere {
+                    continue;
+                }
+                // 「{ $button }クリック」のようなものは、値を入れた形で出ている。
+                let text = i18n.tr_args(key, &[("button", &i18n.tr("input-button-left"))]);
+                let words = settings_search::words(&text);
+                let hits = settings_search::search(&entries, &words);
+                let found = words.is_empty() || !hits.is_empty();
+                assert!(found, "{language:?} {key}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn choosing_a_result_opens_its_page() {
+        let i18n = I18n::new(crate::i18n::Language::Ja);
+        let ctx = egui::Context::default();
+        let current = Settings::default();
+        let mut dialog = SettingsDialog::copy_for_search(current.clone());
+        let entries = dialog.entries(&ctx, &i18n, &current);
+        // 今の合わせ方では出ていない項目も見つかる。
+        let words = settings_search::words("漫画 縮小方法");
+        let hits = settings_search::search(&entries, &words);
+        let hit = hits.first().expect("found");
+        assert!(matches!(hit.target, Target::Page(Tab::Manga, Some(_))));
+        dialog.search.query = "縮小方法".into();
+        dialog.search.open = true;
+        dialog.go(hit.target);
+        assert!(dialog.tab == Tab::Manga && !dialog.search.open);
+        assert!(dialog.cancel_search() && !dialog.cancel_search());
+        // キーは、別の画面で開く。
+        let words = settings_search::words("Ctrl+S");
+        let hits = settings_search::search(&entries, &words);
+        dialog.go(hits.first().expect("found").target);
+        assert!(matches!(
+            dialog.take_input_target(),
+            Some(InputTarget::Key(_))
+        ));
+        assert!(dialog.take_input_target().is_none());
     }
 }
