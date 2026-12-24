@@ -264,7 +264,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | 項目 | 説明 |
 | --- | --- |
 | {=transfer-folder} | パスを入力するか、{>transfer-browse}をクリックして選びます。フォルダーをドロップして指定することもできます。相対パスは、表示中のファイルがあるフォルダーを基準にします。 |
-| {=transfer-confirm} | オフにすると、確認せずに上書きします。 |
+| {=transfer-same-name} | {>same-name-ask}では、上書きするか、名前を変えて両方残すかを、そのつど選べます。{>same-name-rename}では、確認せずに「写真 (2).jpg」のような空いている番号の名前にします。 |
 | {=transfer-use-registered} | よく使うフォルダーを 10 個まで登録し、番号のボタンをクリックして移動やコピーができます。登録したフォルダーへの移動とコピーは、[キー](#keys)にも割り当てられます。 |
 
 ### {=menu-open-with} {#apps}
@@ -533,7 +533,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | --- | --- |
 | {=settings-files-delete} | ごみ箱に入れたファイルは、あとから元に戻せます。完全に削除したファイルは、元に戻せません。 |
 | {=settings-files-confirm} | 多くのファイルを続けて整理するときは、オフにすると手順が減ります。 |
-| {=settings-files-confirm-move}、{=settings-files-confirm-copy} | オフにすると、同じ名前のファイルを確認せずに上書きします。 |
+| {=settings-files-same-name} | 移動とコピーのそれぞれについて、ダイアログで確認する、名前を変えて両方残す、確認せずに上書きする、から選びます。登録したフォルダーへの移動とコピーにも使われます。 |
 | {=settings-files-next-after-removal} | 画像を見ながら、続けて整理できます。オフにすると、削除や移動をした画像を表示し続けます。 |
 | {=settings-files-sort-after-rename} | オフにすると、一覧を更新するまで、元の順番のままになります。 |
 

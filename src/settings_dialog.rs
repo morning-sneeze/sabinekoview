@@ -14,7 +14,7 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::manga::Heights;
 use crate::resample::Method;
-use crate::settings::{Corner, EndAction, Settings, ZoomStepMode};
+use crate::settings::{Corner, EndAction, SameName, Settings, ZoomStepMode};
 use crate::theme;
 use crate::view;
 
@@ -143,8 +143,8 @@ macro_rules! for_each_field {
             files.confirm_delete_forever,
             files.use_trash,
             files.next_after_removal,
-            files.move_to.confirm,
-            files.copy_to.confirm,
+            files.move_to.same_name,
+            files.copy_to.same_name,
             save.confirm_overwrite,
             save.overwrite_dialog,
             save.confirm_unsaved,
@@ -175,6 +175,7 @@ pub struct SettingsDialog {
 }
 
 const LABEL_WIDTH: f32 = 160.0;
+const SAME_NAME_WIDTH: f32 = 200.0;
 /// 画面の頭の説明と、その下の項目の間。
 const NOTE_GAP: f32 = 4.0;
 /// 画面のうち、タブとその中身を除いた大きさ（題名、ボタンと余白）。
@@ -634,9 +635,13 @@ impl SettingsDialog {
             );
         });
         ui.add_space(8.0);
-        section(ui, &t("settings-files-transfer"), |ui| {
-            ui.checkbox(&mut f.move_to.confirm, t("settings-files-confirm-move"));
-            ui.checkbox(&mut f.copy_to.confirm, t("settings-files-confirm-copy"));
+        section(ui, &t("settings-files-same-name"), |ui| {
+            section_row(ui, &t("settings-files-same-name-move"), |ui| {
+                same_name_box(ui, i18n, "same-name-move", &mut f.move_to.same_name);
+            });
+            section_row(ui, &t("settings-files-same-name-copy"), |ui| {
+                same_name_box(ui, i18n, "same-name-copy", &mut f.copy_to.same_name);
+            });
         });
         ui.add_space(8.0);
         section(ui, &t("settings-files-after"), |ui| {
@@ -782,6 +787,22 @@ impl SettingsDialog {
             });
         });
     }
+}
+
+/// 行き先に同じ名前のファイルがあるときに、どうするかを選ぶ欄。
+pub fn same_name_box(ui: &mut egui::Ui, i18n: &I18n, id: &str, value: &mut SameName) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(i18n.tr(value.key()))
+        .width(SAME_NAME_WIDTH)
+        .show_ui(ui, |ui| {
+            for s in SameName::ALL {
+                let text = i18n.tr(s.key());
+                let choice = ui.selectable_value(value, s, text);
+                if s == SameName::Rename {
+                    choice.on_hover_text(i18n.tr("same-name-rename-tip"));
+                }
+            }
+        });
 }
 
 /// 拡大縮小の方式を選ぶ欄。

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
+use crate::settings::SameName;
 use crate::source;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +27,8 @@ pub struct Job {
     pub path: PathBuf,
     /// 移動・コピーする先のフォルダー（削除では使わない）。
     pub dir: PathBuf,
-    /// 同じ名前のファイルがあれば上書きする。
-    pub overwrite: bool,
+    /// 行き先に同じ名前のファイルがあるとき（削除では使わない）。`Ask` なら、何もせず `Exists` を返す。
+    pub same_name: SameName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +56,8 @@ impl From<io::Error> for Failure {
 
 pub struct Done {
     pub job: Job,
-    pub result: Result<(), Failure>,
+    /// 移動・コピーでは、行き先のファイル。
+    pub result: Result<Option<PathBuf>, Failure>,
 }
 
 /// ファイル操作をするスレッド。
@@ -116,22 +118,26 @@ impl FileOps {
     }
 }
 
-fn run(job: &Job, owner: isize) -> Result<(), Failure> {
+fn run(job: &Job, owner: isize) -> Result<Option<PathBuf>, Failure> {
     match job.kind {
         Kind::Move | Kind::Copy => {
-            let target = check_target(&job.path, &job.dir, job.overwrite)?;
+            let target = find_target(job)?;
             if job.kind == Kind::Copy && !job.path.is_file() {
-                return Ok(extract(&job.path, &target)?);
+                extract(&job.path, &target)?;
+            } else {
+                transfer(job, &target, owner)?;
             }
-            transfer(job, &target, owner)
+            return Ok(Some(target));
         }
-        Kind::Trash => trash(&job.path, owner),
-        Kind::Delete => Ok(std::fs::remove_file(&job.path)?),
+        Kind::Trash => trash(&job.path, owner)?,
+        Kind::Delete => std::fs::remove_file(&job.path)?,
     }
+    Ok(None)
 }
 
 /// 行き先のファイル。上書きしてはいけないときは Err。
-fn check_target(path: &Path, dir: &Path, overwrite: bool) -> Result<PathBuf, Failure> {
+fn find_target(job: &Job) -> Result<PathBuf, Failure> {
+    let (path, dir) = (&job.path, &job.dir);
     if !dir.is_dir() {
         return Err(Failure::NoFolder);
     }
@@ -142,14 +148,35 @@ fn check_target(path: &Path, dir: &Path, overwrite: bool) -> Result<PathBuf, Fai
         true => dir.join(name),
         false => dir.join(usable_name(&name.to_string_lossy(), cfg!(windows))),
     };
-    if is_same_file(path, &target) {
+    let rename = job.same_name == SameName::Rename;
+    // 同じフォルダーへのコピーは、名前を変えるなら、複製になる。
+    if is_same_file(path, &target) && !(rename && job.kind == Kind::Copy) {
         return Err(Failure::SameFile);
     }
     match target.symlink_metadata() {
+        Ok(_) if rename => Ok(numbered(&target)),
         Ok(m) if m.is_dir() => Err(io::Error::from(io::ErrorKind::IsADirectory).into()),
-        Ok(_) if !overwrite => Err(Failure::Exists(target)),
+        Ok(_) if job.same_name == SameName::Ask => Err(Failure::Exists(target)),
         _ => Ok(target),
     }
+}
+
+/// 同じフォルダーで空いている、番号を付けた名前。`a.png` なら `a (2).png` から順に探す。
+pub fn numbered(path: &Path) -> PathBuf {
+    let name = |n: u32| {
+        let mut name = path.file_stem().unwrap_or_default().to_owned();
+        name.push(format!(" ({n})"));
+        if let Some(extension) = path.extension() {
+            name.push(".");
+            name.push(extension);
+        }
+        path.with_file_name(name)
+    };
+    let mut n = 2;
+    while name(n).symlink_metadata().is_ok() {
+        n += 1;
+    }
+    name(n)
 }
 
 /// 書き方が違っても（リンクや、大文字小文字の違いなど）同じファイルか。
@@ -182,11 +209,11 @@ fn shell(job: &Path, op: crate::shell_ops::Operation, owner: isize) -> Result<()
 }
 
 #[cfg(windows)]
-fn transfer(job: &Job, _target: &Path, owner: isize) -> Result<(), Failure> {
+fn transfer(job: &Job, target: &Path, owner: isize) -> Result<(), Failure> {
     use crate::shell_ops::Operation;
     let op = match job.kind {
-        Kind::Copy => Operation::Copy(&job.dir),
-        _ => Operation::Move(&job.dir),
+        Kind::Copy => Operation::Copy(target),
+        _ => Operation::Move(target),
     };
     shell(&job.path, op, owner)
 }
@@ -345,6 +372,7 @@ pub fn resolve_dir(text: &str, base: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::SameName::{Ask, Overwrite, Rename};
     use super::*;
     use std::fs;
     use std::time::{Duration, SystemTime};
@@ -358,12 +386,12 @@ mod tests {
         (dir, path, to)
     }
 
-    fn job(kind: Kind, path: &Path, dir: &Path, overwrite: bool) -> Job {
+    fn job(kind: Kind, path: &Path, dir: &Path, same_name: SameName) -> Job {
         Job {
             kind,
             path: path.to_path_buf(),
             dir: dir.to_path_buf(),
-            overwrite,
+            same_name,
         }
     }
 
@@ -401,7 +429,7 @@ mod tests {
         let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.set_modified(time).unwrap();
         drop(file);
-        run(&job(Kind::Copy, &path, &to, false), 0).unwrap();
+        run(&job(Kind::Copy, &path, &to, Ask), 0).unwrap();
         assert!(path.exists());
         let target = to.join("a.png");
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
@@ -411,15 +439,40 @@ mod tests {
         fs::write(&target, "old").unwrap();
         for kind in [Kind::Copy, Kind::Move] {
             assert_eq!(
-                run(&job(kind, &path, &to, false), 0),
+                run(&job(kind, &path, &to, Ask), 0),
                 Err(Failure::Exists(target.clone()))
             );
             assert_eq!(fs::read_to_string(&target).unwrap(), "old");
         }
-        run(&job(Kind::Move, &path, &to, true), 0).unwrap();
+        run(&job(Kind::Move, &path, &to, Overwrite), 0).unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
         assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn renames_when_the_name_is_taken() {
+        let (dir, path, to) = place();
+        let run = |kind, dir: &Path| run(&job(kind, &path, dir, Rename), 0);
+        // 空いていれば、名前は変えない。
+        assert_eq!(run(Kind::Copy, &to), Ok(Some(to.join("a.png"))));
+        fs::write(to.join("a.png"), "old").unwrap();
+        assert_eq!(run(Kind::Copy, &to), Ok(Some(to.join("a (2).png"))));
+        // 同じフォルダーでは、コピーは複製になり、移動はできない。
+        let copy = dir.path().join("a (2).png");
+        assert_eq!(run(Kind::Copy, dir.path()), Ok(Some(copy)));
+        assert_eq!(run(Kind::Move, dir.path()), Err(Failure::SameFile));
+        assert_eq!(run(Kind::Move, &to), Ok(Some(to.join("a (3).png"))));
+        assert!(!path.exists());
+        let read = |name: &str| fs::read_to_string(to.join(name)).unwrap();
+        assert_eq!(read("a.png"), "old");
+        assert_eq!(
+            (read("a (2).png"), read("a (3).png")),
+            ("new".into(), "new".into())
+        );
+        assert_eq!(fs::read_dir(&to).unwrap().count(), 3);
+        fs::write(to.join("x"), "").unwrap();
+        assert_eq!(numbered(&to.join("x")), to.join("x (2)"));
     }
 
     #[test]
@@ -427,7 +480,7 @@ mod tests {
         let (dir, path, to) = place();
         for kind in [Kind::Copy, Kind::Move] {
             for place in [dir.path().to_path_buf(), to.join("..")] {
-                let result = run(&job(kind, &path, &place, true), 0);
+                let result = run(&job(kind, &path, &place, Overwrite), 0);
                 assert_eq!(result, Err(Failure::SameFile));
             }
         }
@@ -435,7 +488,7 @@ mod tests {
         for kind in [Kind::Copy, Kind::Move] {
             let link = to.join("a.png");
             fs::hard_link(&path, &link).unwrap();
-            let result = run(&job(kind, &path, &to, true), 0);
+            let result = run(&job(kind, &path, &to, Overwrite), 0);
             assert_eq!(result, Err(Failure::SameFile));
             fs::remove_file(link).unwrap();
         }
@@ -445,10 +498,10 @@ mod tests {
     #[test]
     fn stops_when_the_place_is_wrong() {
         let (_dir, path, to) = place();
-        let gone = run(&job(Kind::Move, &path, &to.join("none"), true), 0);
+        let gone = run(&job(Kind::Move, &path, &to.join("none"), Overwrite), 0);
         assert_eq!(gone, Err(Failure::NoFolder));
         fs::create_dir(to.join("a.png")).unwrap();
-        let folder = run(&job(Kind::Move, &path, &to, true), 0);
+        let folder = run(&job(Kind::Move, &path, &to, Overwrite), 0);
         assert!(matches!(folder, Err(Failure::Other(_))));
         assert!(path.exists());
     }
@@ -456,9 +509,9 @@ mod tests {
     #[test]
     fn deletes() {
         let (_dir, path, to) = place();
-        run(&job(Kind::Delete, &path, &to, false), 0).unwrap();
+        run(&job(Kind::Delete, &path, &to, Ask), 0).unwrap();
         assert!(!path.exists());
-        assert!(run(&job(Kind::Delete, &path, &to, false), 0).is_err());
+        assert!(run(&job(Kind::Delete, &path, &to, Ask), 0).is_err());
     }
 
     /// Windows の本物のごみ箱に入れる（Linux の分は trash.rs で、一時フォルダーの中で確かめる）。
@@ -466,7 +519,7 @@ mod tests {
     #[test]
     fn puts_in_the_recycle_bin() {
         let (_dir, path, to) = place();
-        run(&job(Kind::Trash, &path, &to, false), 0).unwrap();
+        run(&job(Kind::Trash, &path, &to, Ask), 0).unwrap();
         assert!(!path.exists());
     }
 
@@ -474,9 +527,9 @@ mod tests {
     fn works_in_order_and_ignores_repeats() {
         let (_dir, path, to) = place();
         let mut ops = FileOps::new(|| {});
-        let copy = job(Kind::Copy, &path, &to, false);
+        let copy = job(Kind::Copy, &path, &to, Ask);
         ops.start(copy.clone(), 0);
-        ops.start(job(Kind::Delete, &path, &to, false), 0);
+        ops.start(job(Kind::Delete, &path, &to, Ask), 0);
         let done = loop {
             assert!(ops.is_busy());
             if let Some(done) = ops.try_recv() {
@@ -484,7 +537,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(1));
         };
-        assert_eq!((done.job, done.result), (copy, Ok(())));
+        assert_eq!((done.job, done.result), (copy, Ok(Some(to.join("a.png")))));
         assert!(!ops.is_busy());
         assert!(path.exists());
     }
@@ -545,14 +598,14 @@ mod tests {
             kind: Kind::Copy,
             path: archive.join("1").join("a.png"),
             dir: dir.path().to_path_buf(),
-            overwrite: false,
+            same_name: Ask,
         };
-        assert_eq!(run(&job, 0), Ok(()));
+        assert!(run(&job, 0).is_ok());
         let target = dir.path().join("a.png");
         assert_eq!(std::fs::read(&target).unwrap(), b"picture");
         assert_eq!(run(&job, 0), Err(Failure::Exists(target)));
-        job.overwrite = true;
-        assert_eq!(run(&job, 0), Ok(()));
+        job.same_name = Overwrite;
+        assert!(run(&job, 0).is_ok());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 

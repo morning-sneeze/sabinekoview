@@ -264,7 +264,7 @@ To copy the file name or the folder path, use {>menu-edit>menu-copy-name}.
 | Item | Description |
 | --- | --- |
 | {=transfer-folder} | Enter a path, click {>transfer-browse}, or drop a folder. A relative path starts from the folder of the current file. |
-| {=transfer-confirm} | If this is off, files are overwritten without confirmation. |
+| {=transfer-same-name} | With {>same-name-ask}, you choose each time whether to overwrite the file or rename and keep both. With {>same-name-rename}, the file gets a free number, as in "photo (2).jpg", without asking. |
 | {=transfer-use-registered} | You can register up to 10 folders and move or copy files with the numbered buttons. You can also assign [keys](#keys) for moving and copying to these folders. |
 
 ### {=menu-open-with} {#apps}
@@ -533,7 +533,7 @@ These settings are for the file name shown over the image in full screen, or whe
 | --- | --- |
 | {=settings-files-delete} | You can restore files from the trash. You cannot restore files that were deleted permanently. |
 | {=settings-files-confirm} | Turn these off to save steps when you sort many files. |
-| {=settings-files-confirm-move}, {=settings-files-confirm-copy} | If these are off, files with the same name are overwritten without confirmation. |
+| {=settings-files-same-name} | For moving and for copying, choose whether to ask in a dialog, rename and keep both, or overwrite without asking. This also applies to the registered folders. |
 | {=settings-files-next-after-removal} | Lets you continue sorting while you view the images. If this is off, the image that you deleted or moved stays on the screen. |
 | {=settings-files-sort-after-rename} | If this is off, the file keeps its position until the list is refreshed. |
 

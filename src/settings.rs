@@ -151,8 +151,48 @@ pub struct TransferSettings {
     pub registered: Vec<String>,
     /// ダイアログで、登録したフォルダーの一覧を出す。
     pub use_registered: bool,
-    /// 同じ名前のファイルがあれば、上書きするかを尋ねる。
-    pub confirm: bool,
+    /// 行き先に同じ名前のファイルがあるときに、どうするか。
+    #[serde(alias = "confirm", deserialize_with = "same_name")]
+    pub same_name: SameName,
+}
+
+/// 移動・コピーの行き先に、同じ名前のファイルがあるとき。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SameName {
+    /// どうするかを尋ねる。
+    #[default]
+    Ask,
+    /// 番号を付けた名前にして、両方を残す。
+    Rename,
+    Overwrite,
+}
+
+impl SameName {
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Rename, Self::Overwrite];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ask => "same-name-ask",
+            Self::Rename => "same-name-rename",
+            Self::Overwrite => "same-name-overwrite",
+        }
+    }
+}
+
+/// 前は「上書きするか確認する」（`confirm`）のオンとオフだったので、それも読む。
+fn same_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SameName, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Confirm(bool),
+        SameName(SameName),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Confirm(true) => SameName::Ask,
+        Saved::Confirm(false) => SameName::Overwrite,
+        Saved::SameName(s) => s,
+    })
 }
 
 impl Default for TransferSettings {
@@ -161,7 +201,7 @@ impl Default for TransferSettings {
             folder: String::new(),
             registered: Vec::new(),
             use_registered: false,
-            confirm: true,
+            same_name: SameName::Ask,
         }
     }
 }
@@ -822,6 +862,17 @@ mod tests {
         let s: Settings = toml::from_str("[files]\nconfirm_delete = false\n").unwrap();
         assert!(!s.files.confirm_delete);
         assert!(s.files.confirm_delete_forever);
+    }
+
+    #[test]
+    fn old_overwrite_confirmation_is_carried_over() {
+        let text = "[files.move_to]\nconfirm = false\n[files.copy_to]\nconfirm = true\n";
+        let mut s: Settings = toml::from_str(text).unwrap();
+        assert_eq!(s.files.move_to.same_name, SameName::Overwrite);
+        assert_eq!(s.files.copy_to.same_name, SameName::Ask);
+        s.files.copy_to.same_name = SameName::Rename;
+        let again: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, s);
     }
 
     #[test]
