@@ -12,6 +12,7 @@ use crate::settings::{InputSettings, ZoomDrag};
 use crate::settings_dialog::{
     Outcome, buttons, page_spacing, row, section, steady, tabbed, with_hint,
 };
+use crate::settings_search::{self, Entry, Found, Scanner};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,73 @@ pub struct InputDialog {
     notice: String,
     /// マウスの割り当ての、押しながらのボタン。
     held: Option<PointerButton>,
+    /// 検索で選んだ機能を、見える所までスクロールする。
+    reveal: bool,
+    /// 次に描くときに、いちばん手前に出す。
+    raise: bool,
+}
+
+/// 設定の検索で選んだときに開く場所。
+#[derive(Clone, Copy)]
+pub enum InputTarget {
+    Key(&'static Command),
+    /// 押しながらのボタンも合わせる。
+    Mouse(Option<PointerButton>),
+    MouseOptions,
+}
+
+/// 設定の検索で探せるもの。
+pub fn entries(
+    scanner: &Scanner,
+    i18n: &I18n,
+    settings: &InputSettings,
+) -> Vec<Entry<InputTarget>> {
+    let mut entries = Vec::new();
+    let mut add = |tab: InputTab, target: InputTarget, found: Vec<Found>| {
+        let page = i18n.tr(tab.key());
+        entries.extend(
+            found
+                .into_iter()
+                .map(|f| Entry::new(target, f.name, f.heading, &f.extra, &page)),
+        );
+    };
+    let mut copy = InputDialog::new(settings, InputTab::MouseOptions);
+    let (found, _) = scanner.scan(CONTENT_SIZE.x, |ui| copy.options_tab(ui, i18n));
+    add(InputTab::MouseOptions, InputTarget::MouseOptions, found);
+    // 「ドラッグ」は、押しながらのボタンを選ぶと出る。
+    let mut names: Vec<String> = Vec::new();
+    for held in [None, Some(PointerButton::Primary)] {
+        copy.held = held;
+        let (mut found, _) = scanner.scan(CONTENT_SIZE.x, |ui| copy.mouse_tab(ui, i18n));
+        found.retain(|f| !names.contains(&f.name));
+        names.extend(found.iter().map(|f| f.name.clone()));
+        add(InputTab::Mouse, InputTarget::Mouse(held), found);
+    }
+    for tab in InputTab::ALL {
+        let page = i18n.tr(tab.key());
+        let target = match tab {
+            InputTab::Keys => InputTarget::Key(&COMMANDS[0]),
+            InputTab::Mouse => InputTarget::Mouse(None),
+            InputTab::MouseOptions => InputTarget::MouseOptions,
+        };
+        entries.push(Entry::new(target, page.clone(), String::new(), &[], &page));
+    }
+    let page = i18n.tr(InputTab::Keys.key());
+    for c in COMMANDS {
+        let keys = keymap::keys_of(&settings.keys, c);
+        let mut extra: Vec<String> = keys.into_iter().map(Shortcut::label).collect();
+        extra.extend(c.action.note().map(|note| i18n.tr(note)));
+        let heading = i18n.tr(c.group.label());
+        let name = command_name(c, i18n);
+        entries.push(Entry::new(
+            InputTarget::Key(c),
+            name,
+            heading,
+            &extra,
+            &page,
+        ));
+    }
+    entries
 }
 
 impl InputDialog {
@@ -66,7 +134,28 @@ impl InputDialog {
             capturing: false,
             notice: String::new(),
             held: None,
+            reveal: false,
+            raise: false,
         }
+    }
+
+    /// 設定の検索で選んだ場所を、手前に出す。
+    pub fn go(&mut self, target: InputTarget) {
+        self.raise = true;
+        self.capturing = false;
+        self.tab = match target {
+            InputTarget::Key(command) => {
+                self.selected = command;
+                self.notice.clear();
+                self.reveal = true;
+                InputTab::Keys
+            }
+            InputTarget::Mouse(held) => {
+                self.held = held;
+                InputTab::Mouse
+            }
+            InputTarget::MouseOptions => InputTab::MouseOptions,
+        };
     }
 
     pub fn is_capturing(&self) -> bool {
@@ -89,6 +178,9 @@ impl InputDialog {
     pub fn show(&mut self, ctx: &egui::Context, i18n: &I18n) -> (Outcome, &InputSettings) {
         let mut outcome = Outcome::default();
         let open = dialog::show_tabbed(ctx, i18n, i18n.tr("input-title"), self.tab.topic(), |ui| {
+            if std::mem::take(&mut self.raise) {
+                ui.ctx().move_to_top(ui.layer_id());
+            }
             let tabs = InputTab::ALL.map(|tab| (tab, i18n.tr(tab.key())));
             let mut tab = self.tab;
             let changed = tabbed(
@@ -115,6 +207,7 @@ impl InputDialog {
 
     fn keys_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, height: f32) {
         let t = |k: &str| i18n.tr(k);
+        let reveal = std::mem::take(&mut self.reveal);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .max_height(height - EDITOR_HEIGHT)
@@ -130,7 +223,11 @@ impl InputDialog {
                             )
                             .shortcut_text(keys.join("  "))
                             .min_size(vec2(ui.available_width(), 0.0));
-                            if with_note(ui.add(button), c, i18n).clicked() {
+                            let response = ui.add(button);
+                            if reveal && self.selected.id == c.id {
+                                response.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if with_note(response, c, i18n).clicked() {
                                 self.selected = c;
                                 self.capturing = false;
                                 self.notice.clear();
@@ -198,12 +295,14 @@ impl InputDialog {
     fn mouse_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
         page_spacing(ui);
         let t = |k: &str| i18n.tr(k);
-        ui.label(t("input-held"));
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.held, None, t("input-held-none"));
-            for b in BUTTONS {
-                ui.radio_value(&mut self.held, Some(b), t(button_label(b)));
-            }
+        settings_search::whole(ui, |ui| {
+            ui.label(t("input-held"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.held, None, t("input-held-none"));
+                for b in BUTTONS {
+                    ui.radio_value(&mut self.held, Some(b), t(button_label(b)));
+                }
+            });
         });
         ui.add_space(8.0);
         let held = self.held;
@@ -214,15 +313,17 @@ impl InputDialog {
                 let now = mouse::get(map, &id).to_owned();
                 let label = |d: Option<Drag>| t(drag_label(d));
                 let current = Drag::ALL.into_iter().find(|d| d.id() == now);
-                choice_button(ui, label(current), |ui| {
+                let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
+                let texts = choices.clone().map(label);
+                let shown = choice_button(ui, label(current), |ui| {
                     theme::menu_colors(ui);
-                    let choices = Drag::ALL.into_iter().filter(|d| d.works_with(b)).map(Some);
                     for d in std::iter::once(None).chain(choices) {
                         if theme::menu_choice(ui, |ui| ui.radio(d == current, label(d))).clicked() {
                             mouse::set(map, &id, d.map_or("", Drag::id));
                         }
                     }
                 });
+                settings_search::mark_options(ui, shown.rect, texts);
             });
         }
         for trigger in Trigger::all().filter(|tr| held.is_none_or(|h| tr.works_with(h))) {
@@ -377,7 +478,11 @@ fn with_note(r: egui::Response, command: &Command, i18n: &I18n) -> egui::Respons
 }
 
 /// 押すとメニューで選べる欄。選択肢の一覧（ComboBox）と同じ見た目にする。
-fn choice_button(ui: &mut egui::Ui, label: String, add: impl FnOnce(&mut egui::Ui)) {
+fn choice_button(
+    ui: &mut egui::Ui,
+    label: String,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     const WIDTH: f32 = 280.0;
     const ARROW: Vec2 = vec2(10.0, 6.0);
     let space = egui::Atom::custom(egui::IdSalt::new("arrow"), ARROW);
@@ -393,6 +498,7 @@ fn choice_button(ui: &mut egui::Ui, label: String, add: impl FnOnce(&mut egui::U
     let none = egui::Stroke::NONE;
     ui.painter()
         .add(egui::Shape::convex_polygon(points, color, none));
+    response
 }
 
 /// 機能を選ぶメニュー。

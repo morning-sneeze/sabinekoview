@@ -2945,8 +2945,11 @@ impl SabiApp {
                     self.slide_dialog = None;
                 } else if self.input_dialog.is_some() {
                     self.input_dialog = None;
-                } else if self.settings_dialog.is_some() {
-                    self.settings_dialog = None;
+                } else if let Some(dialog) = &mut self.settings_dialog {
+                    // 検索しているときは、それをやめるだけにする。
+                    if !dialog.cancel_search() {
+                        self.settings_dialog = None;
+                    }
                 } else if self.output.print.is_some() {
                     self.output.print = None;
                 } else if self.list_dialog.is_some() {
@@ -4958,11 +4961,18 @@ impl SabiApp {
             return;
         };
         let outcome = dialog.show(ctx, &self.i18n, &self.settings);
-        if outcome.apply && dialog.apply_to(&mut self.settings) {
-            self.reload_fonts(ctx);
+        let new_font = outcome.apply && dialog.apply_to(&mut self.settings);
+        if let Some(target) = dialog.take_input_target() {
+            let input = &self.settings.input;
+            let new = || InputDialog::new(input, InputTab::Keys);
+            self.input_dialog.get_or_insert_with(new).go(target);
+            ctx.request_repaint();
         }
         if outcome.close {
             self.settings_dialog = None;
+        }
+        if new_font {
+            self.reload_fonts(ctx);
         }
     }
 
