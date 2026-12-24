@@ -154,15 +154,12 @@ impl JumpDialog {
                     let range = if reversed { last..=1 } else { 1..=last };
                     ui.add(egui::Slider::new(&mut self.number, range).show_value(false));
                     ui.checkbox(show_preview, t("jump-preview"));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let size = vec2(72.0, 0.0);
-                        let ok = egui::Button::new(t("button-ok")).min_size(size);
-                        go = ui.add(ok).clicked();
-                        let no = egui::Button::new(t("button-cancel")).min_size(size);
-                        cancel = ui.add(no).clicked();
-                    });
                 });
+            });
+            ui.add_space(8.0);
+            dialog::footer(ui, |ui| {
+                go = dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
+                cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
             });
         });
         go |= ctx.input(|i| i.key_pressed(Key::Enter));

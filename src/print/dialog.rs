@@ -1,6 +1,6 @@
 //! 印刷の画面。
 
-use crate::settings_dialog::steady;
+use crate::settings_dialog::{SCROLL_BLEED, section, steady};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -10,7 +10,7 @@ use egui::{pos2, vec2};
 use super::os::Choice;
 use super::{Copies, dpi_of, flatten, natural_size, place};
 use super::{Job, Paper, Placed, PrintSettings, Printer, Rect, SizeMode, Unit};
-use crate::app::ShownImage;
+use crate::app::{DIALOG_BOTTOM, DIALOG_MARGINS, ShownImage};
 use crate::dialog;
 use crate::help::Topic;
 use crate::i18n::I18n;
@@ -161,7 +161,7 @@ impl PrintDialog {
             |ui| {
                 let gaps = 8.0 + ui.spacing().item_spacing.x * 2.0;
                 ui.set_max_width(CONTROLS_WIDTH + gaps + PREVIEW_SIZE.x);
-                let room = ui.ctx().content_rect().height() - 130.0;
+                let room = ui.ctx().content_rect().height() - 91.0 - DIALOG_MARGINS.y;
                 let height = PREVIEW_SIZE.y.min(room).max(120.0);
                 let paper = self.choice.paper(&self.draft);
                 let placed = self.placed(paper.as_ref());
@@ -170,6 +170,7 @@ impl PrintDialog {
                         egui::ScrollArea::vertical()
                             .max_height(height)
                             .auto_shrink(false)
+                            .content_margin(egui::Margin::symmetric(0, SCROLL_BLEED))
                             .show(ui, |ui| ui.vertical(|ui| self.controls(ui, i18n)));
                     });
                     ui.add_space(8.0);
@@ -178,15 +179,13 @@ impl PrintDialog {
                         self.preview(ui, i18n, size, paper.as_ref(), placed);
                     });
                 });
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let button =
-                        |key: &str| egui::Button::new(i18n.tr(key)).min_size(vec2(72.0, 0.0));
-                    let label = Choice::PRINT_BUTTON;
-                    if ui.add_enabled(placed.is_some(), button(label)).clicked() {
+                dialog::footer_line(ui, DIALOG_BOTTOM);
+                dialog::footer(ui, |ui| {
+                    let label = i18n.tr(Choice::PRINT_BUTTON);
+                    if dialog::button(ui, placed.is_some(), &label, "").clicked() {
                         outcome = Outcome::Print;
                     }
-                    if ui.add(button("button-cancel")).clicked() {
+                    if dialog::button(ui, true, &i18n.tr("button-cancel"), "").clicked() {
                         outcome = Outcome::Close;
                     }
                 });
@@ -208,66 +207,70 @@ impl PrintDialog {
         self.choice.show(ui, i18n, &mut self.draft, self.owner);
         ui.add_space(8.0);
 
-        ui.strong(t("print-size"));
-        let d = &mut self.draft;
-        ui.radio_value(&mut d.size, SizeMode::Fit, t("print-size-fit"));
-        let dpi = match &self.image {
-            Some(Ok(image)) => {
-                let dpi = format!("{:.0}", image.dpi.0);
-                i18n.tr_args("print-size-dpi-now", &[("dpi", &dpi)])
-            }
-            _ => t("print-size-dpi"),
-        };
-        ui.radio_value(&mut d.size, SizeMode::Dpi, dpi)
-            .on_hover_text(t("print-size-dpi-note"));
-        ui.radio_value(&mut d.size, SizeMode::Fixed, t("print-size-fixed"));
-        let mut changed = None;
-        ui.add_enabled_ui(d.size == SizeMode::Fixed, |ui| {
-            ui.indent("print-size", |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(t("print-width"));
-                    if length(ui, &mut d.width, d.unit, 1.0) {
+        section(ui, &t("print-size"), |ui| {
+            let d = &mut self.draft;
+            ui.radio_value(&mut d.size, SizeMode::Fit, t("print-size-fit"));
+            let dpi = match &self.image {
+                Some(Ok(image)) => {
+                    let dpi = format!("{:.0}", image.dpi.0);
+                    i18n.tr_args("print-size-dpi-now", &[("dpi", &dpi)])
+                }
+                _ => t("print-size-dpi"),
+            };
+            ui.radio_value(&mut d.size, SizeMode::Dpi, dpi)
+                .on_hover_text(t("print-size-dpi-note"));
+            ui.radio_value(&mut d.size, SizeMode::Fixed, t("print-size-fixed"));
+            let mut changed = None;
+            ui.add_enabled_ui(d.size == SizeMode::Fixed, |ui| {
+                ui.indent("print-size", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(t("print-width"));
+                        if length(ui, &mut d.width, d.unit, 1.0) {
+                            changed = Some(true);
+                        }
+                        ui.label(t("print-height"));
+                        if length(ui, &mut d.height, d.unit, 1.0) {
+                            changed = Some(false);
+                        }
+                    });
+                    if ui
+                        .checkbox(&mut d.keep_ratio, t("print-keep-ratio"))
+                        .changed()
+                    {
                         changed = Some(true);
                     }
-                    ui.label(t("print-height"));
-                    if length(ui, &mut d.height, d.unit, 1.0) {
-                        changed = Some(false);
-                    }
                 });
-                if ui
-                    .checkbox(&mut d.keep_ratio, t("print-keep-ratio"))
-                    .changed()
-                {
-                    changed = Some(true);
-                }
             });
+            if let Some(from_width) = changed.filter(|_| self.draft.keep_ratio) {
+                self.follow_ratio(from_width);
+            }
+            let d = &mut self.draft;
+            ui.checkbox(&mut d.rotate, t("print-rotate"));
         });
-        if let Some(from_width) = changed.filter(|_| self.draft.keep_ratio) {
-            self.follow_ratio(from_width);
-        }
-        let d = &mut self.draft;
-        ui.checkbox(&mut d.rotate, t("print-rotate"));
         ui.add_space(8.0);
 
-        ui.strong(t("print-margins"));
-        let min = self.choice.paper(d).map_or([0.0; 4], |p| p.min_margins);
-        egui::Grid::new("print-margins")
-            .num_columns(4)
-            .show(ui, |ui| {
-                let names = ["left", "right", "top", "bottom"];
-                for (n, (i, name)) in [0, 2, 1, 3].into_iter().zip(names).enumerate() {
-                    ui.label(t(&format!("print-margin-{name}")));
-                    // 端の印刷できない幅より小さくは、ならない。
-                    let mut shown = d.margins[i].max(min[i]);
-                    if length(ui, &mut shown, d.unit, min[i]) {
-                        d.margins[i] = shown;
+        section(ui, &t("print-margins"), |ui| {
+            let d = &mut self.draft;
+            let min = self.choice.paper(d).map_or([0.0; 4], |p| p.min_margins);
+            egui::Grid::new("print-margins")
+                .num_columns(4)
+                .show(ui, |ui| {
+                    let names = ["left", "right", "top", "bottom"];
+                    for (n, (i, name)) in [0, 2, 1, 3].into_iter().zip(names).enumerate() {
+                        ui.label(t(&format!("print-margin-{name}")));
+                        // 端の印刷できない幅より小さくは、ならない。
+                        let mut shown = d.margins[i].max(min[i]);
+                        if length(ui, &mut shown, d.unit, min[i]) {
+                            d.margins[i] = shown;
+                        }
+                        if n == 1 {
+                            ui.end_row();
+                        }
                     }
-                    if n == 1 {
-                        ui.end_row();
-                    }
-                }
-            });
+                });
+        });
         ui.add_space(8.0);
+        let d = &mut self.draft;
         labeled(ui, &t("print-unit"), |ui| {
             for (unit, key) in Unit::ALL {
                 ui.radio_value(&mut d.unit, unit, t(key));

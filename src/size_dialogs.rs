@@ -11,10 +11,12 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::print::DEFAULT_DPI;
 use crate::resample::Method;
-use crate::settings_dialog::{method_box, row, steady, with_hint};
+use crate::settings_dialog::{method_box, row, section, section_row, steady, sub_row, with_hint};
 
 const WIDTH: f32 = 430.0;
 const SPACING: f32 = 8.0;
+/// 長さと解像度の欄に入る、いちばん長い値。
+const WIDEST: &str = "10000.00";
 const CM_PER_INCH: f64 = 2.54;
 
 /// 長さの単位。
@@ -96,7 +98,7 @@ impl Background {
     fn choose(&mut self, ui: &mut Ui, i18n: &I18n) {
         row(ui, &i18n.tr("new-background"), |ui| {
             ui.radio_value(&mut self.transparent, false, i18n.tr("new-color"));
-            ui.color_edit_button_srgb(&mut self.color);
+            crate::theme::color_button(ui, &mut self.color);
             ui.radio_value(&mut self.transparent, true, i18n.tr("new-transparent"));
         });
     }
@@ -164,8 +166,11 @@ fn length_focused(ui: &mut Ui, value: &mut u32, per: f64, focus: &mut bool) -> b
         .range(1.0 / per..=f64::from(MAX_SIDE) / per)
         .speed(1.0 / per)
         .max_decimals(decimals);
+    let drag = drag.min_decimals(decimals);
     let widest = format!("{:.decimals$}", f64::from(MAX_SIDE) / per);
-    let response = steady(ui, &widest, drag);
+    // 単位が違っても、欄の幅をそろえる。
+    let widest = std::cmp::max_by_key(widest.as_str(), WIDEST, |s| s.len());
+    let response = steady(ui, widest, drag);
     if std::mem::take(focus) {
         focus_number(ui.ctx(), &response);
     }
@@ -237,7 +242,9 @@ impl ResizeDialog {
                     self.size = self.before;
                 }
             });
-            ui.add_enabled_ui(self.resample, |ui| self.pixels(ui, i18n));
+            ui.add_enabled_ui(self.resample, |ui| {
+                ui.indent("resize-pixels", |ui| self.pixels(ui, i18n));
+            });
             ui.add_space(SPACING);
             self.print(ui, i18n);
             outcome = buttons(ui, i18n, "button-ok", is_usable(self.size));
@@ -247,7 +254,7 @@ impl ResizeDialog {
 
     fn pixels(&mut self, ui: &mut Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
-        row(ui, &t("resize-after"), |ui| {
+        sub_row(ui, &t("resize-after"), |ui| {
             let (mut w, mut h) = self.size;
             if length_focused(ui, &mut w, 1.0, &mut self.opened) {
                 self.set_width(w);
@@ -261,7 +268,7 @@ impl ResizeDialog {
                 crate::theme::warn_label(ui, t("new-too-large"));
             }
         });
-        row(ui, &t("resize-ratio"), |ui| {
+        sub_row(ui, &t("resize-ratio"), |ui| {
             let (mut w, mut h) = self.size;
             if length(ui, &mut w, f64::from(self.before.0) / 100.0) {
                 self.set_width(w);
@@ -292,10 +299,10 @@ impl ResizeDialog {
         }
         ui.add_space(SPACING);
         let d = &mut self.draft;
-        row(ui, &t("resize-shrink"), |ui| {
+        sub_row(ui, &t("resize-shrink"), |ui| {
             method_box(ui, "resize-shrink", &mut d.shrink);
         });
-        row(ui, &t("resize-enlarge"), |ui| {
+        sub_row(ui, &t("resize-enlarge"), |ui| {
             method_box(ui, "resize-enlarge", &mut d.enlarge);
         });
         with_hint(ui, &t("resize-linear-note"), |ui| {
@@ -308,82 +315,83 @@ impl ResizeDialog {
 
     fn print(&mut self, ui: &mut Ui, i18n: &I18n) {
         let t = |k: &str| i18n.tr(k);
-        ui.strong(t("resize-print"));
-        row(ui, &t("resize-dpi"), |ui| {
-            let per = if self.draft.dots_per_cm {
-                CM_PER_INCH
-            } else {
-                1.0
-            };
-            let edit = |ui: &mut Ui, dpi: &mut f32| {
-                let mut shown = f64::from(*dpi) / per;
-                let drag = DragValue::new(&mut shown).range(1.0..=10_000.0);
-                let changed = steady(ui, "10000.00", drag.max_decimals(2)).changed();
-                if changed {
-                    *dpi = (shown * per) as f32;
-                }
-                changed
-            };
-            let same = self.dpi.0 == self.dpi.1;
-            let (mut x, mut y) = self.dpi;
-            if edit(ui, &mut x) {
-                // 縦と横が同じなら、同じままにする。
-                self.dpi = (x, if same { x } else { y });
-            }
-            ui.label("×");
-            if edit(ui, &mut y) {
-                self.dpi.1 = y;
-            }
-            egui::ComboBox::from_id_salt("dpi-unit")
-                .width(80.0)
-                .selected_text(match self.draft.dots_per_cm {
-                    true => "dot/cm",
-                    false => "dpi",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.draft.dots_per_cm, false, "dpi");
-                    ui.selectable_value(&mut self.draft.dots_per_cm, true, "dot/cm");
-                });
-        });
-        row(ui, &t("resize-print-size"), |ui| {
-            let unit = self.draft.print_unit;
-            let per = |dpi: f32| unit.pixels(0, dpi);
-            // 画素の数を変えないなら、印刷の大きさに合わせて解像度を変える。
-            if self.resample {
-                let (mut w, mut h) = self.size;
-                if length(ui, &mut w, per(self.dpi.0)) {
-                    self.set_width(w);
-                }
-                ui.label("×");
-                if length(ui, &mut h, per(self.dpi.1)) {
-                    self.set_height(h);
-                }
-            } else {
-                let one = per(1.0);
-                let edit = |ui: &mut Ui, pixels: u32, dpi: f32| {
-                    let mut shown = f64::from(pixels) / per(dpi);
-                    let drag = DragValue::new(&mut shown).range(0.01..=100_000.0);
-                    let changed =
-                        steady(ui, "10000.00", drag.speed(0.05).max_decimals(2)).changed();
-                    let new = f64::from(pixels) / (shown * one);
-                    changed.then_some(new.clamp(1.0, 10_000.0) as f32)
+        section(ui, &t("resize-print"), |ui| {
+            section_row(ui, &t("resize-dpi"), |ui| {
+                let per = if self.draft.dots_per_cm {
+                    CM_PER_INCH
+                } else {
+                    1.0
                 };
-                let (x, y) = self.dpi;
-                if let Some(new) = edit(ui, self.size.0, x) {
-                    self.dpi = (new, y * new / x);
+                let edit = |ui: &mut Ui, dpi: &mut f32| {
+                    let mut shown = f64::from(*dpi) / per;
+                    let drag = DragValue::new(&mut shown).range(1.0..=10_000.0);
+                    let changed = steady(ui, WIDEST, drag.max_decimals(2)).changed();
+                    if changed {
+                        *dpi = (shown * per) as f32;
+                    }
+                    changed
+                };
+                let same = self.dpi.0 == self.dpi.1;
+                let (mut x, mut y) = self.dpi;
+                if edit(ui, &mut x) {
+                    // 縦と横が同じなら、同じままにする。
+                    self.dpi = (x, if same { x } else { y });
                 }
                 ui.label("×");
-                if let Some(new) = edit(ui, self.size.1, y) {
-                    self.dpi = (x * new / y, new);
+                if edit(ui, &mut y) {
+                    self.dpi.1 = y;
                 }
+                egui::ComboBox::from_id_salt("dpi-unit")
+                    .width(80.0)
+                    .selected_text(match self.draft.dots_per_cm {
+                        true => "dot/cm",
+                        false => "dpi",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.draft.dots_per_cm, false, "dpi");
+                        ui.selectable_value(&mut self.draft.dots_per_cm, true, "dot/cm");
+                    });
+            });
+            section_row(ui, &t("resize-print-size"), |ui| {
+                let unit = self.draft.print_unit;
+                let per = |dpi: f32| unit.pixels(0, dpi);
+                // 画素の数を変えないなら、印刷の大きさに合わせて解像度を変える。
+                if self.resample {
+                    let (mut w, mut h) = self.size;
+                    if length(ui, &mut w, per(self.dpi.0)) {
+                        self.set_width(w);
+                    }
+                    ui.label("×");
+                    if length(ui, &mut h, per(self.dpi.1)) {
+                        self.set_height(h);
+                    }
+                } else {
+                    let one = per(1.0);
+                    let edit = |ui: &mut Ui, pixels: u32, dpi: f32| {
+                        let mut shown = f64::from(pixels) / per(dpi);
+                        let drag = DragValue::new(&mut shown).range(0.01..=100_000.0);
+                        let changed =
+                            steady(ui, WIDEST, drag.speed(0.05).max_decimals(2)).changed();
+                        let new = f64::from(pixels) / (shown * one);
+                        changed.then_some(new.clamp(1.0, 10_000.0) as f32)
+                    };
+                    let (x, y) = self.dpi;
+                    if let Some(new) = edit(ui, self.size.0, x) {
+                        self.dpi = (new, y * new / x);
+                    }
+                    ui.label("×");
+                    if let Some(new) = edit(ui, self.size.1, y) {
+                        self.dpi = (x * new / y, new);
+                    }
+                }
+                self.draft
+                    .print_unit
+                    .choose(ui, i18n, "print-unit", &Unit::PRINT);
+            });
+            if self.known_dpi.is_none() {
+                ui.weak(t("resize-no-dpi"));
             }
-            self.draft
-                .print_unit
-                .choose(ui, i18n, "print-unit", &Unit::PRINT);
         });
-        if self.known_dpi.is_none() {
-            ui.weak(t("resize-no-dpi"));
-        }
     }
 
     /// 決めた加工。何も変えないなら None。

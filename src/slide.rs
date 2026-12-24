@@ -126,10 +126,9 @@ pub fn show_dialog(ctx: &egui::Context, i18n: &I18n, draft: &mut SlideSettings) 
             );
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let button = |key: &str| egui::Button::new(t(key)).min_size(egui::vec2(72.0, 0.0));
-            start = ui.add(button("slide-start")).clicked();
-            cancel = ui.add(button("button-cancel")).clicked();
+        dialog::footer(ui, |ui| {
+            start = dialog::button(ui, true, &t("slide-start"), "Enter").clicked();
+            cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
         });
     });
     start |= ctx.input(|i| i.key_pressed(egui::Key::Enter));

@@ -254,34 +254,42 @@ impl ListDialog {
             .auto_sized()
             .frame(crate::app::dialog_frame(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                let tabs = [
-                    (Tab::Keys, "input-tab-keys"),
-                    (Tab::Mouse, "help-list-mouse"),
-                ];
-                let tabs = tabs.map(|(tab, key)| (tab, i18n.tr(key)));
-                let mut tab = self.tab;
-                crate::settings_dialog::tabbed(ui, &tabs, &mut tab, LIST_SIZE, |ui, tab, _| {
-                    let sections = match tab {
-                        Tab::Keys => key_sections(settings, i18n),
-                        Tab::Mouse => mouse_sections(settings, i18n),
-                    };
-                    list(ui, &sections);
-                });
-                self.tab = tab;
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button(i18n.tr("help-list-change")).clicked() {
-                        outcome = match self.tab {
-                            Tab::Keys => ListOutcome::ChangeKeys,
-                            Tab::Mouse => ListOutcome::ChangeMouse,
+            .show(
+                ctx,
+                crate::app::tabbed_body(|ui| {
+                    let tabs = [
+                        (Tab::Keys, "input-tab-keys"),
+                        (Tab::Mouse, "help-list-mouse"),
+                    ];
+                    let tabs = tabs.map(|(tab, key)| (tab, i18n.tr(key)));
+                    let mut tab = self.tab;
+                    crate::settings_dialog::tabbed(ui, &tabs, &mut tab, LIST_SIZE, |ui, tab, _| {
+                        let sections = match tab {
+                            Tab::Keys => key_sections(settings, i18n),
+                            Tab::Mouse => mouse_sections(settings, i18n),
                         };
-                    }
-                    if ui.button(i18n.tr("button-close")).clicked() {
-                        outcome = ListOutcome::Close;
-                    }
-                });
-            });
+                        list(ui, &sections);
+                    });
+                    self.tab = tab;
+                    crate::dialog::footer_line(ui, crate::app::DIALOG_TABBED_BOTTOM);
+                    ui.horizontal(|ui| {
+                        let button = |ui: &mut egui::Ui, key: &str| {
+                            crate::dialog::button(ui, true, &i18n.tr(key), "").clicked()
+                        };
+                        if button(ui, "help-list-change") {
+                            outcome = match self.tab {
+                                Tab::Keys => ListOutcome::ChangeKeys,
+                                Tab::Mouse => ListOutcome::ChangeMouse,
+                            };
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if button(ui, "button-close") {
+                                outcome = ListOutcome::Close;
+                            }
+                        });
+                    });
+                }),
+            );
         if open { outcome } else { ListOutcome::Close }
     }
 }
@@ -291,19 +299,22 @@ fn list(ui: &mut egui::Ui, sections: &[Section]) {
         .auto_shrink(false)
         .show(ui, |ui| {
             for (heading, rows) in sections {
-                ui.strong(heading);
-                egui::Grid::new(heading)
-                    .num_columns(2)
-                    .striped(true)
-                    .min_col_width(ui.available_width() * 0.45)
-                    .max_col_width(ui.available_width() * 0.5)
-                    .show(ui, |ui| {
-                        for (name, how) in rows {
-                            ui.add(egui::Label::new(name).wrap());
-                            ui.add(egui::Label::new(how).wrap());
-                            ui.end_row();
-                        }
-                    });
+                crate::settings_dialog::section(ui, heading, |ui| {
+                    // 2つの列で、幅をいっぱいに使う。
+                    let column = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                    egui::Grid::new(heading)
+                        .num_columns(2)
+                        .striped(true)
+                        .min_col_width(column)
+                        .max_col_width(column)
+                        .show(ui, |ui| {
+                            for (name, how) in rows {
+                                ui.add(egui::Label::new(name).wrap());
+                                ui.add(egui::Label::new(how).wrap());
+                                ui.end_row();
+                            }
+                        });
+                });
                 ui.add_space(8.0);
             }
         });

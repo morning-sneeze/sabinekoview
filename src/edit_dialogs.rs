@@ -10,7 +10,7 @@ use crate::help::Topic;
 use crate::i18n::I18n;
 use crate::save_dialog::button;
 use crate::select::{Area, CustomUnit};
-use crate::settings_dialog::{row, steady};
+use crate::settings_dialog::{row, section, steady};
 
 const WIDTH: f32 = 340.0;
 const SPACING: f32 = 8.0;
@@ -30,7 +30,7 @@ pub enum Outcome {
 pub fn buttons(ui: &mut egui::Ui, i18n: &I18n, ok: &str, usable: bool) -> Outcome {
     let mut outcome = Outcome::Open;
     ui.add_space(SPACING);
-    ui.horizontal(|ui| {
+    dialog::footer(ui, |ui| {
         ui.add_enabled_ui(usable, |ui| {
             if button(ui, &i18n.tr(ok), "Enter") {
                 outcome = Outcome::Go;
@@ -129,19 +129,20 @@ impl UnitDialog {
                 (&mut self.draft.start, "select-unit-start"),
                 (&mut self.draft.size, "select-unit-size"),
             ] {
-                ui.strong(t(key));
-                for (n, key) in value.iter_mut().zip(["select-unit-x", "select-unit-y"]) {
-                    row(ui, &t(key), |ui| {
-                        steady(
-                            ui,
-                            "4096",
-                            egui::DragValue::new(n).range(1..=4096).speed(0.1),
-                        );
-                        for preset in [1, 8, 16] {
-                            ui.selectable_value(n, preset, preset.to_string());
-                        }
-                    });
-                }
+                section(ui, &t(key), |ui| {
+                    for (n, key) in value.iter_mut().zip(["select-unit-x", "select-unit-y"]) {
+                        row(ui, &t(key), |ui| {
+                            steady(
+                                ui,
+                                "4096",
+                                egui::DragValue::new(n).range(1..=4096).speed(0.1),
+                            );
+                            for preset in [1, 8, 16] {
+                                ui.selectable_value(n, preset, preset.to_string());
+                            }
+                        });
+                    }
+                });
                 ui.add_space(SPACING);
             }
             outcome = buttons(ui, i18n, "button-ok", true);
@@ -218,7 +219,7 @@ impl NewDialog {
             ui.add_space(SPACING);
             row(ui, &t("new-background"), |ui| {
                 ui.radio_value(&mut d.transparent, false, t("new-color"));
-                ui.color_edit_button_srgb(&mut d.color);
+                crate::theme::color_button(ui, &mut d.color);
                 ui.radio_value(&mut d.transparent, true, t("new-transparent"));
             });
             row(ui, &t("new-name"), |ui| {

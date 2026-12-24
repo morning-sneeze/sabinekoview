@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Event, Key, Modifiers, MouseWheelUnit, Vec2, vec2};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, vec2};
 
 use crate::command::Transfer;
 use crate::dialog;
@@ -15,18 +15,12 @@ use crate::settings::{REGISTERED_FOLDERS, TransferSettings};
 use crate::source;
 use crate::theme;
 
-const BUTTON_SIZE: Vec2 = vec2(72.0, 0.0);
 const NAME_WIDTH: f32 = 280.0;
 const EXTENSION_WIDTH: f32 = 64.0;
 const FOLDER_WIDTH: f32 = 360.0;
 /// 確認の文の幅。長い名前は、ここで折り返す。
 const CONFIRM_WIDTH: f32 = 400.0;
 const SPACING: f32 = 8.0;
-
-fn button(ui: &mut egui::Ui, enabled: bool, text: String) -> bool {
-    let button = egui::Button::new(text).min_size(BUTTON_SIZE);
-    ui.add_enabled(enabled, button).clicked()
-}
 
 /// 入力欄に入力を向け、中身をすべて選ぶ。
 pub fn focus_all(ctx: &egui::Context, id: egui::Id, text: &str) {
@@ -118,9 +112,9 @@ impl RenameDialog {
                 theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
-                ok = button(ui, true, t("button-ok"));
-                cancel = button(ui, true, t("button-cancel"));
+            dialog::footer(ui, |ui| {
+                ok = dialog::button(ui, true, &t("button-ok"), "Enter").clicked();
+                cancel = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
             });
         });
         ok |= take_enter(ctx);
@@ -301,15 +295,16 @@ impl TransferDialog {
                 theme::warn_label(ui, error);
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
-                if self.draft.use_registered {
-                    close = button(ui, true, t("button-close"));
-                } else {
-                    go = button(ui, enabled, t(act));
-                    close = button(ui, true, t("button-cancel"));
-                }
+            dialog::footer(ui, |ui| {
+                // 出たり消えたりしてもボタンが動かないよう、左に置く。
                 if self.busy {
                     ui.spinner();
+                }
+                if self.draft.use_registered {
+                    close = dialog::button(ui, true, &t("button-close"), "Esc").clicked();
+                } else {
+                    go = dialog::button(ui, enabled, &t(act), "Enter").clicked();
+                    close = dialog::button(ui, true, &t("button-cancel"), "Esc").clicked();
                 }
             });
         });
@@ -469,10 +464,9 @@ impl Confirm {
                 }
             }
             ui.add_space(SPACING);
-            ui.horizontal(|ui| {
+            dialog::footer(ui, |ui| {
                 let button = |ui: &mut egui::Ui, text: &str, key: &str| {
-                    let b = egui::Button::new(t(text)).min_size(BUTTON_SIZE);
-                    ui.add(b.shortcut_text(key.to_owned()))
+                    dialog::button(ui, true, &t(text), key)
                 };
                 if !forever {
                     go = button(ui, act, "Enter").clicked();
@@ -502,8 +496,9 @@ impl Confirm {
                 });
                 let stroke = egui::Stroke::new(2.0, theme::palette().accent);
                 let kind = egui::StrokeKind::Outside;
+                let radius = ui.visuals().widgets.inactive.corner_radius + 1;
                 ui.painter()
-                    .rect_stroke(chosen.rect.expand(1.0), 4.0, stroke, kind);
+                    .rect_stroke(chosen.rect.expand(1.0), radius, stroke, kind);
                 go = act.clicked();
                 cancel = no.clicked();
             });
