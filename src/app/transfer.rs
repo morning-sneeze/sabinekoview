@@ -45,8 +45,16 @@ impl BookmarksChoice {
             ),
         };
         let (mut ok, mut cancel) = (false, false);
+        // 閉じるまでは設定の画面を触れないように、間に透明な板を置く。並びは、出した順になる。
+        let screen = ctx.content_rect();
+        let cover = egui::Area::new(egui::Id::unique("bookmarks-choice-cover"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.allocate_response(screen.size(), egui::Sense::click_and_drag());
+            });
+        ctx.move_to_top(cover.response.layer_id);
         let open = dialog::show(ctx, i18n, t(title), None, |ui| {
-            // 設定の画面より手前に置き、閉じるまでは、そちらを触れないようにする。
             let layer = ui.layer_id();
             ctx.move_to_top(layer);
             ctx.memory_mut(|m| m.set_modal_layer(layer));
