@@ -282,6 +282,10 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | {=apps-archive-as-folder} | 書庫の中の画像を表示しているときに、書庫のあるフォルダーではなく、書庫のパスを渡します。 |
 | {=apps-exit-after} | アプリを起動したあとに、{app} を終了します。 |
 | {=apps-separator} | メニューの項目を、線で区切ります。 |
+| {=apps-clear} | 一覧で選んでいる項目を空にします。最初から登録されている 8 番と 9 番も空にできます。 |
+| {=apps-reset} | すべての項目を最初の状態に戻します。8 番は{>apps-current-file}、9 番は{>apps-current-folder}になり、ほかは空になります。 |
+
+{>apps-clear}と{>apps-reset}は、{>button-ok}か{>button-apply}をクリックするまで、{>button-cancel}で取り消せます。
 
 ## 画像を編集する {#edit}
 
@@ -577,7 +581,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | --- | --- |
 | {=input-key-add} | 一覧から機能を選んでクリックし、割り当てるキーを押します。ほかの機能に割り当てられているキーは、選んだ機能に移ります。 |
 | キーの名前のボタン | クリックすると、キーの割り当てを外したり、メニューに表示するキーを選んだりできます。 |
-| {=input-reset-one}、{=input-reset-all} | 選んだ機能、またはすべての機能を、初期設定の割り当てに戻します。 |
+| {=input-reset-one}、{=input-reset-all} | 選んだ機能、またはすべての機能を、既定の割り当てに戻します。 |
 
 ### {=input-tab-mouse} {#mouse}
 

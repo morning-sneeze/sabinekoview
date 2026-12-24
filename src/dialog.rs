@@ -29,8 +29,18 @@ pub fn button(ui: &mut Ui, enabled: bool, text: &str, key: &str) -> Response {
 
 /// ダイアログの下に並べるボタンの行。並びはそのままで、中身の右端に寄せる。
 pub fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    footer_with_left(ui, |_| (), add).1
+}
+
+/// [`footer`] と同じ行の左端に、ダイアログの全体に効くボタン（`left`）も置く。
+pub fn footer_with_left<L, R>(
+    ui: &mut Ui,
+    left: impl FnOnce(&mut Ui) -> L,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (L, R) {
     let right = ui.min_rect().right();
-    ui.horizontal(|ui| align_right(ui, right, add)).inner
+    ui.horizontal(|ui| (left(ui), align_right(ui, right, add)))
+        .inner
 }
 
 /// 横に並べる行の残りを、`right` に右端がそろうように置く。幅は並べてみるまで分からないので、
