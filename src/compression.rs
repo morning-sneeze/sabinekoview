@@ -93,7 +93,7 @@ mod tests {
         let alpha = || chunk(b"ALPH", &[3; 3]);
         let head = || chunk(b"VP8X", &[0; 10]);
         assert_eq!(check(&[lossless()]), Some(Compression::Lossless));
-        // 透明度だけが可逆でも、色は不可逆。
+        // 透明度だけが可逆でも、色は非可逆。
         assert_eq!(check(&[head(), alpha(), lossy()]), Some(Compression::Lossy));
         let animated = [head(), chunk(b"ANIM", &[0; 6]), frame(&[lossless()])].concat();
         assert_eq!(

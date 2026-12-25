@@ -282,7 +282,7 @@ pub fn is_lossless(bytes: &[u8]) -> Option<bool> {
         .map(|f| f.header())
         .peekable();
     frames.peek()?;
-    // VarDCT は不可逆。元の値をそのまま残せるのは Modular だけ。
+    // VarDCT は非可逆。元の値をそのまま残せるのは Modular だけ。
     Some(frames.all(|h| h.encoding == Encoding::Modular && !h.do_ycbcr))
 }
 
