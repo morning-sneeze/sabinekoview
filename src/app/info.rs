@@ -3,6 +3,7 @@
 use std::sync::mpsc::Sender;
 
 use super::*;
+use crate::compression::{self, Compression};
 use crate::exif_info::{self, Row};
 use crate::print;
 
@@ -14,6 +15,7 @@ struct Answer {
     path: PathBuf,
     exif: Vec<Row>,
     dpi: Option<(f32, f32)>,
+    compression: Option<Compression>,
 }
 
 /// 使われている色の数。
@@ -66,6 +68,7 @@ impl InfoPanel {
                     let answer = Answer {
                         exif: exif_info::read(&path),
                         dpi: print::known_dpi(&path),
+                        compression: compression::read(&path),
                         path,
                     };
                     if answers.send(answer).is_err() {
@@ -166,6 +169,25 @@ impl SabiApp {
         row(ui, &t("info-size"), &format!("{w} × {h}  ({pixels:.1} MP)"));
         if img.bits_per_pixel > 0 {
             row(ui, &t("info-depth"), &format!("{} bpp", img.bits_per_pixel));
+        }
+        // 動かない GIF と PNG は、いつも可逆なので出さない。
+        let either = matches!(img.format.as_str(), "WEBP" | "JPEG XL");
+        if let Some(compression) = answer
+            .and_then(|a| a.compression)
+            .filter(|_| img.is_animated() || either)
+        {
+            let text = match compression {
+                Compression::Lossless => t("info-lossless"),
+                Compression::Lossy => t("info-lossy"),
+                Compression::Mixed { lossless, lossy } => self.i18n.tr_args(
+                    "info-mixed",
+                    &[
+                        ("lossless", &lossless.to_string()),
+                        ("lossy", &lossy.to_string()),
+                    ],
+                ),
+            };
+            row(ui, &t("info-compression"), &text);
         }
         let turned = |(x, y)| match img.quarter_turns % 2 {
             1 => (y, x),

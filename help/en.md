@@ -198,7 +198,7 @@ GIF, APNG, WebP, and JPEG XL animations are played. In {>menu-view>menu-view-ani
 
 ### {=menu-image-info} {#info}
 
-Turn on {>menu-view>menu-image-info} to show the format, size, resolution, modified date, and other details to the right of the image. For photos, this includes the camera, lens, exposure, and other Exif information. You can select and copy the values.
+Turn on {>menu-view>menu-image-info} to show the format, size, resolution, modified date, and other details to the right of the image. For animations, WebP, and JPEG XL, this includes whether the compression is lossless or lossy. For photos, this includes the camera, lens, exposure, and other Exif information. You can select and copy the values.
 
 ### Bars and window {#bars}
 

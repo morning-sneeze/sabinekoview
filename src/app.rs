@@ -5332,7 +5332,7 @@ pub fn fit_of(s: &Settings, fullscreen: bool) -> Fit {
         mode: s.display_mode,
         option: s.fit_option,
         max_enlarge: (s.fit_max_enlarge_percent > 0)
-            .then(|| s.fit_max_enlarge_percent as f32 / 100.0),
+            .then_some(s.fit_max_enlarge_percent as f32 / 100.0),
         // 全画面では常に中央に置く。
         center: s.center_image || fullscreen,
         right_to_left: s.manga.is_reversed(),
