@@ -14,6 +14,7 @@ mod assoc;
 mod bookmarks;
 mod color;
 mod command;
+mod compression;
 #[cfg(windows)]
 mod dark_menu;
 mod decode;

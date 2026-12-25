@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use image::RgbaImage;
+use jxl_oxide::frame::Encoding;
 use jxl_oxide::{
     AuxBoxData, EnumColourEncoding, ExtraChannelType, InitializeResult, JxlImage, Moxcms, Render,
     RenderingIntent, UninitializedJxlImage,
@@ -270,6 +271,21 @@ pub fn probe(path: &Path) -> Option<PageInfo> {
     }
 }
 
+/// 可逆で圧縮されているか。画素は読まない。
+pub fn is_lossless(bytes: &[u8]) -> Option<bool> {
+    let jxl = Jxl::open(bytes).ok()?;
+    if jxl.image.image_header().metadata.xyb_encoded {
+        return Some(false); // 色を XYB に直すときに、元の値が変わる。
+    }
+    let mut frames = (0..jxl.image.num_loaded_frames())
+        .filter_map(|i| jxl.image.frame(i))
+        .map(|f| f.header())
+        .peekable();
+    frames.peek()?;
+    // VarDCT は不可逆。元の値をそのまま残せるのは Modular だけ。
+    Some(frames.all(|h| h.encoding == Encoding::Modular && !h.do_ycbcr))
+}
+
 /// 入れ物に入っている撮影の情報（TIFF の形のデータ）。
 pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
     let (mut image, mut rest) = start(bytes).ok()?;
@@ -332,11 +348,20 @@ mod tests {
     }
 
     #[test]
+    fn tells_lossless_from_lossy() {
+        assert_eq!(is_lossless(STILL), Some(true));
+        assert_eq!(is_lossless(ANIMATED), Some(true));
+        let lossy = include_bytes!("../tests/data/lossy.jxl");
+        assert_eq!(is_lossless(lossy), Some(false));
+    }
+
+    #[test]
     fn broken_files_do_not_panic() {
         for n in 0..STILL.len() {
             if let Ok(mut jxl) = Jxl::open(&STILL[..n]) {
                 assert!(jxl.truncated);
                 let _ = jxl.first();
+                let _ = is_lossless(&STILL[..n]);
             }
         }
     }
