@@ -25,8 +25,8 @@ use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frames, RgbaImage};
 
 use crate::decode::normalize_delay;
-use crate::jxl;
 use crate::webp_anim::{self, ParallelFrames};
+use crate::{frame_count, jxl};
 
 /// 先に用意しておくフレームの数。
 const READ_AHEAD: usize = 4;
@@ -51,9 +51,30 @@ pub enum AnimKind {
 pub struct AnimSource {
     pub bytes: Arc<Vec<u8>>,
     pub kind: AnimKind,
+    /// 全体のフレーム数。もう分かっているときだけ入れる（None なら、再生を始めるときに数える）。
+    pub frame_count: Option<usize>,
 }
 
 impl AnimSource {
+    pub fn new(bytes: Arc<Vec<u8>>, kind: AnimKind) -> Self {
+        Self {
+            bytes,
+            kind,
+            frame_count: None,
+        }
+    }
+
+    /// 全体のフレーム数を、ファイルの構造から数える（画素は展開しない）。
+    fn count_frames(&self) -> Option<usize> {
+        match self.kind {
+            AnimKind::Gif => frame_count::gif(&self.bytes),
+            AnimKind::Apng => frame_count::apng(&self.bytes),
+            AnimKind::WebP => webp_anim::parse(&self.bytes).map(|a| a.frames.len()),
+            // 数えるには開く必要があるので、開いた側（`decode`）が入れておく。
+            AnimKind::Jxl => None,
+        }
+    }
+
     /// 最初のフレームから順に読む。
     pub fn frames(&self) -> Result<Frames<'static>, String> {
         let cursor = Cursor::new(ArcBytes(self.bytes.clone()));
@@ -189,7 +210,7 @@ type Prepare = Arc<dyn Fn(RgbaImage) -> Vec<ColorImage> + Send + Sync>;
 
 /// 読むスレッドと分け合う状態。
 struct Shared {
-    /// 全体のフレーム数。1周読み終わるまでは 0（分からない）。
+    /// 全体のフレーム数。1周読み終えるまでは、先に数えた数（数えられなければ 0）。
     total: AtomicUsize,
     /// 遅れたフレームを飛ばして、時間を優先する。
     keep_time: AtomicBool,
@@ -256,24 +277,23 @@ impl AnimStream {
 
     /// 最初から読み直す（前のフレームへ戻るとき）。`first` 番目のフレームから渡す（0 が最初）。
     pub fn restart(&self, first: usize) -> Self {
-        let s = Self::start_with(
-            self.source.clone(),
-            self.ctx.clone(),
-            self.prepare.clone(),
-            first,
-        );
+        // 全体のフレーム数は、分かっていれば引き継ぐ（最後のフレームへ戻るときに使う）。
+        let source = AnimSource {
+            frame_count: self.total(),
+            ..self.source.clone()
+        };
+        let s = Self::start_with(source, self.ctx.clone(), self.prepare.clone(), first);
         s.set_keep_time(false);
-        // 全体のフレーム数は分かっていれば引き継ぐ（最後のフレームへ戻るときに使う）。
-        let total = self.shared.total.load(Ordering::Relaxed);
-        s.shared.total.store(total, Ordering::Relaxed);
         s
     }
 
     fn start_with(source: AnimSource, ctx: egui::Context, prepare: Prepare, first: usize) -> Self {
         let (src, ctx2, prep) = (source.clone(), ctx.clone(), prepare.clone());
+        // 全体の数を最初から表示する。覚えきれない長さかも最初の1枚で判断でき、無駄に覚えない。
+        let expected_frames = source.frame_count.or_else(|| source.count_frames());
         let (tx, rx) = sync_channel::<StreamFrame>(READ_AHEAD);
         let shared = Arc::new(Shared {
-            total: AtomicUsize::new(0),
+            total: AtomicUsize::new(expected_frames.unwrap_or(0)),
             keep_time: AtomicBool::new(false),
             start: Mutex::new(None),
             decode_us: AtomicU64::new(0),
@@ -282,10 +302,6 @@ impl AnimStream {
             cached: AtomicBool::new(false),
         });
         let sh = shared.clone();
-        // 枚数が先に分かる（WebP）なら、覚えきれない長さかを最初の1枚で判断し、無駄に覚えない。
-        let expected_frames = (source.kind == AnimKind::WebP)
-            .then(|| webp_anim::parse(&source.bytes).map(|a| a.frames.len()))
-            .flatten();
         std::thread::Builder::new()
             .name("anim-stream".into())
             .spawn(move || {
@@ -562,16 +578,15 @@ mod tests {
 
     #[test]
     fn streams_all_frames_and_loops() {
-        let source = AnimSource {
-            bytes: Arc::new(gif(5)),
-            kind: AnimKind::Gif,
-        };
+        let source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
         let mut stream = AnimStream::start(source, egui::Context::default(), None, |img| {
             vec![ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],
                 img.as_raw(),
             )]
         });
+        // 全体の数は、読み終える前から分かる。
+        assert_eq!(stream.total(), Some(5));
         let mut seen = Vec::new();
         while seen.len() < 9 {
             match stream.try_next() {
@@ -601,14 +616,26 @@ mod tests {
         assert_eq!(seen, [0, 1, 2, 3, 4, 0]);
     }
 
+    /// 途中のフレームが壊れていて、先に数えた数まで読めないときは、読めた数に直す。
+    #[test]
+    fn total_is_corrected_after_the_first_loop() {
+        let mut source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
+        source.frame_count = Some(8);
+        let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
+        let mut seen = 0;
+        while seen < 5 {
+            assert!(stream.wait_ready(Duration::from_secs(5)));
+            stream.try_next().ok().unwrap();
+            seen += 1;
+        }
+        assert_eq!(stream.total(), Some(5));
+    }
+
     /// 見ていたところから続ける。無い番号（ファイルが短くなった）なら、最初から渡す。
     #[test]
     fn starts_from_the_given_frame() {
         for (first, expected) in [(3, [3, 4, 0, 1]), (4, [4, 0, 1, 2]), (9, [0, 1, 2, 3])] {
-            let source = AnimSource {
-                bytes: Arc::new(gif(5)),
-                kind: AnimKind::Gif,
-            };
+            let source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
             let mut stream =
                 AnimStream::start(source, egui::Context::default(), Some(first), solid);
             assert!(stream.is_untouched());
@@ -632,10 +659,7 @@ mod tests {
 
     #[test]
     fn keep_time_skips_late_frames() {
-        let source = AnimSource {
-            bytes: Arc::new(gif(5)),
-            kind: AnimKind::Gif,
-        };
+        let source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
         // 再生の基準を 1 秒前にして、はじめから大きく遅れている状態を作る。
         let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         stream.set_keep_time(true);
@@ -661,10 +685,7 @@ mod tests {
 
     #[test]
     fn wait_mode_never_skips() {
-        let source = AnimSource {
-            bytes: Arc::new(gif(5)),
-            kind: AnimKind::Gif,
-        };
+        let source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
         let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         // 時間を優先しないなら、大きく遅れていても1枚も飛ばさない。
         stream.sync(Duration::from_secs(10), Instant::now());
@@ -681,10 +702,7 @@ mod tests {
 
     #[test]
     fn resumes_after_being_hidden() {
-        let source = AnimSource {
-            bytes: Arc::new(gif(5)),
-            kind: AnimKind::Gif,
-        };
+        let source = AnimSource::new(Arc::new(gif(5)), AnimKind::Gif);
         let mut stream = AnimStream::start(source, egui::Context::default(), None, solid);
         stream.set_keep_time(true);
         stream.sync(Duration::ZERO, Instant::now());
