@@ -321,10 +321,14 @@ impl SabiApp {
         ui.label(tr("status-select", &[("unit", &unit)]));
         if let Some(area) = self.selected() {
             let (right, bottom) = area.last();
+            let (w, h) = self.pixel_size().unwrap_or((right, bottom));
+            let pair = |x: u32, y: u32| (steady::number(x, w), steady::number(y, h));
+            let ((x, y), (right, bottom)) = (pair(area.x, area.y), pair(right, bottom));
             ui.separator();
-            ui.label(format!("({}, {}) – ({right}, {bottom})", area.x, area.y));
+            steady::label(ui, &format!("({x}, {y}) – ({right}, {bottom})"));
+            let (width, height) = pair(area.width, area.height);
             ui.separator();
-            ui.label(format!("{} × {}", area.width, area.height));
+            steady::label(ui, &format!("{width} × {height}"));
         }
         let ctx = ui.ctx();
         let at = ctx.input(|i| i.pointer.latest_pos());
@@ -335,19 +339,18 @@ impl SabiApp {
             && let Some((x, y)) = select::pixel_at(at, rect, size)
         {
             ui.separator();
-            ui.label(tr(
-                "status-cursor",
-                &[("x", &x.to_string()), ("y", &y.to_string())],
-            ));
+            let (left, top) = (steady::number(x, size.0), steady::number(y, size.1));
+            steady::label(ui, &tr("status-cursor", &[("x", &left), ("y", &top)]));
             if let Some([r, g, b, a]) = self.shown_pixel(x, y, before) {
+                let [red, green, blue, alpha] = [r, g, b, a].map(|v| steady::number(v, 255));
                 let text = match a {
-                    255 => format!("{r}, {g}, {b}"),
-                    a => format!("{r}, {g}, {b}, {a}"),
+                    255 => format!("{red}, {green}, {blue}"),
+                    _ => format!("{red}, {green}, {blue}, {alpha}"),
                 };
                 let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                 let color = Color32::from_rgba_unmultiplied(r, g, b, a);
                 ui.painter().rect_filled(dot, 2.0, color);
-                ui.label(text);
+                steady::label(ui, &text);
             }
         }
     }

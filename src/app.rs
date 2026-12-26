@@ -56,6 +56,7 @@ use crate::single_instance::{self, Handover, Inbox};
 use crate::slide::{self, Slide, SlideSettings};
 use crate::sound;
 use crate::source;
+use crate::steady;
 use crate::theme::{self, ThemeSetting};
 use crate::toolbar::{self, Icon, Item};
 use crate::touch::{Room, Swipe, Touch};
@@ -4191,21 +4192,23 @@ impl SabiApp {
                         .frame_count()
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "…".to_owned());
-                    ui.label(self.i18n.tr_args(
-                        "status-frame",
-                        &[
-                            ("frame", &(self.anim_frame + 1).to_string()),
-                            ("count", &count),
-                        ],
-                    ))
-                    .on_hover_text(self.anim_stats_text());
+                    let frame = steady::number(self.anim_frame + 1, &count);
+                    let args = [("frame", frame.as_str()), ("count", &count)];
+                    let text = self.i18n.tr_args("status-frame", &args);
+                    steady::label(ui, &text).on_hover_text(self.anim_stats_text());
                     if self.anim_paused {
                         ui.label(self.i18n.tr("status-anim-paused"));
                     }
                     ui.separator();
                 }
                 if let Some(i) = self.list.index {
-                    ui.label(format!("{} / {}", self.shown_number(i), self.list.len()));
+                    let count = self.list.len();
+                    let widest = match self.shown_partner() {
+                        Some(_) => format!("{count}-{count}"),
+                        None => count.to_string(),
+                    };
+                    let number = steady::number(self.shown_number(i), widest);
+                    steady::label(ui, &format!("{number} / {count}"));
                     if self.list.is_current_gone() {
                         theme::warn_label(ui, self.i18n.tr("status-gone"));
                     }
@@ -4216,7 +4219,9 @@ impl SabiApp {
                         .trim_end_matches('0')
                         .trim_end_matches('.')
                         .to_owned();
-                    ui.label(self.i18n.tr_args("status-zoom", &[("percent", &percent)]));
+                    let percent = steady::number(percent, "100.0");
+                    let text = self.i18n.tr_args("status-zoom", &[("percent", &percent)]);
+                    steady::label(ui, &text);
                     ui.separator();
                 }
                 if self.selecting.selection.on {

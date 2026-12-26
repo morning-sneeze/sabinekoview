@@ -72,6 +72,7 @@ mod size_dialogs;
 mod slide;
 mod sound;
 mod source;
+mod steady;
 mod svg;
 mod theme;
 mod thumbs;
