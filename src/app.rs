@@ -3691,6 +3691,11 @@ impl SabiApp {
                     }
                 }
                 ui.separator();
+                // ツールバーとステータスバーの両方に効くので、ツールバーのオプションには入れない。
+                let auto = Action::ToggleAutoBars;
+                if check(ui, s.auto_bars, "menu-toolbar-auto", auto).clicked() {
+                    actions.push(auto);
+                }
                 self.submenu(ui, Menu::ToolbarOption, actions);
             }
             Menu::DisplayOption => {
@@ -3838,7 +3843,6 @@ impl SabiApp {
                         "menu-toolbar-large",
                         Action::ToggleToolbarLarge,
                     ),
-                    (s.auto_bars, "menu-toolbar-auto", Action::ToggleAutoBars),
                     (
                         s.toolbar_min_width,
                         "menu-toolbar-min-width",
