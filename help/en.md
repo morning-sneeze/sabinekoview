@@ -202,7 +202,7 @@ Turn on {>menu-view>menu-image-info} to show the format, size, resolution, modif
 
 ### Bars and window {#bars}
 
-{>menu-view>menu-view-bars} shows or hides the menu bar, toolbar, status bar, and scroll bars. When the menu bar is hidden, right-click the image to open the same menus.
+{>menu-view>menu-view-bars} shows or hides the menu bar, toolbar, status bar, and scroll bars. When the menu bar is hidden, right-click the image to open the same menus. You can choose the items shown in the status bar in the [settings](#settings-status).
 
 | Item | Description |
 | --- | --- |
@@ -501,6 +501,20 @@ These settings are for the file name shown over the image in full screen, or whe
 | {=settings-filename-corner} | Where the file name is shown. |
 | {=settings-filename-size}, {=settings-filename-color} | The size and color of the text. |
 | {=settings-filename-background}, {=settings-filename-bg-color} | Use these if the text is hard to read over the image. The background can be translucent. |
+
+### {=settings-tab-status} {#settings-status}
+
+Choose the items shown in the status bar. You can also right-click the status bar and choose them from the menu. Choices made in the menu take effect immediately.
+
+To show or hide the status bar itself, use {>menu-view>menu-view-bars}.
+
+| Item | Description |
+| --- | --- |
+| {=settings-status-frame} | Shown only for animations. |
+| {=settings-status-memory} | The amount of memory used by the current image. |
+| {=settings-status-load-time} | The time it took to load the image. |
+
+Warnings, progress messages, and selection details are always shown, regardless of these choices.
 
 ### {=settings-tab-window} {#settings-window}
 

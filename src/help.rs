@@ -40,6 +40,7 @@ pub enum Topic {
     SettingsView,
     SettingsBackground,
     SettingsFileName,
+    SettingsStatusBar,
     SettingsWindow,
     SettingsMove,
     SettingsList,
@@ -78,6 +79,7 @@ impl Topic {
             Topic::SettingsView => "settings-view",
             Topic::SettingsBackground => "settings-background",
             Topic::SettingsFileName => "settings-filename",
+            Topic::SettingsStatusBar => "settings-status",
             Topic::SettingsWindow => "settings-window",
             Topic::SettingsMove => "settings-move",
             Topic::SettingsList => "settings-list",
@@ -539,7 +541,7 @@ mod tests {
         }
     }
 
-    const TOPICS: [Topic; 32] = [
+    const TOPICS: [Topic; 33] = [
         Topic::Assoc,
         Topic::Jump,
         Topic::Slide,
@@ -561,6 +563,7 @@ mod tests {
         Topic::SettingsView,
         Topic::SettingsBackground,
         Topic::SettingsFileName,
+        Topic::SettingsStatusBar,
         Topic::SettingsWindow,
         Topic::SettingsMove,
         Topic::SettingsList,

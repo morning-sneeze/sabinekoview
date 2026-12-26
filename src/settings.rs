@@ -245,6 +245,60 @@ impl Default for FileSettings {
     }
 }
 
+/// ステータスバーに表示する項目（シート No.184）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusBarSettings {
+    pub name: bool,
+    pub size: bool,
+    pub depth: bool,
+    pub frame: bool,
+    pub order: bool,
+    pub zoom: bool,
+    pub format: bool,
+    pub file_size: bool,
+    pub memory: bool,
+    pub modified: bool,
+    pub load_time: bool,
+}
+
+impl StatusBarSettings {
+    /// 選ぶ画面に並べる順（バーの左から）の、オン・オフと名前（翻訳のキー）。
+    pub fn items(&mut self) -> [(&mut bool, &'static str); 11] {
+        [
+            (&mut self.name, "settings-status-name"),
+            (&mut self.size, "settings-status-size"),
+            (&mut self.depth, "settings-status-depth"),
+            (&mut self.frame, "settings-status-frame"),
+            (&mut self.order, "settings-status-order"),
+            (&mut self.zoom, "settings-status-zoom"),
+            (&mut self.format, "settings-status-format"),
+            (&mut self.file_size, "settings-status-file-size"),
+            (&mut self.memory, "settings-status-memory"),
+            (&mut self.modified, "settings-status-modified"),
+            (&mut self.load_time, "settings-status-load-time"),
+        ]
+    }
+}
+
+impl Default for StatusBarSettings {
+    fn default() -> Self {
+        Self {
+            name: true,
+            size: true,
+            depth: true,
+            frame: true,
+            order: true,
+            zoom: true,
+            format: true,
+            file_size: true,
+            memory: true,
+            modified: true,
+            load_time: true,
+        }
+    }
+}
+
 /// 表示言語の選び方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -331,6 +385,8 @@ pub struct Settings {
     /// 画像が表示領域より大きい向きに、スクロールバーを出す。
     pub show_scroll_bars: bool,
     pub show_status_bar: bool,
+    /// ステータスバーに表示する項目。
+    pub status_bar: StatusBarSettings,
     /// ツールバーのボタンを中央にそろえる / 大きくする。
     pub toolbar_center: bool,
     pub toolbar_large: bool,
@@ -573,6 +629,7 @@ impl Default for Settings {
             show_toolbar: true,
             show_scroll_bars: true,
             show_status_bar: true,
+            status_bar: StatusBarSettings::default(),
             toolbar_center: false,
             toolbar_large: false,
             auto_bars: false,

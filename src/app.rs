@@ -70,6 +70,7 @@ pub mod files;
 mod info;
 mod output;
 mod select;
+mod status;
 pub use output::ShownImage;
 mod thumbs;
 mod transfer;
@@ -516,6 +517,8 @@ pub struct SabiApp {
     input_dialog: Option<InputDialog>,
     /// 右クリックなどで出しているメニューと、その位置。
     popup_menu: Option<(Menu, egui::Pos2)>,
+    /// ステータスバーを右クリックした位置（表示する項目を選ぶメニューを出す）。
+    status_menu: Option<egui::Pos2>,
     /// この回の描画を始めたときに、メニューが開いていたか。メニューを描くと、同じ回のうちに
     /// 閉じることがあるので、先に見ておく。
     menu_was_open: bool,
@@ -711,6 +714,7 @@ impl SabiApp {
             mouse_map,
             input_dialog: None,
             popup_menu: None,
+            status_menu: None,
             menu_was_open: false,
             fast_zoom: false,
             focused_at: f64::NEG_INFINITY,
@@ -4150,6 +4154,8 @@ impl SabiApp {
             p.y <= area.top() + zone || self.auto_bar_rects[0].is_some_and(|r| r.contains(p));
         let near_bottom =
             p.y >= area.bottom() - zone || self.auto_bar_rects[1].is_some_and(|r| r.contains(p));
+        // 項目を選んでいる間は、カーソルがメニューの上に移っても出しておく。
+        let near_bottom = near_bottom || self.status_menu.is_some();
         let frame = egui::Frame::side_top_panel(&ctx.global_style());
         self.auto_bar_rects = [None, None];
         if near_top && self.settings.show_toolbar {
@@ -4176,108 +4182,8 @@ impl SabiApp {
                     });
                 });
             self.auto_bar_rects[1] = Some(r.response.rect);
+            self.status_menu(&r.response);
         }
-    }
-
-    fn status_bar(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if let Some(img) = &self.image {
-                ui.label(self.shown_name(&img.path, false));
-                ui.separator();
-                let (w, h) = img.original_size();
-                if img.bits_per_pixel > 0 {
-                    ui.label(format!("{w} × {h} × {}bpp", img.bits_per_pixel));
-                } else {
-                    ui.label(format!("{w} × {h}"));
-                }
-                ui.separator();
-                if img.is_animated() {
-                    let count = img
-                        .frame_count()
-                        .map(|n| n.to_string())
-                        .unwrap_or_else(|| "…".to_owned());
-                    let frame = steady::number(self.anim_frame + 1, &count);
-                    let args = [("frame", frame.as_str()), ("count", &count)];
-                    let text = self.i18n.tr_args("status-frame", &args);
-                    steady::label(ui, &text).on_hover_text(self.anim_stats_text());
-                    if self.anim_paused {
-                        ui.label(self.i18n.tr("status-anim-paused"));
-                    }
-                    ui.separator();
-                }
-                if let Some(i) = self.list.index {
-                    let count = self.list.len();
-                    let widest = match self.shown_partner() {
-                        Some(_) => format!("{count}-{count}"),
-                        None => count.to_string(),
-                    };
-                    let number = steady::number(self.shown_number(i), widest);
-                    steady::label(ui, &format!("{number} / {count}"));
-                    if self.list.is_current_gone() {
-                        theme::warn_label(ui, self.i18n.tr("status-gone"));
-                    }
-                    ui.separator();
-                }
-                if let Some(scale) = self.current_scale() {
-                    let percent = format!("{:.1}", scale * 100.0)
-                        .trim_end_matches('0')
-                        .trim_end_matches('.')
-                        .to_owned();
-                    let percent = steady::number(percent, "100.0");
-                    let text = self.i18n.tr_args("status-zoom", &[("percent", &percent)]);
-                    steady::label(ui, &text);
-                    ui.separator();
-                }
-                if self.selecting.selection.on {
-                    self.select_status(ui);
-                    return;
-                }
-                // ディスク上とメモリ上（表示用の RGBA）の大きさ、更新日時（シート No.184）。
-                let memory = img.width as u64 * img.height as u64 * 4;
-                ui.label(self.i18n.tr_args(
-                    "status-sizes",
-                    &[
-                        ("format", &img.format),
-                        ("disk", &human_size(img.file_size)),
-                        ("memory", &human_size(memory)),
-                    ],
-                ));
-                if let Some(t) = img.modified {
-                    ui.separator();
-                    if let Some(text) = local_time(t) {
-                        ui.label(text);
-                    }
-                }
-                ui.separator();
-                ui.label(format!("{} ms", img.load_time.as_millis()));
-                if img.truncated {
-                    ui.separator();
-                    theme::warn_label(ui, self.i18n.tr("warn-truncated"));
-                }
-            }
-            if self.pending_path.is_some() {
-                ui.separator();
-                ui.label(self.i18n.tr("loading"));
-            }
-            let committing = self.adjusting.is_committing();
-            let busy = committing.then_some("status-editing");
-            if let Some(key) = self.editing.busy_key().or(busy) {
-                ui.separator();
-                ui.label(self.i18n.tr(key));
-            }
-            if self.folder_search.is_some() {
-                ui.separator();
-                let text = match self.keymap.label(Action::Exit) {
-                    "" => self.i18n.tr("folder-searching"),
-                    key => self.i18n.tr_args("folder-searching-key", &[("key", key)]),
-                };
-                ui.label(text);
-            }
-            for w in &self.warnings {
-                ui.separator();
-                theme::warn_label(ui, w);
-            }
-        });
     }
 
     /// 画像の上でのマウスの操作。
@@ -5242,6 +5148,7 @@ impl eframe::App for SabiApp {
         if !auto_bars && self.settings.show_status_bar {
             let bar = egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
             self.settings.status_bar_height = bar.response.rect.height();
+            self.status_menu(&bar.response);
         }
         if self.is_strip_shown() {
             egui::Panel::bottom("thumbnails")
