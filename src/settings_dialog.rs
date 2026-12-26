@@ -29,6 +29,7 @@ enum Tab {
     View,
     Background,
     FileName,
+    StatusBar,
     Window,
     Move,
     List,
@@ -40,10 +41,11 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 11] = [
+    const ALL: [Tab; 12] = [
         Tab::View,
         Tab::Background,
         Tab::FileName,
+        Tab::StatusBar,
         Tab::Window,
         Tab::Move,
         Tab::List,
@@ -59,6 +61,7 @@ impl Tab {
             Tab::View => "settings-tab-view",
             Tab::Background => "settings-tab-background",
             Tab::FileName => "settings-tab-filename",
+            Tab::StatusBar => "settings-tab-status",
             Tab::Window => "settings-tab-window",
             Tab::Move => "settings-tab-move",
             Tab::List => "settings-tab-list",
@@ -75,6 +78,7 @@ impl Tab {
             Tab::View => Topic::SettingsView,
             Tab::Background => Topic::SettingsBackground,
             Tab::FileName => Topic::SettingsFileName,
+            Tab::StatusBar => Topic::SettingsStatusBar,
             Tab::Window => Topic::SettingsWindow,
             Tab::Move => Topic::SettingsMove,
             Tab::List => Topic::SettingsList,
@@ -123,6 +127,17 @@ macro_rules! for_each_field {
             filename_color,
             filename_background,
             filename_bg_color,
+            status_bar.name,
+            status_bar.size,
+            status_bar.depth,
+            status_bar.frame,
+            status_bar.order,
+            status_bar.zoom,
+            status_bar.format,
+            status_bar.file_size,
+            status_bar.memory,
+            status_bar.modified,
+            status_bar.load_time,
             center_window,
             start_custom,
             start_x,
@@ -324,6 +339,7 @@ impl SettingsDialog {
             Tab::View => self.view_tab(ui, i18n),
             Tab::Background => self.background_tab(ui, i18n),
             Tab::FileName => self.filename_tab(ui, i18n),
+            Tab::StatusBar => self.status_tab(ui, i18n),
             Tab::Window => self.window_tab(ui, i18n, current),
             Tab::Move => self.move_tab(ui, i18n),
             Tab::List => self.list_tab(ui, i18n),
@@ -847,6 +863,18 @@ impl SettingsDialog {
             d.filename_color = def.filename_color;
             d.filename_background = def.filename_background;
             d.filename_bg_color = def.filename_bg_color;
+        }
+    }
+
+    fn status_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        settings_search::note(ui, i18n.tr("settings-status-note"));
+        ui.add_space(NOTE_GAP);
+        for (on, key) in self.draft.status_bar.items() {
+            ui.checkbox(on, i18n.tr(key));
+        }
+        ui.add_space(8.0);
+        if ui.button(i18n.tr("settings-reset")).clicked() {
+            self.draft.status_bar = Settings::default().status_bar;
         }
     }
 
@@ -1977,13 +2005,16 @@ mod tests {
             found.map(|n| n.2)
         }
 
-        /// 小窓の、色の面と帯。
+        /// 小窓の、色の面と帯。背の高い順（面が先）。
         fn sliders(&self) -> Vec<Rect> {
             let wide = self
                 .nodes
                 .iter()
                 .filter(|n| n.0 == egui::Role::Unknown && n.2.width() == 275.0);
-            wide.map(|n| n.2).collect()
+            let mut wide: Vec<Rect> = wide.map(|n| n.2).collect();
+            // 部品の届く順は決まっていない。
+            wide.sort_by(|a, b| b.height().total_cmp(&a.height()));
+            wide
         }
 
         /// 始める前から変わった色。

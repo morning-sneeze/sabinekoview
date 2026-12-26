@@ -202,6 +202,7 @@ blockquote strong:first-child { display: block; }
 <li><a href="#settings-view">View</a></li>
 <li><a href="#settings-background">Background</a></li>
 <li><a href="#settings-filename">File name</a></li>
+<li><a href="#settings-status">Status bar</a></li>
 <li><a href="#settings-window">Window</a></li>
 <li><a href="#settings-move">Moving</a></li>
 <li><a href="#settings-list">File list</a></li>
@@ -385,7 +386,7 @@ The keys and mouse actions for Exit close SabiNekoView. They do not leave full s
 <h3 id="info">Image information</h3>
 <p>Turn on <span class="ui">View<i>›</i>Image information</span> to show the format, size, resolution, modified date, and other details to the right of the image. For animations, WebP, and JPEG XL, this includes whether the compression is lossless or lossy. For photos, this includes the camera, lens, exposure, and other Exif information. You can select and copy the values.</p>
 <h3 id="bars">Bars and window</h3>
-<p><span class="ui">View<i>›</i>Bars</span> shows or hides the menu bar, toolbar, status bar, and scroll bars. When the menu bar is hidden, right-click the image to open the same menus.</p>
+<p><span class="ui">View<i>›</i>Bars</span> shows or hides the menu bar, toolbar, status bar, and scroll bars. When the menu bar is hidden, right-click the image to open the same menus. You can choose the items shown in the status bar in the <a href="#settings-status">settings</a>.</p>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
 <tr><td>Show toolbar and status bar by cursor position</td><td>Hides the bars until they are needed. Move the cursor to the top of the image to show the toolbar, and to the bottom to show the status bar. The bars always work this way in full screen.</td></tr>
 <tr><td>When resizing to the image, keep at least the toolbar width</td><td>When the window is resized to match the image, keeps it wide enough to show every toolbar button.</td></tr>
@@ -609,6 +610,15 @@ Some desktop environments do not let apps choose the position of the image or re
 <tr><td>Text size, Text color</td><td>The size and color of the text.</td></tr>
 <tr><td>Draw a background behind the text, Background color</td><td>Use these if the text is hard to read over the image. The background can be translucent.</td></tr>
 </tbody></table>
+<h3 id="settings-status">Status bar</h3>
+<p>Choose the items shown in the status bar. You can also right-click the status bar and choose them from the menu. Choices made in the menu take effect immediately.</p>
+<p>To show or hide the status bar itself, use <span class="ui">View<i>›</i>Bars</span>.</p>
+<table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
+<tr><td>Animation frame</td><td>Shown only for animations.</td></tr>
+<tr><td>Size in memory</td><td>The amount of memory used by the current image.</td></tr>
+<tr><td>Loading time</td><td>The time it took to load the image.</td></tr>
+</tbody></table>
+<p>Warnings, progress messages, and selection details are always shown, regardless of these choices.</p>
 <h3 id="settings-window">Window</h3>
 <table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody>
 <tr><td>Window position at startup</td><td>The position and size of the window the next time you start the app. If the window would be outside the screen, it is moved inside.</td></tr>

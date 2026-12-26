@@ -202,7 +202,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 
 ### バーとウィンドウ {#bars}
 
-{>menu-view>menu-view-bars}で、メニューバー、ツールバー、ステータスバー、スクロールバーの表示を切り替えます。メニューバーを隠しているときも、画像を右クリックすると、同じメニューを表示できます。
+{>menu-view>menu-view-bars}で、メニューバー、ツールバー、ステータスバー、スクロールバーの表示を切り替えます。メニューバーを隠しているときも、画像を右クリックすると、同じメニューを表示できます。ステータスバーに表示する項目は、[設定](#settings-status)で選べます。
 
 | 項目 | 説明 |
 | --- | --- |
@@ -501,6 +501,20 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | {=settings-filename-corner} | ファイル名を表示する位置です。 |
 | {=settings-filename-size}、{=settings-filename-color} | ファイル名の文字の大きさと色です。 |
 | {=settings-filename-background}、{=settings-filename-bg-color} | 文字が画像に重なって読みにくいときに使います。背景は半透明にもできます。 |
+
+### {=settings-tab-status} {#settings-status}
+
+ステータスバーに表示する項目を選びます。ステータスバーを右クリックしたときに表示されるメニューでも選べます。メニューで選んだ場合は、すぐに反映されます。
+
+ステータスバーを表示するかどうかは、{>menu-view>menu-view-bars}で選びます。
+
+| 項目 | 説明 |
+| --- | --- |
+| {=settings-status-frame} | アニメーションの場合だけ表示します。 |
+| {=settings-status-memory} | 表示中の画像が使用するメモリの大きさです。 |
+| {=settings-status-load-time} | 画像の読み込みにかかった時間です。 |
+
+警告、処理中の表示、選択範囲の情報は、項目の選択に関係なく、常に表示します。
 
 ### {=settings-tab-window} {#settings-window}
 
