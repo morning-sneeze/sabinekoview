@@ -85,10 +85,7 @@ pub fn decode_bytes(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, Strin
         _ => None,
     };
     if let Some(kind) = kind {
-        let source = AnimSource {
-            bytes: bytes.clone(),
-            kind,
-        };
+        let source = AnimSource::new(bytes.clone(), kind);
         let first = source
             .frames()
             .ok()
@@ -136,6 +133,7 @@ fn decode_jxl(bytes: Arc<Vec<u8>>, animate: bool) -> Result<Decoded, String> {
         animation: animated.then_some(AnimSource {
             bytes,
             kind: AnimKind::Jxl,
+            frame_count: Some(jxl.frame_count()),
         }),
         bits_per_pixel: jxl.bits_per_pixel,
         drawing: None,

@@ -34,6 +34,7 @@ mod first_paint;
 mod folder_nav;
 mod folder_watch;
 mod fonts;
+mod frame_count;
 mod gpu;
 mod help;
 mod history;

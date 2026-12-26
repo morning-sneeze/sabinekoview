@@ -183,7 +183,7 @@ impl LoadedImage {
         self.stream.as_ref().is_some_and(|s| s.total() != Some(1))
     }
 
-    /// 全体のフレーム数（アニメーションで、まだ1周読み終えていなければ None）。
+    /// 全体のフレーム数（アニメーションで、1周読み終えるまで分からなければ None）。
     pub fn frame_count(&self) -> Option<usize> {
         match &self.stream {
             Some(s) => s.total(),
