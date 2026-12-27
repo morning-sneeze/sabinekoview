@@ -4404,8 +4404,8 @@ DEALINGS IN THE SOFTWARE.
 
 ## MIT License
 
-- zbus 6.8.0 (https://github.com/z-galaxy/zbus/)
-- zbus_macros 6.8.0 (https://github.com/z-galaxy/zbus/)
+- zbus 6.9.0 (https://github.com/z-galaxy/zbus/)
+- zbus_macros 6.9.0 (https://github.com/z-galaxy/zbus/)
 - zbus_utils 6.2.0 (https://github.com/z-galaxy/zbus/)
 
 ~~~text
