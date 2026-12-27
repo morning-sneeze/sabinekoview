@@ -419,6 +419,18 @@ pub enum Updated {
     Moved,
 }
 
+/// 一覧から外したファイルと、その場所。
+pub struct Removed {
+    entry: Entry,
+    at: usize,
+}
+
+impl Removed {
+    pub fn path(&self) -> &Path {
+        &self.entry.path
+    }
+}
+
 /// 表示中のフォルダーと、その中での位置。
 #[derive(Debug, Default, Clone)]
 pub struct FileList {
@@ -627,6 +639,30 @@ impl FileList {
         self.gone = None;
         self.index = (!self.entries.is_empty()).then(|| at.min(self.entries.len() - 1));
         Updated::Moved
+    }
+
+    /// `remove` で外す前に、`restore` で戻すための覚えを作る。
+    pub fn removed(&self, path: &Path) -> Option<Removed> {
+        let at = self.entries.iter().position(|e| e.path == path)?;
+        let entry = self.entries[at].clone();
+        Some(Removed { entry, at })
+    }
+
+    /// 外したファイルを、元の場所に戻す。`show` なら、そのファイルに移る。
+    pub fn restore(&mut self, Removed { entry, at }: Removed, show: bool) -> Updated {
+        // 外している間に一覧を読み直して、もう入っていることもある。
+        let found = self.entries.iter().position(|e| e.path == entry.path);
+        let at = found.unwrap_or_else(|| {
+            let at = at.min(self.entries.len());
+            self.entries.insert(at, entry);
+            self.index = self.index.map(|i| i + usize::from(i >= at));
+            at
+        });
+        if (show || self.index.is_none()) && self.go_to(at) {
+            Updated::Moved
+        } else {
+            Updated::Kept
+        }
     }
 
     /// 表示中のファイルが、もう無くなっているか。
@@ -1023,6 +1059,43 @@ mod tests {
         assert_eq!(list.remove(&path("5.png"), false), Updated::Moved);
         assert_eq!((list.current(), list.len()), (None, 0));
         assert!(!list.is_current_gone());
+    }
+
+    #[test]
+    fn puts_back_files_that_were_not_deleted() {
+        let dir = folder(&[("1.png", 0), ("2.png", 0), ("3.png", 0)]);
+        let path = |n: &str| dir.path().join(n);
+        let mut list = FileList::open(&path("1.png"), &ListRules::default()).unwrap();
+        let take = |list: &mut FileList, n: &str| {
+            let removed = list.removed(&path(n)).unwrap();
+            assert_eq!(list.remove(&path(n), false), Updated::Moved);
+            removed
+        };
+        // 続けて2つ外すと、3つ目に移っている。
+        let first = take(&mut list, "1.png");
+        let second = take(&mut list, "2.png");
+        assert_eq!(list.current(), Some(path("3.png").as_path()));
+        // 1つ目に戻る。2つ目は、表示を変えずに一覧だけに戻す。
+        assert_eq!(list.restore(first, true), Updated::Moved);
+        assert_eq!(list.restore(second, false), Updated::Kept);
+        assert_eq!(list.current(), Some(path("1.png").as_path()));
+        assert_eq!(list.len(), 3);
+
+        // 外している間に読み直して、もう入っているときは、二重に入れない。
+        let first = take(&mut list, "1.png");
+        let rules = ListRules::default();
+        let entries = scan(dir.path(), &rules).unwrap();
+        assert_eq!(list.update(entries, &rules, &[], false), Updated::Kept);
+        assert_eq!(list.restore(first, true), Updated::Moved);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list.current(), Some(path("1.png").as_path()));
+
+        // 1つしかなかったとき。
+        let mut list = FileList::single(&path("1.png"));
+        let only = take(&mut list, "1.png");
+        assert_eq!(list.current(), None);
+        assert_eq!(list.restore(only, false), Updated::Moved);
+        assert_eq!(list.current(), Some(path("1.png").as_path()));
     }
 
     #[test]

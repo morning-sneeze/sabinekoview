@@ -8,7 +8,7 @@ use crate::file_dialogs::{
     Confirm, ConfirmOutcome, RenameDialog, RenameOutcome, TransferDialog, TransferOutcome,
     failure_text, name_of,
 };
-use crate::file_list::Renamed;
+use crate::file_list::{Removed, Renamed};
 use crate::file_ops::{self, Done, Failure, FileOps, Job, Kind};
 use crate::launch;
 use crate::pick::{Picker, Purpose};
@@ -35,6 +35,17 @@ pub struct Files {
     renamed: (PathBuf, Arc<Renamed>),
     /// 操作が終わったら、ウィンドウを閉じる。
     close_when_done: bool,
+    /// 削除や移動が終わる前に一覧から外したファイル。失敗したら元の場所に戻す。
+    leaving: Vec<Leaving>,
+    /// 表示中の画像に替えてから、まだ一度も描いていない。
+    pub undrawn: bool,
+}
+
+/// 削除や移動が終わる前に一覧から外したファイル。
+struct Leaving {
+    /// 見ていたフォルダー。
+    dir: PathBuf,
+    removed: Removed,
 }
 
 impl Files {
@@ -58,6 +69,11 @@ impl Files {
             self.pick = Some((purpose, dir));
         }
         free
+    }
+
+    /// 削除や移動が終わる前に、一覧から外したファイルか。
+    pub fn is_leaving(&self, path: &Path) -> bool {
+        self.leaving.iter().any(|l| l.removed.path() == path)
     }
 
     pub fn cancel_deferred(&mut self) {
@@ -168,6 +184,15 @@ impl SabiApp {
             return;
         }
         if self.pending_path.is_some() {
+            if self.removes_at_once(action) {
+                // 出してすぐに消すと、見ていない画像を消すことになる。
+                let key = match action {
+                    Action::TransferTo(..) => "files-move-loading",
+                    _ => "files-delete-loading",
+                };
+                self.show_toast(ctx, self.i18n.tr(key));
+                return;
+            }
             // 次の画像がまだ出ていない。出してから行う。
             self.files.deferred = Some(action);
             return;
@@ -191,13 +216,11 @@ impl SabiApp {
                 self.start_transfer(ctx, kind, path, dir);
             }
             Action::DeleteFile | Action::DeleteForever => {
-                let trash = self.settings.files.use_trash && action == Action::DeleteFile;
-                let files = &self.settings.files;
                 // ごみ箱が使えない場所では、確かめない設定でも、消す前に尋ねる（`finish_job`）。
-                let (kind, confirm) = if trash {
-                    (Kind::Trash, files.confirm_delete)
+                let kind = if self.settings.files.use_trash && action == Action::DeleteFile {
+                    Kind::Trash
                 } else {
-                    (Kind::Delete, files.confirm_delete_forever)
+                    Kind::Delete
                 };
                 let job = Job {
                     kind,
@@ -205,13 +228,34 @@ impl SabiApp {
                     dir: PathBuf::new(),
                     same_name: SameName::Ask,
                 };
-                if confirm {
-                    self.files.confirm = Some(Confirm::delete(job));
-                } else {
+                if self.removes_at_once(action) {
                     self.start_job(ctx, job);
+                } else {
+                    self.files.confirm = Some(Confirm::delete(job));
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 1回の描画の間に続けて入力されたので、次の画像を描いてから行う操作か。
+    pub(super) fn waits_for_drawing(&self, action: Action) -> bool {
+        self.files.undrawn
+            && self.pending_path.is_none()
+            && self.target_file().is_some()
+            && self.removes_at_once(action)
+    }
+
+    /// 確かめずに、すぐに削除や移動をする操作か。
+    fn removes_at_once(&self, action: Action) -> bool {
+        let files = &self.settings.files;
+        match action {
+            Action::TransferTo(Transfer::Move, i) => {
+                !files.move_to.registered(usize::from(i)).is_empty()
+            }
+            Action::DeleteFile if files.use_trash => !files.confirm_delete,
+            Action::DeleteFile | Action::DeleteForever => !files.confirm_delete_forever,
+            _ => false,
         }
     }
 
@@ -260,7 +304,42 @@ impl SabiApp {
             let ctx = ctx.clone();
             FileOps::new(move || ctx.request_repaint())
         });
+        // 移動のダイアログからのときは、失敗したら選び直せるよう、終わるまで残す。
+        let leaves = job.kind != Kind::Copy && self.files.transfer.is_none();
+        let path = job.path.clone();
         ops.start(job, owner);
+        if leaves {
+            self.leave_removing(ctx, &path);
+        }
+    }
+
+    /// 削除や移動が終わるのを待たずに、次のファイルに移る。待つと、その間に続けて押された操作が
+    /// 同じファイルへのものになり、無視することになる。
+    fn leave_removing(&mut self, ctx: &egui::Context, path: &Path) {
+        // 編集している画像は、失敗しても変えた中身を失わないよう、終わるまで残す。
+        let stays = !self.settings.files.next_after_removal || self.editing.is_on();
+        if stays || self.list.current() != Some(path) {
+            return;
+        }
+        let dir = self.list.dir.clone();
+        if let Some(removed) = self.list.removed(path) {
+            self.files.leaving.push(Leaving { dir, removed });
+            self.remove_from_list(ctx, path);
+        }
+    }
+
+    /// 削除や移動ができなかったファイルを一覧に戻して、表示する。ダイアログを開いている間は、
+    /// 確かめている画像が変わらないよう、一覧に戻すだけにする。
+    fn restore_removing(&mut self, ctx: &egui::Context, Leaving { dir, removed }: Leaving) {
+        if self.list.dir != dir {
+            return;
+        }
+        let show = !self.files.is_dialog_open();
+        if self.list.restore(removed, show) == Updated::Moved {
+            self.request_current(ctx);
+        } else {
+            self.prefetch_neighbors(ctx);
+        }
     }
 
     fn is_operating(&self, path: &Path) -> bool {
@@ -295,6 +374,12 @@ impl SabiApp {
                 .is_some_and(|d| d.busy && d.path == job.path);
         if let (true, Some(dialog)) = (in_dialog, &mut self.files.transfer) {
             dialog.busy = false;
+        }
+        let mut leaving = self.files.leaving.iter();
+        let leaving = leaving.position(|l| l.removed.path() == job.path);
+        let leaving = leaving.map(|i| self.files.leaving.swap_remove(i));
+        if let (Some(leaving), Err(_)) = (leaving, &result) {
+            self.restore_removing(ctx, leaving);
         }
         match result {
             Ok(target) => {

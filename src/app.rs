@@ -555,6 +555,8 @@ pub struct SabiApp {
     /// 開いている最中の書庫。
     opening: Option<Opening>,
     files: files::Files,
+    /// 次の描画のあとに行う、続けて入力された操作。
+    carried: Vec<Action>,
     editing: edit::Editing,
     selecting: select::Selecting,
     adjusting: adjust::Adjusting,
@@ -734,6 +736,7 @@ impl SabiApp {
             folder_search: None,
             opening: None,
             files: files::Files::default(),
+            carried: Vec::new(),
             editing: edit::Editing::default(),
             selecting: select::Selecting::default(),
             adjusting: adjust::Adjusting::default(),
@@ -1129,7 +1132,11 @@ impl SabiApp {
     fn apply_scan(&mut self, ctx: &egui::Context, scan: Scan) {
         let mut scan = scan;
         let entries = match scan.entries {
-            Ok(entries) => entries,
+            // 削除や移動の途中のものは、まだ残っていても入れない。
+            Ok(mut entries) => {
+                entries.retain(|e| !self.files.is_leaving(&e.path));
+                entries
+            }
             // フォルダーごと無くなった。
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return, // 一時的に読めないなど。今の一覧のままにする。
@@ -1971,6 +1978,7 @@ impl SabiApp {
             old.prescaled = self.scaled.take();
             self.cache.insert(old.path.clone(), old);
         }
+        self.files.undrawn |= !same_file;
         self.follow_shown();
         self.follow_selection(before);
         self.error = None;
@@ -2027,7 +2035,8 @@ impl SabiApp {
                     .neighbors(ctx, &self.list, i, &join, range, direction)
             }
             None => {
-                let near = neighbor_offsets(self.direction, range);
+                let near =
+                    neighbor_offsets(self.direction, range.max(prefetch_ahead(bytes)), range);
                 (near.filter_map(|d| i.checked_add_signed(d)).collect(), true)
             }
         };
@@ -2331,7 +2340,7 @@ impl SabiApp {
     /// 今の位置の前後（先読みの範囲）にあるか。
     fn is_near(&self, path: &Path) -> bool {
         self.list.index.is_some_and(|i| {
-            neighbor_offsets(self.direction, PREFETCH_RANGE)
+            neighbor_offsets(self.direction, PREFETCH_RANGE, PREFETCH_RANGE)
                 .filter_map(|d| i.checked_add_signed(d))
                 .any(|j| self.list.path_at(j) == Some(path))
         })
@@ -4407,6 +4416,7 @@ impl SabiApp {
     }
 
     fn image_view(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        self.files.undrawn = false;
         let whole = ui.max_rect();
         self.view_area = whole;
         let compare = self.adjusting.compare();
@@ -5096,15 +5106,10 @@ impl eframe::App for SabiApp {
         self.menu_was_open = egui::Popup::is_any_open(&ctx);
 
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
-        let (moves, mut actions): (Vec<_>, Vec<_>) =
-            self.keyboard_actions(&ctx).into_iter().partition(|a| {
-                use Action::*;
-                matches!(
-                    a,
-                    Next | Prev | LeftFile | RightFile | OneBack | OneForward | SkipNext | SkipPrev
-                )
-            });
-        for a in moves {
+        let mut inputs = std::mem::take(&mut self.carried);
+        inputs.extend(self.keyboard_actions(&ctx));
+        let mut actions = inputs.split_off(leading_moves(&inputs));
+        for a in inputs {
             self.apply(&ctx, a);
         }
         let show_bars = !self.fullscreen;
@@ -5196,7 +5201,13 @@ impl eframe::App for SabiApp {
             self.open_help(&ctx, Some(topic));
         }
 
-        for a in actions {
+        let mut actions = actions.into_iter();
+        while let Some(a) = actions.next() {
+            if self.waits_for_drawing(a) {
+                self.carried = std::iter::once(a).chain(actions).collect();
+                ctx.request_repaint();
+                break;
+            }
             self.apply(&ctx, a);
         }
         self.follow_manga(&ctx);
@@ -5271,12 +5282,25 @@ fn prefetch_range(bytes: u64) -> usize {
     ((PREFETCH_BYTES / bytes / 2) as usize).clamp(1, PREFETCH_RANGE)
 }
 
-/// 先読みする位置（今の位置からの差）。進む向きを優先し、反対側はその少しあとに挟む
-/// （+1, +2, -1, +3, -2, -3）。
-fn neighbor_offsets(direction: isize, range: usize) -> impl Iterator<Item = isize> {
-    let range = range as isize;
-    (1..=range + 1)
-        .flat_map(move |d| [(d <= range).then_some(d), (d > 1).then_some(1 - d)])
+/// 進む向きに先読みする枚数の下限。1枚だけでは、大きい画像を続けて送ったり削除したりすると、
+/// 読むのが間に合わない。2枚が目安に収まらないほど大きければ、1枚にする。
+fn prefetch_ahead(bytes: u64) -> usize {
+    if bytes > 0 && bytes * 2 <= PREFETCH_BYTES {
+        2
+    } else {
+        1
+    }
+}
+
+/// 先読みする位置（今の位置からの差）。進む向きに `ahead` 枚、反対側に `behind` 枚。
+/// 進む向きを優先し、反対側はその少しあとに挟む（+1, +2, -1, +3, -2, -3）。
+fn neighbor_offsets(direction: isize, ahead: usize, behind: usize) -> impl Iterator<Item = isize> {
+    let (ahead, behind) = (ahead as isize, behind as isize);
+    (1..=ahead.max(behind) + 1)
+        .flat_map(move |d| {
+            let back = (d > 1 && d - 1 <= behind).then_some(1 - d);
+            [(d <= ahead).then_some(d), back]
+        })
         .flatten()
         .map(move |d| d * direction)
 }
@@ -5352,6 +5376,19 @@ pub fn snap_rect(r: Rect, ppp: f32) -> Rect {
 /// 右クリックなどで出すメニュー。
 fn popup_id() -> egui::Id {
     egui::Id::unique("popup_menu")
+}
+
+/// 前後のファイルへの移動が、先頭から続く数。ほかの操作より後に押されたものは、追い越さないよう
+/// 含めない（削除の次に押した移動を先に行うと、別のファイルを削除してしまう）。
+fn leading_moves(actions: &[Action]) -> usize {
+    use Action::*;
+    let is_move = |a: &&Action| {
+        matches!(
+            a,
+            Next | Prev | LeftFile | RightFile | OneBack | OneForward | SkipNext | SkipPrev
+        )
+    };
+    actions.iter().take_while(is_move).count()
 }
 
 /// 押し続けたとき、くり返す機能か。オン・オフの切り替えなどは、1回だけにする。
@@ -5443,6 +5480,18 @@ mod tests {
         (text, paste)
     }
 
+    /// 画面が止まっている間に続けて押されても、押した順に行う。
+    #[test]
+    fn moves_do_not_overtake_deleting() {
+        use Action::{DeleteFile, LeftFile, RightFile};
+        assert_eq!(leading_moves(&[DeleteFile, RightFile]), 0);
+        assert_eq!(
+            leading_moves(&[RightFile, LeftFile, DeleteFile, RightFile]),
+            2
+        );
+        assert_eq!(leading_moves(&[RightFile, RightFile]), 2);
+    }
+
     /// 押し続けて、次々に消えてはいけない。
     #[test]
     fn deleting_does_not_repeat() {
@@ -5471,10 +5520,15 @@ mod tests {
         assert_eq!(prefetch_range(6000 * 4000 * 4), PREFETCH_RANGE);
         assert_eq!(prefetch_range(8000 * 6000 * 4), 2);
         assert_eq!(prefetch_range(20000 * 20000 * 4), 1);
-        let v: Vec<_> = neighbor_offsets(1, 3).collect();
+        let v: Vec<_> = neighbor_offsets(1, 3, 3).collect();
         assert_eq!(v, [1, 2, -1, 3, -2, -3]);
-        let v: Vec<_> = neighbor_offsets(-1, 1).collect();
+        let v: Vec<_> = neighbor_offsets(-1, 1, 1).collect();
         assert_eq!(v, [-1, 1]);
+        // 大きい画像では、進む向きだけ1枚多く読む。
+        let v: Vec<_> = neighbor_offsets(1, 2, 1).collect();
+        assert_eq!(v, [1, 2, -1]);
+        assert_eq!(prefetch_ahead(10174 * 7200 * 4), 2);
+        assert_eq!(prefetch_ahead(20000 * 20000 * 4), 1);
     }
 
     #[test]
