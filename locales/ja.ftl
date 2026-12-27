@@ -527,6 +527,7 @@ transfer-error-empty = 行き先のフォルダーを入力してください
 files-error-exists = 同じ名前のファイルがあります：{ $name }
 files-error-no-trash = この場所ではごみ箱が使えません
 files-delete-loading = 次の画像を読み込んでいるため、削除しませんでした
+files-move-loading = 次の画像を読み込んでいるため、移動しませんでした
 files-error-same = 行き先が、今と同じ場所です
 files-error-no-folder = 行き先のフォルダーが見つかりません
 files-error = ファイルを操作できませんでした：{ $reason }

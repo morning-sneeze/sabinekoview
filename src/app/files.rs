@@ -35,13 +35,13 @@ pub struct Files {
     renamed: (PathBuf, Arc<Renamed>),
     /// 操作が終わったら、ウィンドウを閉じる。
     close_when_done: bool,
-    /// 削除が終わる前に一覧から外したファイル。失敗したら元の場所に戻す。
+    /// 削除や移動が終わる前に一覧から外したファイル。失敗したら元の場所に戻す。
     leaving: Vec<Leaving>,
     /// 表示中の画像に替えてから、まだ一度も描いていない。
     pub undrawn: bool,
 }
 
-/// 削除が終わる前に一覧から外したファイル。
+/// 削除や移動が終わる前に一覧から外したファイル。
 struct Leaving {
     /// 見ていたフォルダー。
     dir: PathBuf,
@@ -69,6 +69,11 @@ impl Files {
             self.pick = Some((purpose, dir));
         }
         free
+    }
+
+    /// 削除や移動が終わる前に、一覧から外したファイルか。
+    pub fn is_leaving(&self, path: &Path) -> bool {
+        self.leaving.iter().any(|l| l.removed.path() == path)
     }
 
     pub fn cancel_deferred(&mut self) {
@@ -179,9 +184,13 @@ impl SabiApp {
             return;
         }
         if self.pending_path.is_some() {
-            if self.deletes_at_once(action) {
+            if self.removes_at_once(action) {
                 // 出してすぐに消すと、見ていない画像を消すことになる。
-                self.show_toast(ctx, self.i18n.tr("files-delete-loading"));
+                let key = match action {
+                    Action::TransferTo(..) => "files-move-loading",
+                    _ => "files-delete-loading",
+                };
+                self.show_toast(ctx, self.i18n.tr(key));
                 return;
             }
             // 次の画像がまだ出ていない。出してから行う。
@@ -191,7 +200,7 @@ impl SabiApp {
         if self.files.is_dialog_open() || self.is_operating(&path) {
             return;
         }
-        if self.files.undrawn && self.deletes_at_once(action) {
+        if self.files.undrawn && self.removes_at_once(action) {
             // 1回の描画の間に続けて押された。次の画像を描いてから行う。
             self.files.deferred = Some(action);
             ctx.request_repaint();
@@ -225,7 +234,7 @@ impl SabiApp {
                     dir: PathBuf::new(),
                     same_name: SameName::Ask,
                 };
-                if self.deletes_at_once(action) {
+                if self.removes_at_once(action) {
                     self.start_job(ctx, job);
                 } else {
                     self.files.confirm = Some(Confirm::delete(job));
@@ -235,10 +244,13 @@ impl SabiApp {
         }
     }
 
-    /// 確かめずに、すぐに削除する操作か。
-    fn deletes_at_once(&self, action: Action) -> bool {
+    /// 確かめずに、すぐに削除や移動をする操作か。
+    fn removes_at_once(&self, action: Action) -> bool {
         let files = &self.settings.files;
         match action {
+            Action::TransferTo(Transfer::Move, i) => {
+                !files.move_to.registered(usize::from(i)).is_empty()
+            }
             Action::DeleteFile if files.use_trash => !files.confirm_delete,
             Action::DeleteFile | Action::DeleteForever => !files.confirm_delete_forever,
             _ => false,
@@ -290,18 +302,19 @@ impl SabiApp {
             let ctx = ctx.clone();
             FileOps::new(move || ctx.request_repaint())
         });
-        let leaves = matches!(job.kind, Kind::Trash | Kind::Delete);
+        // 移動のダイアログからのときは、失敗したら選び直せるよう、終わるまで残す。
+        let leaves = job.kind != Kind::Copy && self.files.transfer.is_none();
         let path = job.path.clone();
         ops.start(job, owner);
         if leaves {
-            self.leave_deleting(ctx, &path);
+            self.leave_removing(ctx, &path);
         }
     }
 
-    /// 削除が終わるのを待たずに、次のファイルに移る。待つと、その間に続けて押された削除が
+    /// 削除や移動が終わるのを待たずに、次のファイルに移る。待つと、その間に続けて押された操作が
     /// 同じファイルへのものになり、無視することになる。
-    fn leave_deleting(&mut self, ctx: &egui::Context, path: &Path) {
-        // 編集している画像は、削除に失敗しても変えた中身を失わないよう、終わるまで残す。
+    fn leave_removing(&mut self, ctx: &egui::Context, path: &Path) {
+        // 編集している画像は、失敗しても変えた中身を失わないよう、終わるまで残す。
         let stays = !self.settings.files.next_after_removal || self.editing.is_on();
         if stays || self.list.current() != Some(path) {
             return;
@@ -313,9 +326,9 @@ impl SabiApp {
         }
     }
 
-    /// 削除できなかったファイルを一覧に戻して、表示する。ダイアログを開いている間は、
+    /// 削除や移動ができなかったファイルを一覧に戻して、表示する。ダイアログを開いている間は、
     /// 確かめている画像が変わらないよう、一覧に戻すだけにする。
-    fn restore_deleting(&mut self, ctx: &egui::Context, Leaving { dir, removed }: Leaving) {
+    fn restore_removing(&mut self, ctx: &egui::Context, Leaving { dir, removed }: Leaving) {
         if self.list.dir != dir {
             return;
         }
@@ -364,7 +377,7 @@ impl SabiApp {
         let leaving = leaving.position(|l| l.removed.path() == job.path);
         let leaving = leaving.map(|i| self.files.leaving.swap_remove(i));
         if let (Some(leaving), Err(_)) = (leaving, &result) {
-            self.restore_deleting(ctx, leaving);
+            self.restore_removing(ctx, leaving);
         }
         match result {
             Ok(target) => {
