@@ -1971,6 +1971,7 @@ impl SabiApp {
             old.prescaled = self.scaled.take();
             self.cache.insert(old.path.clone(), old);
         }
+        self.files.undrawn |= !same_file;
         self.follow_shown();
         self.follow_selection(before);
         self.error = None;
@@ -4407,6 +4408,7 @@ impl SabiApp {
     }
 
     fn image_view(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        self.files.undrawn = false;
         let whole = ui.max_rect();
         self.view_area = whole;
         let compare = self.adjusting.compare();

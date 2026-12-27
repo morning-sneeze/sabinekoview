@@ -526,6 +526,7 @@ transfer-use-registered = Choose from 10 registered folders
 transfer-error-empty = Enter a destination folder
 files-error-exists = A file with the same name exists: { $name }
 files-error-no-trash = The trash isn't available here
+files-delete-loading = Not deleted: the next image is still loading
 files-error-same = The destination is the same place
 files-error-no-folder = The destination folder was not found
 files-error = It didn't work: { $reason }
