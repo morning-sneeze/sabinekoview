@@ -555,6 +555,8 @@ pub struct SabiApp {
     /// 開いている最中の書庫。
     opening: Option<Opening>,
     files: files::Files,
+    /// 次の描画のあとに行う、続けて入力された操作。
+    carried: Vec<Action>,
     editing: edit::Editing,
     selecting: select::Selecting,
     adjusting: adjust::Adjusting,
@@ -734,6 +736,7 @@ impl SabiApp {
             folder_search: None,
             opening: None,
             files: files::Files::default(),
+            carried: Vec::new(),
             editing: edit::Editing::default(),
             selecting: select::Selecting::default(),
             adjusting: adjust::Adjusting::default(),
@@ -5103,15 +5106,10 @@ impl eframe::App for SabiApp {
         self.menu_was_open = egui::Popup::is_any_open(&ctx);
 
         // 前後のファイルへの移動は、描く前に行う（前の画像をもう1回描いてから替わるのを防ぐ）。
-        let (moves, mut actions): (Vec<_>, Vec<_>) =
-            self.keyboard_actions(&ctx).into_iter().partition(|a| {
-                use Action::*;
-                matches!(
-                    a,
-                    Next | Prev | LeftFile | RightFile | OneBack | OneForward | SkipNext | SkipPrev
-                )
-            });
-        for a in moves {
+        let mut inputs = std::mem::take(&mut self.carried);
+        inputs.extend(self.keyboard_actions(&ctx));
+        let mut actions = inputs.split_off(leading_moves(&inputs));
+        for a in inputs {
             self.apply(&ctx, a);
         }
         let show_bars = !self.fullscreen;
@@ -5203,7 +5201,13 @@ impl eframe::App for SabiApp {
             self.open_help(&ctx, Some(topic));
         }
 
-        for a in actions {
+        let mut actions = actions.into_iter();
+        while let Some(a) = actions.next() {
+            if self.waits_for_drawing(a) {
+                self.carried = std::iter::once(a).chain(actions).collect();
+                ctx.request_repaint();
+                break;
+            }
             self.apply(&ctx, a);
         }
         self.follow_manga(&ctx);
@@ -5374,6 +5378,19 @@ fn popup_id() -> egui::Id {
     egui::Id::unique("popup_menu")
 }
 
+/// 前後のファイルへの移動が、先頭から続く数。ほかの操作より後に押されたものは、追い越さないよう
+/// 含めない（削除の次に押した移動を先に行うと、別のファイルを削除してしまう）。
+fn leading_moves(actions: &[Action]) -> usize {
+    use Action::*;
+    let is_move = |a: &&Action| {
+        matches!(
+            a,
+            Next | Prev | LeftFile | RightFile | OneBack | OneForward | SkipNext | SkipPrev
+        )
+    };
+    actions.iter().take_while(is_move).count()
+}
+
 /// 押し続けたとき、くり返す機能か。オン・オフの切り替えなどは、1回だけにする。
 fn repeats(action: Action) -> bool {
     use Action::*;
@@ -5461,6 +5478,18 @@ mod tests {
             });
         }
         (text, paste)
+    }
+
+    /// 画面が止まっている間に続けて押されても、押した順に行う。
+    #[test]
+    fn moves_do_not_overtake_deleting() {
+        use Action::{DeleteFile, LeftFile, RightFile};
+        assert_eq!(leading_moves(&[DeleteFile, RightFile]), 0);
+        assert_eq!(
+            leading_moves(&[RightFile, LeftFile, DeleteFile, RightFile]),
+            2
+        );
+        assert_eq!(leading_moves(&[RightFile, RightFile]), 2);
     }
 
     /// 押し続けて、次々に消えてはいけない。

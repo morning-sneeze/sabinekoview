@@ -1,5 +1,5 @@
-//! Windows のファイル操作（IFileOperation）。エクスプローラーと同じ仕組みなので、時間がかかるときは
-//! 進み具合の画面が出て、ごみ箱へ送ったものは元に戻せる。
+//! Windows のファイル操作（IFileOperation）。エクスプローラーと同じ仕組みなので、大きいファイルの
+//! 移動やコピーでは進み具合の画面が出て、ごみ箱へ送ったものは元に戻せる。
 
 use std::cell::Cell;
 use std::path::Path;
@@ -11,12 +11,15 @@ use windows::Win32::System::Com::{
     CoUninitialize,
 };
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING,
+    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING,
     FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation,
     IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
     SHCreateItemFromParsingName, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
+
+/// 移動やコピーで、進み具合の画面を出す大きさ（バイト）。
+const PROGRESS_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 何をするか。パスは、行き先のファイル（名前が元と違ってもよい）。
 #[derive(Debug, Clone, Copy)]
@@ -59,15 +62,25 @@ pub fn run(
     }
 }
 
+/// 移動やコピーに時間がかかりそうなので、進み具合の画面を出すか。
+/// `FOF_SILENT` を付けないと、すぐに終わるときも、見えないうちに入力の受け手がその画面に移り、
+/// 続けて押したキーが届かなくなる。エラーや確認の画面は、付けても出る。
+fn is_large(path: &Path) -> bool {
+    path.metadata().is_ok_and(|m| m.len() >= PROGRESS_BYTES)
+}
+
 /// # Safety
 /// COM を使い始めたスレッドで呼ぶこと。
 unsafe fn perform(path: &Path, operation: Operation, owner: isize) -> Result<Outcome> {
     let base = FOF_NOCONFIRMATION | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
     let flags: FILEOPERATION_FLAGS = match operation {
-        Operation::Move(_) | Operation::Copy(_) => base,
+        Operation::Move(_) | Operation::Copy(_) if is_large(path) => base,
+        Operation::Move(_) | Operation::Copy(_) => base | FOF_SILENT,
         // ごみ箱に入れられない場所（USBメモリーなど）では、`TrashOnly` が止める。大きすぎて入らない
         // ときなど、そこで分からなかったものは、完全に消してよいかを Windows が尋ねる。
-        Operation::Trash => base | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING,
+        Operation::Trash => {
+            base | FOF_SILENT | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING
+        }
     };
     // SAFETY: 文字列とオブジェクトは、呼び出しの間有効。
     unsafe {

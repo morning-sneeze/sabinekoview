@@ -200,12 +200,6 @@ impl SabiApp {
         if self.files.is_dialog_open() || self.is_operating(&path) {
             return;
         }
-        if self.files.undrawn && self.removes_at_once(action) {
-            // 1回の描画の間に続けて押された。次の画像を描いてから行う。
-            self.files.deferred = Some(action);
-            ctx.request_repaint();
-            return;
-        }
         match action {
             Action::ShowRename => self.files.rename = Some(RenameDialog::new(path)),
             Action::ShowTransfer(kind) => self.show_transfer(kind, path),
@@ -242,6 +236,14 @@ impl SabiApp {
             }
             _ => {}
         }
+    }
+
+    /// 1回の描画の間に続けて入力されたので、次の画像を描いてから行う操作か。
+    pub(super) fn waits_for_drawing(&self, action: Action) -> bool {
+        self.files.undrawn
+            && self.pending_path.is_none()
+            && self.target_file().is_some()
+            && self.removes_at_once(action)
     }
 
     /// 確かめずに、すぐに削除や移動をする操作か。
