@@ -511,6 +511,7 @@ To show or hide the status bar itself, use {>menu-view>menu-view-bars}.
 | Item | Description |
 | --- | --- |
 | {=settings-status-frame} | Shown only for animations. |
+| {=settings-status-sort} | The order selected in {>menu-list>menu-sort}. "(reversed)" is added when the order is reversed. |
 | {=settings-status-memory} | The amount of memory used by the current image. |
 | {=settings-status-load-time} | The time it took to load the image. |
 

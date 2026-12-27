@@ -132,6 +132,7 @@ macro_rules! for_each_field {
             status_bar.depth,
             status_bar.frame,
             status_bar.order,
+            status_bar.sort,
             status_bar.zoom,
             status_bar.format,
             status_bar.file_size,

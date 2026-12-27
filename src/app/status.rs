@@ -109,6 +109,9 @@ impl SabiApp {
                 }
             }
         }
+        if show.sort && self.list.index.is_some() {
+            items.next().label(self.sort_text());
+        }
         if let Some(scale) = self.current_scale().filter(|_| show.zoom) {
             let percent = format!("{:.1}", scale * 100.0)
                 .trim_end_matches('0')
@@ -117,6 +120,24 @@ impl SabiApp {
             let percent = steady::number(percent, "100.0");
             let text = self.i18n.tr_args("status-zoom", &[("percent", &percent)]);
             steady::label(items.next(), &text);
+        }
+    }
+
+    /// 今の一覧の並び順。自動スライドの間だけのランダムも、そのとおりに表示する。
+    fn sort_text(&self) -> String {
+        let rules = self.list_rules();
+        if rules.view_order.is_some() {
+            return self.i18n.tr("menu-sort-explorer");
+        }
+        // ランダムは、逆にしてもランダムのまま。
+        if rules.sort == SortKey::Random {
+            return self.i18n.tr("status-sort-random");
+        }
+        let sort = SortKey::ALL.iter().find(|(sort, _)| *sort == rules.sort);
+        let sort = sort.map_or_else(String::new, |(_, key)| self.i18n.tr(key));
+        match rules.reverse {
+            true => self.i18n.tr_args("status-sort-reverse", &[("sort", &sort)]),
+            false => sort,
         }
     }
 

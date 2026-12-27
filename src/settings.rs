@@ -254,6 +254,7 @@ pub struct StatusBarSettings {
     pub depth: bool,
     pub frame: bool,
     pub order: bool,
+    pub sort: bool,
     pub zoom: bool,
     pub format: bool,
     pub file_size: bool,
@@ -264,13 +265,14 @@ pub struct StatusBarSettings {
 
 impl StatusBarSettings {
     /// 選ぶ画面に並べる順（バーの左から）の、オン・オフと名前（翻訳のキー）。
-    pub fn items(&mut self) -> [(&mut bool, &'static str); 11] {
+    pub fn items(&mut self) -> [(&mut bool, &'static str); 12] {
         [
             (&mut self.name, "settings-status-name"),
             (&mut self.size, "settings-status-size"),
             (&mut self.depth, "settings-status-depth"),
             (&mut self.frame, "settings-status-frame"),
             (&mut self.order, "settings-status-order"),
+            (&mut self.sort, "settings-status-sort"),
             (&mut self.zoom, "settings-status-zoom"),
             (&mut self.format, "settings-status-format"),
             (&mut self.file_size, "settings-status-file-size"),
@@ -289,6 +291,7 @@ impl Default for StatusBarSettings {
             depth: true,
             frame: true,
             order: true,
+            sort: true,
             zoom: true,
             format: true,
             file_size: true,

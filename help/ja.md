@@ -511,6 +511,7 @@ GIF、APNG、WebP、JPEG XL のアニメーションを再生します。{>menu-
 | 項目 | 説明 |
 | --- | --- |
 | {=settings-status-frame} | アニメーションの場合だけ表示します。 |
+| {=settings-status-sort} | {>menu-list>menu-sort}で選んだ並び順です。逆順の場合は「（逆順）」を付けて表示します。 |
 | {=settings-status-memory} | 表示中の画像が使用するメモリの大きさです。 |
 | {=settings-status-load-time} | 画像の読み込みにかかった時間です。 |
 
