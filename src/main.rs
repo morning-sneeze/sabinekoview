@@ -67,6 +67,7 @@ mod settings_search;
 mod settings_transfer;
 #[cfg(windows)]
 mod shell_ops;
+mod sideways;
 mod single_instance;
 mod size_dialogs;
 mod slide;

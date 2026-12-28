@@ -641,6 +641,7 @@ impl SabiApp {
     ) -> Self {
         let ctx = &cc.egui_ctx;
         os_input::set_context(ctx);
+        ctx.add_plugin(crate::sideways::Sideways::default());
         let keymap = Keymap::new(&settings.input.keys);
         let mouse_map = MouseMap::new(&settings.input.mouse);
         let allow_multiple = settings.allow_multiple;
